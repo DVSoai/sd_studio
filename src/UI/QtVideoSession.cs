@@ -1,0 +1,110 @@
+﻿using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Drawing;
+
+internal sealed class QtVideoSession : IDisposable {
+    internal readonly Panel Surface=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(22,26,34),
+        AccessibleName="Tải video Qt"};
+    readonly Label loading=new Label{Dock=DockStyle.Fill,Visible=false,
+        TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.FromArgb(153,170,199)};
+    Process process;
+    bool ready,active,started,disposed;
+    string lastView;
+
+    internal QtVideoSession() {
+        Surface.Controls.Add(loading);
+        Surface.SizeChanged+=delegate{UpdateView();};
+        Surface.Disposed+=delegate{Dispose();};
+    }
+
+    internal async void Start() {
+        if(started||disposed)return;
+        started=true;
+        try{await Run();}
+        catch(Exception error){
+            if(!Surface.IsDisposed)Surface.BeginInvoke((Action)(()=>{
+                loading.Visible=true;
+                loading.Text="Không mở được Tải video Qt: "+error.Message;
+                started=false;
+            }));
+        }
+    }
+
+    async Task Run() {
+        string app=AppDomain.CurrentDomain.BaseDirectory;
+        string root=Path.GetFullPath(Path.Combine(app,"..",".."));
+        string packaged=Path.Combine(app,"SDVideoQt","SDVideoQt.exe");
+        string script=Path.Combine(app,"qt_video","video_page.py");
+        if(!File.Exists(packaged)&&!File.Exists(script))script=Path.Combine(root,"qt_video","video_page.py");
+        if(!File.Exists(packaged)&&!File.Exists(script))throw new FileNotFoundException("Không tìm thấy giao diện Qt.",script);
+        string python=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(script)),".venv","Scripts","python.exe");
+        if(!File.Exists(python))python="python.exe";
+        var settings=new ProcessStartInfo(File.Exists(packaged)?packaged:python,
+            (File.Exists(packaged)?"":Quote(script)+" ")+Quote(Application.ExecutablePath)+
+            " --embed "+Surface.Handle.ToInt64()){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+            RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
+        };
+        settings.EnvironmentVariables["PYTHONIOENCODING"]="utf-8";
+        try{process=Process.Start(settings);}
+        catch(Win32Exception error){throw new InvalidOperationException("Cần Python và PySide6 để mở Tải video Qt.",error);}
+        if(process==null)throw new InvalidOperationException("Không khởi chạy được Tải video Qt.");
+        var running=process;
+        var output=ReadOutput(running.StandardOutput);
+        var errors=running.StandardError.ReadToEndAsync();
+        await Task.WhenAll(output,errors,Task.Run(()=>running.WaitForExit()));
+        process=null;ready=false;lastView=null;
+        started=false;
+        if(!disposed&&!Surface.IsDisposed)Surface.BeginInvoke((Action)(()=>{
+            loading.Visible=true;
+            loading.Text="Tải video Qt đã đóng. Mở lại trang để khởi động lại.";
+        }));
+        if(!disposed&&running.ExitCode!=0){
+            string error=await errors;
+            var lines=error.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+            throw new InvalidOperationException(lines.LastOrDefault()??"Tải video Qt đã thoát do lỗi.");
+        }
+    }
+
+    async Task ReadOutput(StreamReader reader){
+        string line;
+        while((line=await reader.ReadLineAsync())!=null){
+            if(line=="ready"&&!disposed&&!Surface.IsDisposed){
+                Surface.BeginInvoke((Action)(()=>{
+                    ready=true;loading.Visible=false;UpdateView();
+                }));
+            }
+        }
+    }
+
+    internal void SetActive(bool value){active=value;UpdateView();}
+
+    void UpdateView(){
+        if(!ready||disposed||Surface.IsDisposed)return;
+        var size=Surface.ClientSize;
+        string view=string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "view {0} {1} {2}",size.Width,size.Height,active?1:0);
+        if(view!=lastView&&Send(view))lastView=view;
+    }
+
+    bool Send(string command){
+        if(process==null||process.HasExited)return false;
+        try{process.StandardInput.WriteLine(command);process.StandardInput.Flush();return true;}
+        catch(IOException){return false;}
+        catch(ObjectDisposedException){return false;}
+    }
+
+    public void Dispose(){
+        if(disposed)return;
+        disposed=true;
+        Send("shutdown");
+    }
+    static string Quote(string path){return "\""+path+"\"";}
+}
