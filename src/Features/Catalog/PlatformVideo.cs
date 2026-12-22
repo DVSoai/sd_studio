@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 internal static class PlatformVideo {
-    internal static readonly string[] Sources={"Hongguo","Huolong","BiliBili","Douyin","Xiaohongshu"};
+    internal static readonly string[] Sources={"Hongguo","Huolong","MangoTV","BiliBili","Douyin","Xiaohongshu"};
 
     static string ToolLocation {
         get {
@@ -23,6 +23,7 @@ internal static class PlatformVideo {
         if(!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo.Length!=0)return null;
         string domain=uri.IdnHost;
         if(domain=="hongguoduanju.com" && Regex.IsMatch(uri.AbsolutePath,@"^/player/[0-9]{8,24}(?:/(?:[0-9]{1,24}|v1_[a-zA-Z0-9_-]{1,100}))?/?$"))return "Hongguo";
+        if(domain=="www.mgtv.com" && Regex.IsMatch(value,@"^https://www\.mgtv\.com/b/[0-9]{1,14}/[0-9]{1,14}\.html$"))return "MangoTV";
         if(domain=="v.qq.com" && Regex.IsMatch(uri.AbsolutePath,@"^/x/cover/[A-Za-z0-9]{15}/[A-Za-z0-9]{11}\.html$"))return "Huolong";
         if(Host(domain,"bilibili.com")||Host(domain,"bilibili.tv")||Host(domain,"b23.tv"))return "BiliBili";
         if(Host(domain,"douyin.com")||Host(domain,"iesdouyin.com"))return "Douyin";
@@ -44,14 +45,19 @@ internal static class PlatformVideo {
         return SourceOf(url)!=null && !IsDirectVideo(url);
     }
 
-    static string Run(string arguments,int seconds) {
+    static string Run(string arguments,int seconds,Action<string> report=null) {
         if(!File.Exists(ToolLocation))throw new FileNotFoundException("Thiếu yt-dlp.exe trong thư mục tools của project.");
         const string standard="--ignore-config --no-plugin-dirs --no-cache-dir --no-js-runtimes --no-remote-components --no-cookies --no-cookies-from-browser --no-playlist --color never --encoding utf-8 --socket-timeout 15 --retries 1 ";
         using(var process=Process.Start(new ProcessStartInfo(ToolLocation,standard+arguments){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true,
             StandardErrorEncoding=Encoding.UTF8,StandardOutputEncoding=Encoding.UTF8
         })) {
-            Task<string> output=process.StandardOutput.ReadToEndAsync();
+            Task<string> output=report==null?process.StandardOutput.ReadToEndAsync():Task.Run(async ()=>{
+                string line;
+                while((line=await process.StandardOutput.ReadLineAsync())!=null)
+                    if(line.StartsWith("SD_PROGRESS "))report(line.Substring(12));
+                return "";
+            });
             Task<string> error=process.StandardError.ReadToEndAsync();
             if(!process.WaitForExit(seconds*1000)){
                 process.Kill();process.WaitForExit();
@@ -123,7 +129,7 @@ internal static class PlatformVideo {
         Download(url,output,DownloadPreferences.Quality);
     }
 
-    internal static void Download(string url,string output,string quality,bool requireFull=false) {
+    internal static void Download(string url,string output,string quality,bool requireFull=false,double expected=0,Action<string> report=null) {
         if(!CanHandle(url))throw new ArgumentException("Cần liên kết video công khai thuộc nguồn hỗ trợ.");
         if(File.Exists(output))throw new IOException("Hãy chọn tên tệp mới.");
         string targetFolder=Path.GetDirectoryName(Path.GetFullPath(output));
@@ -131,12 +137,18 @@ internal static class PlatformVideo {
         Directory.CreateDirectory(stage);
         try {
             string format="bv*+ba/b";
+            if(SourceOf(url)=="MangoTV"){
+                int height;
+                if(int.TryParse(DownloadPreferences.NormalizeQuality(quality),out height))
+                    format=String.Join("/",new[]{2160,1440,1080,720,576,540,480,360,270}.Where(n=>n<=height)
+                        .Select(n=>"b[format_note*="+n+"P]").Concat(new[]{"b"}));
+            }
             string result=Path.Combine(stage,"result.mp4");
             if(SourceOf(url)=="Hongguo")HongguoCatalog.DownloadEpisode(new Uri(url).GetLeftPart(UriPartial.Path),result,requireFull,quality);
             else try {
-                Run("--no-progress -f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
+                Run((SourceOf(url)=="MangoTV"?"--ffmpeg-location "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge"))+" ":"")+(report==null?"--no-progress ":"--newline --progress --progress-delta 0.25 --progress-template "+Quote("download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s")+" ")+"-f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
                     " --merge-output-format mp4 --remux-video mp4 "+
-                    "--paths "+Quote(stage)+" --output \"result.%(ext)s\" -- "+Quote(url),600);
+                    "--paths "+Quote(stage)+" --output \"result.%(ext)s\" -- "+Quote(url),600,report);
             } catch(IOException error) {
                 if(!BiliPublicMp4.CanUse(url) ||
                     error.Message.IndexOf("unable to download video data: HTTP Error 403",StringComparison.OrdinalIgnoreCase)<0)throw;
@@ -144,6 +156,7 @@ internal static class PlatformVideo {
                 BiliPublicMp4.Download(url,result,quality);
             }
             if(!File.Exists(result)||new FileInfo(result).Length==0)throw new IOException("Nguồn chưa cấp được video để xuất MP4.");
+            if(SourceOf(url)=="MangoTV")MangoCatalog.Verify(url,result,expected);
             File.Move(result,output);
         } finally {
             foreach(string file in Directory.GetFiles(stage))File.Delete(file);

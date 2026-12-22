@@ -1,7 +1,9 @@
 """Independent Qt video catalog using SD Studio's existing C# data layer."""
 import math
+import re
+from transfer_dialog import TransferDialog
 from PySide6.QtCore import QRectF
-from PySide6.QtGui import QPen
+from PySide6.QtGui import QPen, QDesktopServices
 import json
 import time
 import subprocess
@@ -84,6 +86,7 @@ def hongguo_category_icon(index):
 
 
 class Query(QThread):
+    progress = Signal(dict)
     done = Signal(int, dict)
     def __init__(self, serial, exe, payload):
         super().__init__()
@@ -105,7 +108,27 @@ class Query(QThread):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x08000000)
                 if self.cancelled:
                     self.process.terminate()
-                _, stderr = self.process.communicate(timeout=None if self.payload["action"] == "download-next" else 100)
+                if self.payload["action"] == "download-next":
+                    telemetry = Path(str(response)+".progress")
+                    offset = 0
+                    while True:
+                        try:
+                            _, stderr = self.process.communicate(timeout=0.18)
+                            break
+                        except subprocess.TimeoutExpired:
+                            pass
+                        try:
+                            with telemetry.open("rb") as stream:
+                                stream.seek(offset)
+                                for line in stream:
+                                    if not line.endswith(b"\n"):
+                                        break
+                                    offset += len(line)
+                                    self.progress.emit(json.loads(line))
+                        except (OSError, ValueError):
+                            pass
+                else:
+                    _, stderr = self.process.communicate(timeout=100)
                 if self.cancelled:
                     return
                 if not response.exists():
@@ -263,6 +286,7 @@ class SourceLoading(QDialog):
         self.started = 0
     def show_centered(self, message, source=None):
         source = source or self.parentWidget().source
+        if source=="MangoTV": source="nguồn"
         self.title.setText("Đang tham chiếu " + source)
         self.setWindowTitle("Đang tham chiếu " + source)
         self.message.setText(message)
@@ -306,13 +330,13 @@ class Card(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
         self.poster = QWidget()
-        self.poster.setFixedSize(width, round(width * 1.46))
+        self.poster.setFixedSize(width, round(width * (1.52 if series.get("badge") else 1.46)))
         self.poster.setStyleSheet("background:#242c3a;border-radius:10px")
         self.cover = QLabel("Đang tải ảnh…", self.poster)
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover.setGeometry(0, 0, width, round(width * 1.46))
+        self.cover.setGeometry(0, 0, width, round(width * (1.52 if series.get("badge") else 1.46)))
         self.cover.setStyleSheet("background:transparent;border-radius:10px")
-        self.episode_count = QLabel("%s tập" % series.get("episodes", 0), self.poster)
+        self.episode_count = QLabel(series.get("badge") or "%s tập" % series.get("episodes", 0), self.poster)
         self.episode_count.setGeometry(7, self.poster.height() - 23, width - 15, 19)
         self.episode_count.setStyleSheet("background:transparent;color:white;font-weight:700")
         self.episode_count.raise_()
@@ -332,7 +356,9 @@ class Card(QWidget):
         self.queue_mark.setVisible(queued)
         self.queue_mark.raise_()
         self.actions = QWidget(self.poster)
-        self.actions.setGeometry(8, self.poster.height() // 2 - 42, width - 16, 84)
+        action_width = min(146,width-12) if series.get("badge") else width-16
+        action_height=92 if series.get("badge") else 84
+        self.actions.setGeometry((width-action_width)//2,(self.poster.height()-action_height)//2,action_width,action_height)
         self.actions.setStyleSheet("background:transparent")
         action_layout = QVBoxLayout(self.actions)
         action_layout.setContentsMargins(0, 0, 0, 0)
@@ -350,6 +376,11 @@ class Card(QWidget):
                                    "border-radius:9px;min-height:24px;padding:4px 6px;font-weight:600}"
                                    "QPushButton:hover{background:#25344c}")
         queue_button.clicked.connect(lambda: self.queued.emit(self.series))
+        if series.get("badge"):
+            open_button.setFixedHeight(44)
+            open_button.setIcon(action_icon("download-action"))
+            queue_button.setFixedHeight(44)
+            if not queued: queue_button.setIcon(QIcon())
         action_layout.addWidget(queue_button)
         self.actions.hide()
         layout.addWidget(self.poster)
@@ -357,6 +388,12 @@ class Card(QWidget):
         title.setWordWrap(True)
         title.setFixedHeight(36)
         title.setStyleSheet("font-weight:600")
+        if series.get("badge"):
+            title.setStyleSheet("font-size:13px;font-weight:700;color:white;padding-top:2px")
+            title.setAlignment(Qt.AlignLeft|Qt.AlignTop)
+            title.setToolTip(title.text())
+            self.episode_count.setStyleSheet("background:transparent;color:white;font-size:13px;font-weight:700")
+            self.heart.move(width-38,7)
         layout.addWidget(title)
         url = QUrl(series.get("cover") or "")
         cached = self.image_cache.get(url.toString())
@@ -408,7 +445,7 @@ class Card(QWidget):
 class Episodes(QDialog):
     def __init__(self, series, episodes, parent, quick=False):
         super().__init__(parent)
-        self.setWindowTitle("Chọn tập tải · SD Studio")
+        self.setWindowTitle("Chọn tập tải" if quick else "Chọn tập phim")
         self.setStyleSheet(STYLE)
         self.resize(840, 650)
         self.episodes = episodes
@@ -444,6 +481,14 @@ class Episodes(QDialog):
         heading.setWordWrap(True)
         heading.setStyleSheet("font-size:23px;font-weight:700;border:0")
         titles.addWidget(heading)
+        if series.get("story"):
+            story = QLabel(series["story"])
+            story.setTextFormat(Qt.PlainText)
+            story.setStyleSheet("color:#9bb8df;border:0")
+            story.setWordWrap(True)
+            story.setMaximumHeight(56)
+            story.setToolTip(story.text())
+            titles.addWidget(story)
         if series.get("originalTitle"):
             original_title = QLabel(series["originalTitle"])
             original_title.setStyleSheet("color:#9bb8df;border:0")
@@ -465,9 +510,21 @@ class Episodes(QDialog):
         for widget in (all_button, none_button, self.range, range_button): row.addWidget(widget)
         self.range.setMinimumWidth(220)
         row.setStretchFactor(self.range, 1)
+        if series.get("source")=="MangoTV":
+            help_button = QPushButton("?")
+            help_button.setAccessibleName("Hướng dẫn chọn tập")
+            help_button.setFixedWidth(34)
+            help_button.clicked.connect(lambda: QMessageBox.information(self, "Hướng dẫn chọn tập",
+                "Nhập 1-3, 5 rồi bấm Chọn khoảng. Tập đã có trong hàng đợi sẽ được bỏ qua."))
+            row.addWidget(help_button)
         layout.addLayout(row)
-        self.table = QTableWidget(len(episodes), 3)
-        self.table.setHorizontalHeaderLabels(["Tập", "Tiêu đề", "Thời lượng"])
+        mango = series.get("source")=="MangoTV"
+        headers = ["Tập","Tiêu đề","Thời lượng"] + (["Trạng thái"] if mango else [])
+        self.table = QTableWidget(len(episodes), len(headers))
+        if mango:
+            self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.setHorizontalHeaderLabels(headers)
+        if mango:self.table.setColumnWidth(3,104)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
@@ -486,7 +543,7 @@ class Episodes(QDialog):
         selected = set(series.get("numbers") or [])
         select_all = "numbers" in series and not selected
         existing = set(series.get("existing", []))
-        self.visible_rows = min(50, len(episodes))
+        self.visible_rows = len(episodes) if mango else min(50, len(episodes))
         for index, episode in enumerate(episodes):
             seconds = round(episode.get("durationSeconds") or 0)
             number = QTableWidgetItem("Tập %s" % episode.get("number"))
@@ -501,6 +558,12 @@ class Episodes(QDialog):
             self.table.setItem(index, 0, number)
             self.table.setItem(index, 1, QTableWidgetItem(episode.get("title") or ""))
             self.table.setItem(index, 2, QTableWidgetItem("%02d:%02d" % divmod(seconds, 60) if seconds else "—"))
+            if mango:
+                status = series.get("statuses",{}).get(episode["address"], "Chưa tải")
+                cell = QTableWidgetItem(status)
+                cell.setForeground(QColor("#6ed8bc" if status=="Hoàn tất" else "#f2be7c"))
+                cell.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(index,3,cell)
             self.table.setRowHeight(index, 35)
         layout.addWidget(self.table, 1)
         all_button.clicked.connect(lambda: self.check_all(True))
@@ -512,6 +575,15 @@ class Episodes(QDialog):
         self.more = QPushButton("Tải thêm tập")
         self.more.setStyleSheet("QPushButton{background:#196979;border:1px solid #69deeb;border-radius:16px;font-weight:bold}")
         self.more.clicked.connect(self.more_rows)
+        if mango:
+            refresh = QPushButton("Làm mới tập")
+            def reload_list():
+                updated = dict(series,numbers=self.selected_numbers())
+                updated.pop("statuses",None)
+                self.reject()
+                QTimer.singleShot(0,parent,lambda:parent.show_episodes(updated,quick))
+            refresh.clicked.connect(reload_list)
+            footer.addWidget(refresh)
         footer.addWidget(self.more)
         close = QPushButton("Đóng")
         close.clicked.connect(self.reject)
@@ -577,6 +649,7 @@ class QueueDialog(QDialog):
         self.setWindowTitle("Hàng đợi tải video · SD Studio")
         self.setStyleSheet(STYLE)
         self.resize(820, 670)
+        self.transfer = None
         self.running = False
         self.stop_requested = False
         root = QVBoxLayout(self)
@@ -686,11 +759,13 @@ class QueueDialog(QDialog):
                 row.action_row.addWidget(retry)
             source, _, sid = key.partition(":")
             if ((source == "Hongguo" and sid.isdigit() and 8 <= len(sid) <= 24) or
+                    (source=="MangoTV" and sid.isdigit()) or
                     (source == "Huolong" and sid.isalnum() and len(sid) == 15)):
                 entry = dict(source=source, id=sid, title=first.get("groupTitle"),
+                             statuses={j["url"]:j["status"] for j in group},
                              existing=[j["url"] for j in group],
                              address=("https://hongguoduanju.com/detail?series_id=" + sid if source == "Hongguo"
-                                      else "https://m.manju.v.qq.com/z/kairos/share/index.html?cid=" + sid))
+                                      else first["url"] if source=="MangoTV" else "https://m.manju.v.qq.com/z/kairos/share/index.html?cid=" + sid))
                 choose = QPushButton("Chọn thêm tập")
                 choose.clicked.connect(lambda _, item=entry: self.page.show_episodes(item, False))
                 row.action_row.addWidget(choose)
@@ -796,6 +871,11 @@ class QueueDialog(QDialog):
             self.finish(result.get("error", "Không chuẩn bị được tập tải."))
             return
         self.plan_errors = result.get("errors", [])
+        if self.transfer:
+            self.transfer.planned(result)
+            if self.plan_errors:
+                self.finish("Không thể lập danh sách tập.")
+                return
         self.page.refresh_queue()
         self.download_next()
 
@@ -810,9 +890,17 @@ class QueueDialog(QDialog):
         else:
             payload["batch"] = True
             self.message.setText("Đang xử lý hàng đợi · Tiến độ cập nhật theo từng tập")
-        self.page.request(payload, self.downloaded)
+        if self.transfer:
+            payload["episodeUrls"] = "\n".join(self.transfer.selection)
+            self.page.request(payload, self.downloaded, self.transfer.update_item)
+        else:
+            self.page.request(payload, self.downloaded)
 
     def downloaded(self, result):
+        if self.transfer:
+            self.transfer.record(result)
+        elif not self.retry_total and result.get("error"):
+            self.plan_errors.append(result["error"])
         if self.retry_total:
             self.retry_count += 1
             if not result.get("ok") or result.get("skipped"):
@@ -831,7 +919,7 @@ class QueueDialog(QDialog):
         elif self.stop_requested and result.get("remaining", 0):
             self.finish("Đã dừng sau tập hiện tại.")
         else:
-            self.finish(self.message.text())
+            self.finish(self.message.text() if self.message.text() not in self.plan_errors else "")
 
     def request_stop(self):
         self.stop_requested = True
@@ -840,6 +928,12 @@ class QueueDialog(QDialog):
 
     def finish(self, message):
         self.running = False
+        if self.transfer:
+            if not self.transfer.folder and not self.plan_errors:
+                self.plan_errors.append(message)
+            self.result_dialog = self.transfer.complete(self.stop_requested, self.plan_errors)
+            self.transfer.deleteLater()
+            self.transfer = None
         self.content.setEnabled(True)
         self.stop.setEnabled(False)
         self.start.setEnabled(True)
@@ -865,6 +959,7 @@ class VideoPage(QWidget):
         self.catalog_worker = None
         self.loaded_once = False
         self.source, self.category, self.genre, self.topic, self.page = "Hongguo", 0, "", "", 1
+        self.mango_statuses = {}
         self.query, self.translate_query = "", False
         self.search_dialog = None
         self.series, self.topics, self.has_next = [], [], False
@@ -911,13 +1006,14 @@ class VideoPage(QWidget):
             button.setAccessibleName(source)
             button.setFixedSize(40, 38)
             button.setObjectName("videoSourceButton")
-            source_icon = QIcon(str(ICON_DIR / (source + ".png")))
+            category_marks = {"Anime":"genre-animation","Phim truyền hình":"genre-tv"}
+            source_icon = action_icon(category_marks[source]) if source in category_marks else QIcon(str(ICON_DIR / (source + ".png")))
             source_icon.addPixmap(source_icon.pixmap(96, 96), QIcon.Mode.Disabled)
             button.setIcon(source_icon)
             button.setIconSize(QSize(23, 23))
             button.setCheckable(True)
             button.setChecked(source == self.source)
-            button.setEnabled(source in ("Hongguo", "Huolong", "Douyin", "BiliBili", "Xiaohongshu",
+            button.setEnabled(source in ("Hongguo", "Huolong", "MangoTV", "Douyin", "BiliBili", "Xiaohongshu",
                                          "Internet Archive", "Wikimedia Commons"))
             button.clicked.connect(lambda _, name=source: self.select_source(name))
             toolbar.addWidget(button)
@@ -1008,6 +1104,13 @@ class VideoPage(QWidget):
         self.next.clicked.connect(lambda: self.change_page(1))
         pager.addWidget(self.next)
         pager.addStretch()
+        self.source_page = QPushButton("Trang nguồn")
+        self.source_page.setIcon(action_icon("open"))
+        self.source_page.setFixedSize(128,36)
+        self.source_page.clicked.connect(lambda:QDesktopServices.openUrl(
+            QUrl("https://www.mgtv.com/lib/"+str((2,2,3,50)[self.category]))))
+        self.source_page.hide()
+        pager.addWidget(self.source_page)
         body.addLayout(pager)
         self.status = QLabel()
         self.status.setStyleSheet("color:#a4b8dc")
@@ -1034,11 +1137,13 @@ class VideoPage(QWidget):
         self.loading_dialog.hide()
         super().hideEvent(event)
 
-    def request(self, payload, callback):
+    def request(self, payload, callback, progress=None):
         self.serial += 1
         serial = self.serial
         worker = Query(serial, self.exe, payload)
         self.workers.append(worker)
+        if progress:
+            worker.progress.connect(progress)
         worker.done.connect(lambda number, result: callback(result))
         worker.finished.connect(lambda: self.workers.remove(worker) if worker in self.workers else None)
         worker.start()
@@ -1048,6 +1153,15 @@ class VideoPage(QWidget):
         self.heading.setText('Tải video &nbsp; <span style="color:#b6bdff;font-size:14px;font-weight:600">· &nbsp;' + self.source + '</span>')
 
     def select_source(self, source):
+        self.source_page.setVisible(source=="MangoTV")
+        self.grid.setHorizontalSpacing(12 if source=="MangoTV" else 10)
+        self.grid.setContentsMargins(2,0 if source=="MangoTV" else 3,2,0 if source=="MangoTV" else 3)
+        self.page_label.setMinimumWidth(90 if source=="MangoTV" else 122)
+        self.page_label.setStyleSheet("background:transparent;border:0;padding:0;font-size:13px" if source=="MangoTV" else "")
+        self.next.setLayoutDirection(Qt.LeftToRight if source=="MangoTV" else Qt.RightToLeft)
+        self.grid.setAlignment(Qt.AlignTop | (Qt.AlignHCenter if source=="MangoTV" else Qt.AlignLeft))
+        for btn,width in ((self.prev,120),(self.next,110)):
+            btn.setFixedSize(width if source=="MangoTV" else width-8,36 if source=="MangoTV" else 32)
         self.source, self.category, self.genre, self.topic, self.page = source, 0, "", "", 1
         self.query = ""
         self.topics = []
@@ -1065,9 +1179,9 @@ class VideoPage(QWidget):
                 item.widget().deleteLater()
         labels = ["Mạn kịch", "Phim người thật", "Phim AI"] if self.source == "Hongguo" else (
             ["Tất cả", "Huyền huyễn", "Đô thị", "Cổ trang", "Tình cảm", "Huyền nghi"]
-            if self.source == "Huolong" else [])
-        current = self.category if self.source == "Hongguo" else int(self.genre or "0")
-        self.filters.parentWidget().setFixedHeight(54 if self.source == "Hongguo" else 46)
+            if self.source == "Huolong" else ["Tất cả", "Phim bộ", "Phim lẻ", "Anime"] if self.source=="MangoTV" else [])
+        current = self.category if self.source in ("Hongguo","MangoTV") else int(self.genre or "0")
+        self.filters.parentWidget().setFixedHeight(54 if self.source != "Huolong" else 46)
         self.filters.parentWidget().setVisible(bool(labels))
         if labels:
             section = QLabel("Thể loại")
@@ -1076,7 +1190,7 @@ class VideoPage(QWidget):
         for index, label in enumerate(labels):
             button = QPushButton(label)
             button.setObjectName("videoFilterButton")
-            button.setFixedHeight(34 if self.source == "Hongguo" else 30)
+            button.setFixedHeight(34 if self.source != "Huolong" else 30)
             if self.source == "Hongguo":
                 button.setIcon(hongguo_category_icon(index))
                 button.setIconSize(QSize(23, 23))
@@ -1084,12 +1198,34 @@ class VideoPage(QWidget):
                 key = "all" if index == 0 else str(index)
                 button.setIcon(QIcon(str(ICON_DIR / ("HuoGenre-" + key + ".png"))))
                 button.setIconSize(QSize(20, 20))
+            elif self.source == "MangoTV":
+                key = ("mango-all", "genre-tv", "mango-film", "genre-animation")[index]
+                button.setIcon(action_icon(key))
+                button.setIconSize(QSize(22,22))
+                button.setFixedWidth((90,102,98,93)[index])
             button.setCheckable(True)
             button.setChecked(index == current)
             button.clicked.connect(lambda _, i=index: self.select_filter(i))
             self.filters.addWidget(button)
-        self.filters.addStretch()
-        if self.source == "Hongguo":
+        if self.query and self.source=="Huolong":
+            term = QLabel()
+            term.setTextFormat(Qt.PlainText)
+            term.setText(term.fontMetrics().elidedText(f'Tìm “{self.query}”', Qt.ElideRight, 210))
+            term.setToolTip(self.query)
+            term.setMinimumWidth(0)
+            term.setStyleSheet("padding-left:10px;color:#9aafcc")
+            self.filters.addWidget(term, 1)
+        else:
+            self.filters.addStretch()
+        if self.query and self.source in ("Hongguo", "Huolong"):
+            reset = QPushButton(action_icon("refresh"), "Xóa bộ lọc")
+            reset.setObjectName("videoFilterButton")
+            reset.setFixedHeight(30)
+            reset.clicked.connect(self.clear_search)
+            self.filters.addWidget(reset)
+        if self.source in ("Hongguo","MangoTV"):
+            if self.source=="MangoTV":
+                self.filters.addWidget(QLabel("Chủ đề  "))
             label = next((topic["label"] for topic in self.topics if topic["slug"] == self.topic), "Tất cả chủ đề")
             button = QPushButton(label)
             button.setObjectName("videoTopicButton")
@@ -1099,9 +1235,17 @@ class VideoPage(QWidget):
             self.filters.addWidget(button)
             self.topic_button = button
 
+    def clear_search(self):
+        self.query = ""
+        self.page = 1
+        self.rebuild_filters()
+        self.load()
+
     def select_filter(self, index):
         self.query = ""
-        if self.source == "Hongguo": self.category, self.topic = index, ""
+        if self.source in ("Hongguo","MangoTV"):
+            self.category, self.topic = index, ""
+            if self.source=="MangoTV": self.topics=[]
         else: self.genre = str(index) if index else ""
         self.page = 1
         self.rebuild_filters()
@@ -1174,7 +1318,7 @@ class VideoPage(QWidget):
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(13)
-        heading = QLabel(caption + " " + self.source)
+        heading = QLabel("Tìm phim trên MangoTV" if self.source=="MangoTV" else caption + " " + self.source)
         heading.setStyleSheet("font-size:22px;font-weight:700")
         heading.setFixedHeight(28)
         layout.addWidget(heading)
@@ -1184,14 +1328,14 @@ class VideoPage(QWidget):
         name.setFixedHeight(38)
         name.setPlaceholderText("Nhập tên phim, mã bộ hoặc dán link chia sẻ…" if movie else "Nhập tên video, mã bộ hoặc link nguồn…")
         row.addWidget(name, 1)
-        if self.source in ("Hongguo", "Huolong"):
+        if self.source in ("Hongguo", "Huolong", "MangoTV"):
             translate = QPushButton("Dịch sang tiếng Trung")
             translate.setIcon(action_icon("translate"))
             translate.setFixedSize(183, 36)
             translate.setAutoDefault(False)
             translate.clicked.connect(lambda: self.translate_search_text(name, translate))
             row.addWidget(translate)
-        submit = QPushButton("Tìm phim" if movie else "Tìm / Quét")
+        submit = QPushButton("Tìm phim" if movie else "Tìm video" if self.source=="MangoTV" else "Tìm / Quét")
         submit.setIcon(action_icon("search"))
         submit.setObjectName("searchSubmit")
         submit.setFixedSize(112 if movie else 121, 36)
@@ -1199,6 +1343,11 @@ class VideoPage(QWidget):
         submit.clicked.connect(dialog.accept)
         row.addWidget(submit)
         layout.addLayout(row)
+        if self.source=="MangoTV":
+            hint = QLabel("Tìm theo tên gốc, tên Việt hoặc liên kết MangoTV. Tìm theo tên trong giới hạn quét của cấu hình tải.")
+            hint.setWordWrap(True)
+            hint.setStyleSheet("color:#9bb8df")
+            layout.addWidget(hint)
         close = QPushButton("Đóng")
         close.setFixedSize(61, 36)
         close.setAutoDefault(False)
@@ -1209,9 +1358,48 @@ class VideoPage(QWidget):
         query = name.text().strip()
         dialog.deleteLater()
         if accepted:
+            if self.open_direct_search(query):
+                return
             self.query = query
+            if self.source in ("Huolong", "Hongguo"):
+                self.rebuild_filters()
+            if self.source=="MangoTV":
+                self.category,self.topic,self.topics=0,"",[]
+                self.rebuild_filters()
             self.page = 1
             self.load()
+
+    def open_direct_search(self, query):
+        patterns = {
+            "Hongguo": r"(?:^|series_id=|/player/)(\d{8,24})(?:$|[/?&#\s])",
+            "Huolong": r"(?:^|cid=|/cover/)([a-zA-Z0-9]{15})(?:$|[/?&#\s])",
+        }
+        source = self.source
+        if source not in patterns:
+            return False
+        match = re.search(patterns[source], query)
+        if not match:
+            return False
+        sid = match.group(1)
+        self.catalog_serial += 1
+        serial = self.catalog_serial
+        if self.catalog_worker:
+            self.catalog_worker.cancel()
+        self.catalog_pending = True
+        self.loading_dialog.show_centered("Đang lấy danh sách tập…")
+        def found(result):
+            if serial != self.catalog_serial or self.source != source:
+                return
+            self.catalog_pending = False
+            self.loading_dialog.hide()
+            item = next((row for row in result.get("series", []) if str(row["id"]) == sid), None)
+            if not item:
+                self.status.setText(result.get("error") or "Không tìm thấy bộ phim theo mã này.")
+                self.status.show()
+                return
+            self.show_episodes(dict(item, source=source, from_search=True), False)
+        self.catalog_worker = self.request({"action":source.lower()+"-page", "query":sid, "page":1}, found)
+        return True
 
     def translate_search_text(self, field, button):
         query = field.text().strip()
@@ -1248,15 +1436,15 @@ class VideoPage(QWidget):
         self.refresh_queue()
         self.prev.setEnabled(False)
         self.next.setEnabled(False)
-        if self.source not in ("Hongguo", "Huolong") and not self.query:
+        if self.source not in ("Hongguo", "Huolong", "MangoTV") and not self.query:
             self.series = []
             self.refresh_cards()
             self.status.show()
             self.status.setText("Bấm Tìm kiếm để nhập từ khóa hoặc liên kết công khai.")
             self.loading_dialog.hide()
             return
-        payload = ({"action": "hongguo-page", "query": self.query, "category": self.category, "topic": self.topic,
-                    "page": self.page} if self.source == "Hongguo" else
+        payload = ({"action": "mango-page" if self.source=="MangoTV" else "hongguo-page", "query": self.query, "category": self.category, "topic": self.topic,
+                    "page": self.page} if self.source in ("Hongguo","MangoTV") else
                    {"action": "huolong-page", "genre": self.genre, "query": self.query,
                     "translate": self.translate_query, "page": self.page} if self.source == "Huolong" else
                    {"action": "source-page", "source": self.source, "query": self.query, "page": self.page})
@@ -1303,7 +1491,7 @@ class VideoPage(QWidget):
         self.status.setVisible(bool(self.query and not self.series))
         if self.query and not self.series:
             self.status.setText("Không tìm thấy kết quả. Xóa từ khóa để quay lại danh mục.")
-        if self.source in ("Hongguo", "Huolong"):
+        if self.source in ("Hongguo", "Huolong", "MangoTV"):
             source = self.source
             self.request({"action": "favorites", "source": source},
                          lambda response: self.favorites_loaded(response) if source == self.source else None)
@@ -1311,6 +1499,7 @@ class VideoPage(QWidget):
 
     def queued_loaded(self, result):
         if result.get("ok"):
+            self.mango_statuses={j["url"]:j["status"] for j in result.get("jobs",[]) if j.get("source")=="MangoTV"}
             self.queue_button.set_count(result["positionCount"])
             queued = {str(item.get("id")) for item in result.get("series", [])
                       if (item.get("source") or "Hongguo") == self.source}
@@ -1335,29 +1524,36 @@ class VideoPage(QWidget):
             if item.widget():
                 item.widget().hide()
                 item.widget().deleteLater()
-        unit = "phim" if self.source == "Hongguo" else "mục"
+        unit = "phim" if self.source == "Hongguo" else "bộ" if self.source=="MangoTV" else "mục"
         if not self.series:
             self.page_label.setText(f"Trang {self.page} · 0 {unit}")
             self.prev.setEnabled(self.page > 1)
             self.next.setEnabled(False)
             return
         viewport = self.scroll.viewport().size()
+        ratio = 1/1.52 if self.source=="MangoTV" else 0.6893203883495146
         best = (0, -16)
         columns = 8
         for candidate in range(1, 17):
             rows = (16 + candidate - 1) // candidate
             cell_width = max(1, (viewport.width() - 1) // candidate)
             cell_height = max(1, (viewport.height() - 1) // rows)
-            poster_height = min(cell_height - 52, int((cell_width - 12) / 0.6893203883495146))
+            poster_height = min(cell_height - (47 if self.source=="MangoTV" else 52), int((cell_width - 12) / ratio))
             score = (poster_height, -(candidate * rows - 16))
             if score > best:
                 best, columns = score, candidate
-        width = max(50, int(best[0] * 0.6893203883495146))
+        width = max(50, int(best[0] * ratio))
+        if self.source=="MangoTV":
+            # Keep two rows, their titles and the footer within the viewport.
+            rows=(16+columns-1)//columns
+            width=min(200,(viewport.width()-4-12*(columns-1))//columns,
+                      int(((viewport.height()-10*(rows-1))//rows-41)/1.52))
+            width=max(50,width)
         for index, series in enumerate(shown):
             card = Card(series, self.network, width, series.get("id") in self.favorite_ids,
-                        self.source not in ("Hongguo", "Huolong"),
+                        self.source not in ("Hongguo", "Huolong", "MangoTV"),
                         str(series.get("id")) in self.queued_ids)
-            if self.source in ("Hongguo", "Huolong"):
+            if self.source in ("Hongguo", "Huolong", "MangoTV"):
                 card.selected.connect(self.show_episodes)
                 card.queued.connect(self.toggle_queue)
                 card.favored.connect(self.toggle_favorite)
@@ -1404,13 +1600,27 @@ class VideoPage(QWidget):
         if not result.get("ok"):
             QMessageBox.warning(self, "Danh sách tập", result.get("error", "Không lấy được danh sách tập."))
             return
+        if series.get("source")=="MangoTV" and "statuses" not in series:
+            series["statuses"] = self.mango_statuses.copy()
+            series["existing"] = list(self.mango_statuses)
+        if series.get("source")=="MangoTV" and not series.get("cover"):
+            series["cover"]=self.cover_urls.get(("MangoTV",series.get("id")),"")
         self.status.setText("Đã lấy %d tập" % len(result.get("episodes", [])))
+        if series.pop("from_search", False):
+            series["numbers"] = [row["number"] for row in result["episodes"][:50]]
         dialog = Episodes(series, result.get("episodes", []), self, quick)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             numbers = dialog.selected_numbers()
             if not numbers:
                 QMessageBox.warning(self, "Chọn tập", "Hãy chọn ít nhất một tập.")
             else:
+                if quick and series.get("source")=="MangoTV":
+                    if self.queue_dialog and self.queue_dialog.running:
+                        self.show_queue()
+                        return
+                    chosen = set(numbers)
+                    series = dict(series, selection={e["address"]:e["number"] for e in result["episodes"]
+                                                     if e["number"] in chosen})
                 self.enqueue(series, numbers, quick)
 
     def toggle_queue(self, series):
@@ -1472,14 +1682,15 @@ class VideoPage(QWidget):
 
     def hongguo_favorites_for_dialog(self, first):
         self.request({"action": "favorites", "source": "Huolong"},
-                     lambda second: self.open_favorites(first, second))
+                     lambda second: self.request({"action":"favorites","source":"MangoTV"},
+                         lambda third:self.open_favorites(first,second,third)))
 
-    def open_favorites(self, hongguo, huolong):
-        if not hongguo.get("ok") or not huolong.get("ok"):
-            QMessageBox.warning(self, "Theo dõi phim", hongguo.get("error") or huolong.get("error") or "Không đọc được danh sách.")
+    def open_favorites(self, hongguo, huolong, mango):
+        if not hongguo.get("ok") or not huolong.get("ok") or not mango.get("ok"):
+            QMessageBox.warning(self, "Theo dõi phim", hongguo.get("error") or huolong.get("error") or mango.get("error") or "Không đọc được danh sách.")
             return
         series = [dict(item, source=source) for source, result in
-                  (("Hongguo", hongguo), ("Huolong", huolong)) for item in result.get("series", [])]
+                  (("Hongguo", hongguo), ("Huolong", huolong), ("MangoTV",mango)) for item in result.get("series", [])]
         dialog = QDialog(self)
         dialog.setWindowTitle("Theo dõi phim")
         dialog.setStyleSheet(STYLE + """
@@ -1512,7 +1723,7 @@ class VideoPage(QWidget):
         filters.addWidget(finder, 1)
         source_filter = QComboBox()
         source_filter.setFixedSize(122, 32)
-        source_filter.addItems(("Tất cả nguồn", "Hongguo", "Huolong"))
+        source_filter.addItems(("Tất cả nguồn", "Hongguo", "Huolong","MangoTV"))
         filters.addWidget(source_filter)
         order = QComboBox()
         order.setFixedSize(97, 32)
@@ -1562,7 +1773,7 @@ class VideoPage(QWidget):
             information.setSpacing(3)
             information.setAlignment(Qt.AlignVCenter)
             information.addWidget(name)
-            detail = QLabel("%s · %s tập" % ("Hồng Quả" if entry["source"] == "Hongguo" else "Huolong", entry.get("episodes", 0)))
+            detail = QLabel("%s · %s tập" % ("Hồng Quả" if entry["source"] == "Hongguo" else entry["source"], entry.get("episodes", 0)))
             detail.setStyleSheet("color:#9ab5d5;border:0")
             information.addWidget(detail)
             line.addLayout(information, 1)
@@ -1842,9 +2053,13 @@ class VideoPage(QWidget):
         self.queued_loaded(result)
         if not self.queue_dialog:
             self.queue_dialog = QueueDialog(self)
-        self.queue_dialog.show()
-        self.queue_dialog.raise_()
         self.queue_dialog.set_items(result)
+        if self.quick_series and self.quick_series.get("selection") and not self.queue_dialog.running:
+            self.queue_dialog.transfer = TransferDialog(self.queue_dialog, self.quick_series, action_icon, STYLE)
+            self.queue_dialog.transfer.show()
+        else:
+            self.queue_dialog.show()
+            self.queue_dialog.raise_()
         if self.quick_series:
             series = self.quick_series
             self.quick_series = None

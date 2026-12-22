@@ -18,13 +18,13 @@ partial class StudioClone {
         public string Id, Title, Cover, Address;
         public int Episodes;
     }
-    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path){
+    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path,bool mango=false){
         if(!File.Exists(path))return new List<HuolongFavorite>();
         if(new FileInfo(path).Length>1048576)throw new IOException("Danh sách yêu thích quá lớn.");
         var entries=new JavaScriptSerializer().Deserialize<List<HuolongFavorite>>(File.ReadAllText(path));
-        if(entries==null||entries.Any(e=>e==null||!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
-            String.IsNullOrWhiteSpace(e.Title)||e.Address==null||!e.Address.StartsWith("https://m.manju.v.qq.com/",StringComparison.Ordinal)))
-            throw new InvalidDataException("Danh sách yêu thích HuoLong không hợp lệ.");
+        if(entries==null||entries.Any(e=>e==null||string.IsNullOrWhiteSpace(e.Title)||(mango?!MangoCatalog.Valid(e.Id,e.Address):!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
+            e.Address==null||!e.Address.StartsWith("https://m.manju.v.qq.com/",StringComparison.Ordinal))))
+            throw new InvalidDataException("Danh sách yêu thích không hợp lệ.");
         return entries;
     }
     internal static void SaveHuolongFavorites(string path,List<HuolongFavorite> entries){
@@ -40,6 +40,12 @@ partial class StudioClone {
         var entries=new JavaScriptSerializer().Deserialize<List<HongguoSeriesRequest>>(File.ReadAllText(path));
         if(entries==null)throw new InvalidDataException("Hàng đợi phim không hợp lệ.");
         foreach(var entry in entries){
+            if(entry!=null&&entry.Source=="MangoTV"){
+                if(!MangoCatalog.Valid(entry.SeriesId,entry.Address)||string.IsNullOrWhiteSpace(entry.Title)||
+                   (entry.Numbers!=null&&(entry.Numbers.Length>10000||entry.Numbers.Any(n=>n<1||n>10000))))
+                    throw new InvalidDataException("Mục MangoTV không hợp lệ.");
+                continue;
+            }
             bool huolong=entry!=null&&entry.Source=="Huolong";
             if(entry==null || !(huolong?Regex.IsMatch(entry.SeriesId??"",@"^[A-Za-z0-9]{15}$"):
                 Regex.IsMatch(entry.SeriesId??"",@"^\d{8,24}$")) ||
@@ -74,6 +80,7 @@ partial class StudioClone {
     }
     internal sealed class VideoTransfer {
         public bool RequireFull;
+        public double ExpectedSeconds;
         public string Url, Path, Quality, Status="Đang chờ", Error="", GroupKey="";
         [ScriptIgnore] internal bool Active {get{return Status=="Đang chờ"||Status=="Đang tải";}}
         public VideoTransfer(){}
@@ -129,7 +136,7 @@ partial class StudioClone {
             string name=CatalogFilename(title,"Video")+" - Tập "+e.Number.ToString("D3")+(PlatformVideo.SourceOf(url)=="Hongguo"&&!e.RequireFull?" - Xem trước":"");
             string path=Path.Combine(folder,name+suffix);
             if(File.Exists(path)||!paths.Add(path))continue;
-            result.Add(new VideoTransfer{Url=url,Path=path,Quality=quality,RequireFull=e.RequireFull,GroupKey=groupKey});
+            result.Add(new VideoTransfer{Url=url,Path=path,Quality=quality,ExpectedSeconds=e.DurationSeconds,RequireFull=e.RequireFull,GroupKey=groupKey});
         }
         return result;
     }

@@ -46,6 +46,41 @@ internal static class HongguoCatalog {
         {"喜剧","Hài kịch"},{"灾难","Thảm họa"},{"战争","Chiến tranh"},{"魔幻","Ma huyễn"}
     };
 
+    sealed class SearchResult {
+        public bool more {get;set;}
+        public List<SearchRow> rows {get;set;}
+    }
+    sealed class SearchRow {
+        public string id {get;set;}
+        public string title {get;set;}
+        public string cover {get;set;}
+        public int count {get;set;}
+    }
+    internal static HongguoCatalogPage Search(string query,int page,string folder) {
+        if(page<1||page>50||query.Length>80)throw new ArgumentException("Hongguo hỗ trợ tối đa 80 ký tự và 50 trang.");
+        Directory.CreateDirectory(folder);
+        string output=Path.Combine(folder,"search-"+Guid.NewGuid().ToString("N")+".json");
+        string tools=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge");
+        try {
+            using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(50))){
+                SpeechProcess.Execute(Path.Combine(tools,"node.exe"),new[]{Path.Combine(tools,"search.cjs"),
+                    Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(query)),page.ToString(),output},
+                    timeout.Token,info=>info.WorkingDirectory=tools);
+            }
+            var data=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<SearchResult>(File.ReadAllText(output));
+            if(data==null||data.rows==null)throw new IOException("Không đọc được kết quả Hongguo.");
+            var result=new HongguoCatalogPage{HasNext=data.more&&page<50};
+            foreach(var row in data.rows){
+                if(!Regex.IsMatch(row.id??"",@"^\d{8,24}$")||String.IsNullOrWhiteSpace(row.title))continue;
+                result.Series.Add(new HongguoSeries{Title=row.title,Address=Origin+"/detail?series_id="+row.id,
+                    Cover=PublicCover(row.cover),Episodes=row.count,Tags=new string[0]});
+            }
+            return result;
+        } catch(OperationCanceledException){throw new IOException("Tìm kiếm Hongguo quá thời gian chờ.");}
+        catch(IOException e){throw new IOException("Không tìm được phim trên Hongguo. "+e.Message,e);}
+        finally{if(File.Exists(output))File.Delete(output);}
+    }
+
     internal static HongguoCatalogPage Read(int category,string topic,int page) {
         if(category<0 || category>=Categories.Length || page<1)throw new ArgumentOutOfRangeException();
         if(!String.IsNullOrEmpty(topic) && !Regex.IsMatch(topic,@"^[a-z0-9-]+$"))

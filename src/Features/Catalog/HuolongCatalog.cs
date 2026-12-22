@@ -147,32 +147,71 @@ internal static class HuolongCatalog {
                 foreach(var child in Items(Get(row,key)))CollectIds(child,ids,ref visited);
         }
     }
-    internal static HuolongPage Search(int page,string query){
-        if(page<1||page>10)throw new ArgumentOutOfRangeException("page");
-        query=(query??"").Trim();if(query.Length==0)throw new ArgumentException("Nhập tên phim Huolong.");
-        var direct=System.Text.RegularExpressions.Regex.Match(query,@"(?:^|cid=|/cover/)([a-zA-Z0-9]{15})(?:$|[/?&#\s])");
+    static string TitleKey(string text){
+        return new string(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+    }
+    static List<string> SearchIds(int page,string query){
         var ids=new List<string>();
-        if(direct.Success)ids.Add(direct.Groups[1].Value);
-        else {
         var body=new Dictionary<string,object>{{"query",query},{"pagenum",page-1},{"pagesize",30},
             {"pageIndex",0},{"queryFrom",page==1?0:3},{"filterValue",""},{"version","26022601"},
             {"clientType",2},{"uuid",Guid.NewGuid().ToString("N")},{"retry",0},{"featureList",new[]{
                 "DEFAULT_FEFEATURE","PC_SHORT_VIDEOS_WATERFALL","PC_WANT_EPISODE_V2","PC_WANT_EPISODE","RECOMMEND_AI_QUERY"}}};
         var data=Post(SearchUrl,body);int visited=0;
         CollectIds(data,ids,ref visited);
-        }
-        var result=new HuolongPage();if(ids.Count==0)return result;
+        if(Get(data,"areaBoxList")==null&&Get(data,"normalList")==null)
+            throw new IOException("Tencent chưa trả được danh sách tìm kiếm Huolong.");
+        return ids;
+    }
+    static void AddCovers(HuolongPage result,List<string> ids,string term){
+        if(ids.Count==0)return;
         var details=Post(CoverUrl,new Dictionary<string,object>{{"cids",ids.ToArray()},{"appid","10001"}});
         var covers=Map(Get(details,"cover_infos"));
         foreach(string id in ids){
             var row=Map(Get(covers,id));string title=String(Get(row,"title"));if(title.Length==0)continue;
+            if(term!=null){
+                // MbSearch includes recommendations, commentary and other Tencent channels.
+                if(!TitleKey(title).Contains(term))continue;
+                var categories=Items(Get(row,"category_map")).Select(String);
+                if(!categories.Contains("11882"))continue;
+                // Approximation for numbered compilation/volume editions in mixed results.
+                if(Regex.IsMatch(title,@"\d+.+(?:合集|[（(][上中下][）)])$"))continue;
+            }
             string cover=String(Get(row,"new_pic_vt"));if(cover.Length==0)cover=String(Get(row,"big_horizontal_pic_url"));
             var vids=VideoIds(row);
             if(vids.Length==0)continue;
             result.Series.Add(new HuolongSeries{Id=id,Title=title,Cover=cover,Episodes=vids.Length,
                 Address="https://m.manju.v.qq.com/z/kairos/share/index.html?cid="+id+"&vid="+vids[0]});
         }
-        result.HasNext=ids.Count>=30;
+    }
+
+    internal static HuolongPage Search(int page,string query){
+        if(page<1||page>10)throw new ArgumentOutOfRangeException("page");
+        query=(query??"").Trim();
+        var result=new HuolongPage();
+        var direct=Regex.Match(query,@"(?:^|cid=|/cover/)([a-zA-Z0-9]{15})(?:$|[/?&#\s])");
+        if(direct.Success){
+            AddCovers(result,new List<string>{direct.Groups[1].Value},null);
+            return result;
+        }
+        string term=TitleKey(query);
+        if(term.Length==0)return result;
+        var seen=new HashSet<string>();
+        for(int i=1;i<=10&&result.Series.Count<=page*16;i++){
+            var ids=SearchIds(i,query).Where(seen.Add).ToList();
+            if(ids.Count==0)break;
+            int before=result.Series.Count;
+            AddCovers(result,ids,term);
+            if(ids.Count<30||before==result.Series.Count)break;
+        }
+        // A full channel title may be missing from the search response.
+        if(result.Series.Count==0){
+            try {
+                result.Series.AddRange(Browse(1).Series.Where(row=>TitleKey(row.Title)==term));
+            }catch(WebException){}catch(IOException){}
+        }
+        result.HasNext=page<10&&result.Series.Count>page*16;
+        result.Series.RemoveRange(0,Math.Min((page-1)*16,result.Series.Count));
+        if(result.Series.Count>16)result.Series.RemoveRange(16,result.Series.Count-16);
         return result;
     }
 }

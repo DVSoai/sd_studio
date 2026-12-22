@@ -21,7 +21,7 @@ $qtSource=Join-Path $PSScriptRoot 'qt_video'
 if(Test-Path -LiteralPath $qtSource){
     $qtTarget=Join-Path $out 'qt_video'
     [IO.Directory]::CreateDirectory($qtTarget)|Out-Null
-    foreach($name in @('video_page.py','qt_host.py','studio_workspace.py','gpu_monitor.py')){
+    foreach($name in @('video_page.py','transfer_dialog.py','qt_host.py','studio_workspace.py','gpu_monitor.py')){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
     }
 }
