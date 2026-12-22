@@ -16,6 +16,9 @@ internal static class MangoCatalog {
             if(episode!=null)expected=episode.durationSeconds;
         }
         if(!(expected>0))throw new IOException("Không xác định được thời lượng gốc của tập MangoTV.");
+        VerifyLength(path,expected);
+    }
+    internal static void VerifyLength(string path,double expected){
         using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20))){
             string probe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge","ffprobe.exe");
             string info=SpeechProcess.Execute(probe,new[]{"-v","error","-select_streams","v:0","-show_entries",
@@ -23,7 +26,7 @@ internal static class MangoCatalog {
             double actual;
             if(!double.TryParse(info.Trim(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out actual)
                 ||!(actual>0)||double.IsInfinity(actual))
-                throw new IOException("Không đọc được thời lượng video MangoTV.");
+                throw new IOException("Không đọc được thời lượng video.");
             if(actual+Math.Min(3,expected*0.02)<expected)
                 throw new IOException("Nguồn chỉ trả một phần tập; chưa tính là tải hoàn tất.");
         }
@@ -60,10 +63,43 @@ internal static class MangoCatalog {
     static int Count(string text){
         int n;return int.TryParse(Regex.Match(text??"",@"\d+(?=集)").Value,out n)?n:1;
     }
+    sealed class Config {public List<Filter> listItems{get;set;}}
+    sealed class Filter {public string eName{get;set;} public List<Tag> items{get;set;}}
+    sealed class Tag {public string tagName{get;set;} public string tagId{get;set;}}
+    static readonly Dictionary<string,string> Labels=new Dictionary<string,string>{
+        {"爱情","Tình cảm"},{"都市","Đô thị"},{"青春","Thanh xuân"},{"奇幻","Kỳ ảo"},{"军旅","Quân đội"},
+        {"武侠","Võ hiệp"},{"古装","Cổ trang"},{"科幻","Khoa học viễn tưởng"},{"竞技","Thi đấu"},{"传奇","Truyền kỳ"},
+        {"家庭","Gia đình"},{"历史","Lịch sử"},{"仙侠","Tiên hiệp"},{"喜剧","Hài"},{"革命","Cách mạng"},
+        {"悬疑","Bí ẩn"},{"民国","Dân quốc"},{"现实","Hiện thực"},{"乡村","Nông thôn"},{"权谋","Quyền mưu"},
+        {"商战","Thương chiến"},{"逆袭","Nghịch tập"},{"年代剧","Phim thời kỳ"},{"神话","Thần thoại"},
+        {"剧情","Chính kịch"},{"动作","Hành động"},{"战争","Chiến tranh"},{"冒险","Phiêu lưu"},{"搞笑","Hài"}
+    };
+    static string Label(string name){return Labels.ContainsKey(name)?Labels[name]:name;}
+    static Dictionary<string,Dictionary<int,string>> Topics(int category,int channel){
+        var channels=category==0?new[]{2,3,50}:new[]{channel};
+        var sets=new Filter[channels.Length];
+        System.Threading.Tasks.Parallel.For(0,channels.Length,i=>{
+            var config=Read<Config>("https://pianku.api.mgtv.com/rider/config/channel/v1?allowedRC=1&platform=pcweb&_support=10000000&channelId="+channels[i]);
+            sets[i]=config.listItems.FirstOrDefault(f=>f.eName=="kind");
+        });
+        var result=new Dictionary<string,Dictionary<int,string>>();
+        for(int i=0;i<sets.Length;i++){
+            if(sets[i]==null||sets[i].items==null)continue;
+            foreach(var tag in sets[i].items){
+                if(tag.tagId=="a1"||String.IsNullOrWhiteSpace(tag.tagName)||String.IsNullOrEmpty(tag.tagId))continue;
+                var key=Label(tag.tagName.Trim());
+                if(!result.ContainsKey(key))result[key]=new Dictionary<int,string>();
+                result[key][channels[i]]=tag.tagId;
+            }
+        }
+        return result;
+    }
     internal static object Browse(int category,int page,string topic,string query,int limit,bool translate){
         if(category<0||category>3||page<1||page>1000)throw new ArgumentException("Trang MangoTV không hợp lệ.");
         int channel=new[]{2,2,3,50}[category];
-        bool filtered=query.Length>0||topic.Length>0;
+        var filters=Topics(category,channel);
+        if(topic.Length>0&&!filters.ContainsKey(topic))throw new ArgumentException("Chủ đề MangoTV không còn khả dụng.");
+        bool filtered=query.Length>0;
         int offset=filtered?(page-1)*16:0;
         var items=new List<Movie>();
         bool more=false;
@@ -91,22 +127,35 @@ internal static class MangoCatalog {
             });
             items.AddRange(pages.SelectMany(x=>x));
         }else{
-            int size=filtered?Math.Min(limit,100):16;
-            for(int n=filtered?1:page;items.Count<(filtered?limit:16);n++){
-                var data=Read<Listing>("https://pianku.api.mgtv.com/rider/list/pcweb/v3?channelId="+channel+"&pn="+n+"&pc="+size);
-                if(data.hitDocs==null)throw new IOException("Không đọc được danh mục MangoTV.");
-                items.AddRange(data.hitDocs);
-                more=data.hasMore;
-                if(!filtered||!more||data.hitDocs.Count==0||n>=5)break;
+            var selected=topic.Length>0?filters[topic]:new Dictionary<int,string>{{channel,"a1"}};
+            // Each channel uses its own tag IDs. Keep a stable, round-robin order across pages.
+            var list=selected.ToArray();
+            var pages=new Listing[list.Length];
+            int offsetInChannels=(page-1)*16;
+            System.Threading.Tasks.Parallel.For(0,list.Length,i=>{
+                int start=(offsetInChannels+list.Length-1-i)/list.Length;
+                int count=(offsetInChannels+16+list.Length-1-i)/list.Length-start;
+                var docs=new List<Movie>();
+                bool next=false;
+                for(int pn=start/16+1;docs.Count<count;pn++){
+                    var part=Read<Listing>("https://pianku.api.mgtv.com/rider/list/pcweb/v3?platform=pcweb&channelId="+list[i].Key+
+                        "&pn="+pn+"&pc=16&hudong=1&_support=10000000&area=a1&year=all&sort=all&chargeInfo=all&kind="+Uri.EscapeDataString(list[i].Value));
+                    if(part.hitDocs==null)throw new IOException("Không đọc được danh mục MangoTV.");
+                    docs.AddRange(part.hitDocs.Skip(pn==start/16+1?start%16:0));
+                    next=part.hasMore||docs.Count>count;
+                    if(!part.hasMore||part.hitDocs.Count==0)break;
+                }
+                pages[i]=new Listing{hitDocs=docs.Take(count).ToList(),hasMore=next};
+            });
+            for(int n=0;n<16;n++){
+                var docs=pages[(offsetInChannels+n)%list.Length].hitDocs;
+                if(docs.Count>n/list.Length)items.Add(docs[n/list.Length]);
             }
+            more=pages.Any(d=>d.hasMore);
         }
         var rows=items.Take(filtered?limit:16).Where(x=>Valid(x.clipId,x.Address)&&!string.IsNullOrEmpty(x.title))
             .GroupBy(x=>x.clipId).Select(x=>x.First()).ToList();
-        var tags=rows.SelectMany(x=>x.kind??new string[0]).Distinct().ToList();
-        if(topic.Length>0&&!tags.Contains(topic))tags.Add(topic);
-        var labels=tags.Select(t=>new HongguoSeries{Title=t}).ToList();
-        if(translate)VideoTitleTranslator.Translate(labels);
-        var matched=rows.Where(x=>topic.Length==0||(x.kind??new string[0]).Contains(topic)).ToList();
+        var matched=rows;
         var names=matched.Select(x=>new HongguoSeries{Title=x.title}).ToList();
         if(translate)VideoTitleTranslator.Translate(names);
         var results=matched.Select((x,i)=>new {id=x.clipId,title=names[i].Title,original=x.title,
@@ -115,7 +164,7 @@ internal static class MangoCatalog {
             .Where(x=>query.Length==0||x.id==query||x.title.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||
                        x.original.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).ToList();
         return new {ok=true,series=results.Skip(offset).Take(16).ToArray(),hasNext=filtered?results.Count>offset+16:more,
-            topics=new[]{new{slug="",label="Tất cả chủ đề"}}.Concat(tags.Select((t,i)=>new{slug=t,label=labels[i].Title})).ToArray()};
+            topics=new[]{new{slug="",label="Tất cả chủ đề"}}.Concat(filters.Keys.Select(t=>new{slug=t,label=t})).ToArray()};
     }
 
     internal sealed class Episode {

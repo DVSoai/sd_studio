@@ -31,6 +31,9 @@ if(Test-Path -LiteralPath $originalActionIcons){
     [IO.Directory]::CreateDirectory($actionTarget)|Out-Null
     Copy-Item "$originalActionIcons/*" -Destination $actionTarget -Recurse -Force
 }
+$plugin=Join-Path $out 'VideoPlugins/WeTV/yt_dlp_plugins/extractor'
+[IO.Directory]::CreateDirectory($plugin)|Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'src/Tools/WeTV/yt_dlp_plugins/extractor/wetv.py') -Destination $plugin -Force
 $bridgeSource=Join-Path $PSScriptRoot 'src/Tools/HongguoBridge'
 $bridgeTarget=Join-Path $out 'HongguoBridge'
 if(Test-Path -LiteralPath $bridgeSource){

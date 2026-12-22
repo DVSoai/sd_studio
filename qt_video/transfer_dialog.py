@@ -1,4 +1,4 @@
-"""Qt feedback for a single MangoTV download selection."""
+"""Qt feedback for a single series download selection."""
 from pathlib import Path
 import time
 import sys
@@ -80,8 +80,19 @@ class TransferDialog(QDialog):
         title.setText(title.fontMetrics().elidedText(self.name, Qt.ElideRight, 600))
         title.setToolTip(self.name)
         column.addWidget(title)
-        self.meta = QLabel("MangoTV")
-        column.addWidget(self.meta)
+        self.platform = series.get("source","MangoTV")
+        self.meta = QLabel(self.platform)
+        if self.platform=="WeTV":
+            chips = QHBoxLayout()
+            column.addLayout(chips)
+            self.meta.setText("wetv.vip")
+            self.quality_label, self.parallel_label = QLabel(), QLabel()
+            for chip in (self.meta,self.quality_label,self.parallel_label):
+                chip.setStyleSheet("background:#232941;color:#bac5df;border-radius:7px;padding:5px 11px")
+                chips.addWidget(chip)
+            chips.addStretch()
+        else:
+            column.addWidget(self.meta)
         row = QHBoxLayout()
         root.addLayout(row)
         self.stage = QLabel("Tiến độ lượt tải\nĐang lấy luồng phát…")
@@ -156,8 +167,13 @@ class TransferDialog(QDialog):
 
     def planned(self, result):
         quality = result.get("quality","best")
-        self.meta.setText("MangoTV     ·     %s     ·     %s tải đồng thời" %
-                          ("Cao nhất có sẵn" if quality=="best" else quality+"p", result.get("parallel",1)))
+        label="Cao nhất có sẵn" if quality=="best" else quality+"p"
+        count=str(result.get("parallel",1))+" tải đồng thời"
+        if self.platform=="WeTV":
+            self.quality_label.setText(label)
+            self.parallel_label.setText(count)
+        else:
+            self.meta.setText("     ·     ".join((self.platform,label,count)))
         self.folder = result.get("folder")
         if self.folder:
             self.open.setEnabled(True)
@@ -237,7 +253,7 @@ class TransferDialog(QDialog):
         header.addWidget(mark)
         labels = QVBoxLayout()
         header.addLayout(labels,1)
-        heading = "Tải video thành công" if ok else "Đã dừng tải" if stopped else "Tải video chưa thành công"
+        heading = "Đã tải xong video" if ok and self.platform=="WeTV" else "Tải video thành công" if ok else "Đã dừng tải" if stopped else "Tải video chưa thành công"
         labels.addWidget(QLabel(heading,objectName="title"))
         name = QLabel()
         name.setTextFormat(Qt.PlainText)
@@ -262,6 +278,7 @@ class TransferDialog(QDialog):
             dialog.adjustSize()
         toggle.clicked.connect(expand)
         footer.addWidget(toggle)
+        toggle.setVisible(self.platform!="WeTV" or bool(self.errors or self.warnings))
         footer.addStretch()
         more = QPushButton(self.icon("download"),"Tải tiếp")
         more.clicked.connect(dialog.accept)

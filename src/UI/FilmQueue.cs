@@ -18,11 +18,11 @@ partial class StudioClone {
         public string Id, Title, Cover, Address;
         public int Episodes;
     }
-    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path,bool mango=false){
+    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path,bool mango=false,bool wetv=false){
         if(!File.Exists(path))return new List<HuolongFavorite>();
         if(new FileInfo(path).Length>1048576)throw new IOException("Danh sách yêu thích quá lớn.");
         var entries=new JavaScriptSerializer().Deserialize<List<HuolongFavorite>>(File.ReadAllText(path));
-        if(entries==null||entries.Any(e=>e==null||string.IsNullOrWhiteSpace(e.Title)||(mango?!MangoCatalog.Valid(e.Id,e.Address):!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
+        if(entries==null||entries.Any(e=>e==null||string.IsNullOrWhiteSpace(e.Title)||(wetv?!WeTvCatalog.Valid(e.Id,e.Address):mango?!MangoCatalog.Valid(e.Id,e.Address):!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
             e.Address==null||!e.Address.StartsWith("https://m.manju.v.qq.com/",StringComparison.Ordinal))))
             throw new InvalidDataException("Danh sách yêu thích không hợp lệ.");
         return entries;
@@ -40,10 +40,10 @@ partial class StudioClone {
         var entries=new JavaScriptSerializer().Deserialize<List<HongguoSeriesRequest>>(File.ReadAllText(path));
         if(entries==null)throw new InvalidDataException("Hàng đợi phim không hợp lệ.");
         foreach(var entry in entries){
-            if(entry!=null&&entry.Source=="MangoTV"){
-                if(!MangoCatalog.Valid(entry.SeriesId,entry.Address)||string.IsNullOrWhiteSpace(entry.Title)||
+            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV")){
+                if(!(entry.Source=="WeTV"?WeTvCatalog.Valid(entry.SeriesId,entry.Address):MangoCatalog.Valid(entry.SeriesId,entry.Address))||string.IsNullOrWhiteSpace(entry.Title)||
                    (entry.Numbers!=null&&(entry.Numbers.Length>10000||entry.Numbers.Any(n=>n<1||n>10000))))
-                    throw new InvalidDataException("Mục MangoTV không hợp lệ.");
+                    throw new InvalidDataException("Mục "+entry.Source+" không hợp lệ.");
                 continue;
             }
             bool huolong=entry!=null&&entry.Source=="Huolong";

@@ -57,6 +57,13 @@ internal static class VideoTitleTranslator {
         if(String.IsNullOrWhiteSpace(query)||query.Length>300)throw new ArgumentException("Nhập tên phim tối đa 300 ký tự.");
         return Request(new[]{query.Trim()},"zh-CN")[0];
     }
+    internal static string OriginalTitle(string text){
+        lock(Gate){
+            Load();
+            return cache.FirstOrDefault(x=>string.Equals(x.Value,text,StringComparison.OrdinalIgnoreCase)
+                && Regex.IsMatch(x.Key,@"^[\u0000-\u024F\s]+$")).Key??text;
+        }
+    }
     internal static string KnownTitle(string value){
         lock(Gate){Load();string translated;return value!=null&&cache.TryGetValue(value,out translated)?translated:value;}
     }
