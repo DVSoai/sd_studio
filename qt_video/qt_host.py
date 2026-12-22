@@ -47,6 +47,9 @@ class QtVideoHost(QObject):
                 self.page.show()
             else:
                 self.page.hide()
+        elif command.startswith("state ") and hasattr(self.page, "receive_state"):
+            import json, base64
+            self.page.receive_state(json.loads(base64.b64decode(command[6:])))
         elif command == "shutdown":
             self.page.close()
             QApplication.quit()

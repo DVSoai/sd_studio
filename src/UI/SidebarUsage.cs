@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Net.NetworkInformation;
@@ -34,6 +34,7 @@ internal sealed class SidebarUsage : Control {
         timer.Start();
     }
 
+    internal event Action<int?,int?,string> Measured;
     void Sample() {
         long idle,kernel,user;
         if(GetSystemTimes(out idle,out kernel,out user)) {
@@ -59,6 +60,7 @@ internal sealed class SidebarUsage : Control {
             network="—";haveNetwork=false;
         }
         elapsed.Restart();
+        if(Measured!=null)Measured(cpu,ram,network);
         AccessibleDescription=string.Format("CPU {0}, GPU chưa có số đo, RAM {1}, mạng {2}",Value(cpu),Value(ram),network);
         Invalidate();
     }

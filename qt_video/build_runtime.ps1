@@ -1,4 +1,4 @@
-param([string]$Configuration='Release')
+﻿param([string]$Configuration='Release')
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 $python=Get-Command python -ErrorAction Stop

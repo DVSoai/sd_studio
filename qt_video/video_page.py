@@ -1858,9 +1858,14 @@ def main():
     if app_icon.is_file(): app.setWindowIcon(QIcon(str(app_icon)))
     exe = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "bin" / "Release" / "SD Studio.exe"
     window = VideoPage(exe)
-    if len(sys.argv) > 3 and sys.argv[2] == "--embed":
+    if len(sys.argv) > 3 and sys.argv[2] in ("--embed", "--workspace"):
+        if sys.argv[2] == "--workspace":
+            from studio_workspace import Workspace
+            window = Workspace(window, ACTION_DIR, exe)
         from qt_host import QtVideoHost
         host = QtVideoHost(window, int(sys.argv[3]))
+        if hasattr(window, "video") and hasattr(window, "host_window"):
+            window.video.host_window = window.host_window
     else:
         window.setWindowTitle("Tải video Qt · SD Studio")
         window.resize(1390, 800)
