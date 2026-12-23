@@ -16,10 +16,10 @@ internal static class HongguoBridge {
         }
     }
 
-    internal static void Download(string videoId,string destination,double expectedSeconds,int targetHeight) {
+    internal static void Download(string videoId,string destination,double expectedSeconds,int targetHeight,Action<string> report=null) {
         if(!Regex.IsMatch(videoId??"",@"^\d{19}$"))throw new ArgumentException("Mã tập Hongguo không hợp lệ.");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination)));
-        Run(videoId+" "+Quote(destination)+" "+expectedSeconds.ToString("0.###",CultureInfo.InvariantCulture)+" "+targetHeight.ToString(CultureInfo.InvariantCulture));
+        Run(videoId+" "+Quote(destination)+" "+expectedSeconds.ToString("0.###",CultureInfo.InvariantCulture)+" "+targetHeight.ToString(CultureInfo.InvariantCulture),report);
         if(!File.Exists(destination))throw new IOException("Bộ tải Hongguo không tạo tệp phim.");
     }
 
@@ -45,7 +45,7 @@ internal static class HongguoBridge {
         }finally{try{File.Delete(file);}catch{}}
     }
 
-    static string Run(string args) {
+    static string Run(string args,Action<string> report=null) {
         string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge");
         string node=Path.Combine(folder,"node.exe"),script=Path.Combine(folder,"hongguo-bridge.cjs");
         if(!File.Exists(node)||!File.Exists(script))throw new IOException("Bộ tải Hongguo chưa được đóng gói cùng ứng dụng.");
@@ -55,9 +55,19 @@ internal static class HongguoBridge {
         };
         using(var process=Process.Start(start)) {
             if(process==null)throw new IOException("Không khởi động được bộ tải Hongguo.");
+            var stderr=process.StandardError.ReadToEndAsync();
+            var stdout=System.Threading.Tasks.Task.Run(async ()=>{
+                var lines=new List<string>();
+                string line;
+                while((line=await process.StandardOutput.ReadLineAsync())!=null){
+                    if(line.StartsWith("SD_PROGRESS ")){if(report!=null)report(line.Substring(12));}
+                    else lines.Add(line);
+                }
+                return String.Join("\n",lines);
+            });
             if(!process.WaitForExit(600000)) {try{process.Kill();}catch{} throw new IOException("Tải tập Hongguo quá thời gian 10 phút.");}
-            string output=process.StandardOutput.ReadToEnd().Trim();
-            process.StandardError.ReadToEnd();
+            string output=stdout.GetAwaiter().GetResult().Trim();
+            stderr.GetAwaiter().GetResult();
             if(process.ExitCode!=0)
                 throw new IOException("Bộ tải Hongguo chưa xác minh được tập đầy đủ: "+(output.Length>240?output.Substring(0,240):output));
             return output;

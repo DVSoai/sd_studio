@@ -5,8 +5,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
-using System.Windows.Forms;
-using System.Drawing;
 
 partial class StudioClone {
     internal sealed class HongguoSeriesRequest {
@@ -18,11 +16,11 @@ partial class StudioClone {
         public string Id, Title, Cover, Address;
         public int Episodes;
     }
-    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path,bool mango=false,bool wetv=false){
+    internal static List<HuolongFavorite> RestoreHuolongFavorites(string path,bool mango=false,ExpandedCatalog expanded=null){
         if(!File.Exists(path))return new List<HuolongFavorite>();
         if(new FileInfo(path).Length>1048576)throw new IOException("Danh sách yêu thích quá lớn.");
         var entries=new JavaScriptSerializer().Deserialize<List<HuolongFavorite>>(File.ReadAllText(path));
-        if(entries==null||entries.Any(e=>e==null||string.IsNullOrWhiteSpace(e.Title)||(wetv?!WeTvCatalog.Valid(e.Id,e.Address):mango?!MangoCatalog.Valid(e.Id,e.Address):!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
+        if(entries==null||entries.Any(e=>e==null||string.IsNullOrWhiteSpace(e.Title)||(expanded!=null?!expanded.Valid(e.Id,e.Address):mango?!MangoCatalog.Valid(e.Id,e.Address):!Regex.IsMatch(e.Id??"",@"^[A-Za-z0-9]{15}$")||
             e.Address==null||!e.Address.StartsWith("https://m.manju.v.qq.com/",StringComparison.Ordinal))))
             throw new InvalidDataException("Danh sách yêu thích không hợp lệ.");
         return entries;
@@ -40,8 +38,8 @@ partial class StudioClone {
         var entries=new JavaScriptSerializer().Deserialize<List<HongguoSeriesRequest>>(File.ReadAllText(path));
         if(entries==null)throw new InvalidDataException("Hàng đợi phim không hợp lệ.");
         foreach(var entry in entries){
-            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV")){
-                if(!(entry.Source=="WeTV"?WeTvCatalog.Valid(entry.SeriesId,entry.Address):MangoCatalog.Valid(entry.SeriesId,entry.Address))||string.IsNullOrWhiteSpace(entry.Title)||
+            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI")){
+                if(!(entry.Source!="MangoTV"?ExpandedCatalog.For(entry.Source).Valid(entry.SeriesId,entry.Address):MangoCatalog.Valid(entry.SeriesId,entry.Address))||string.IsNullOrWhiteSpace(entry.Title)||
                    (entry.Numbers!=null&&(entry.Numbers.Length>10000||entry.Numbers.Any(n=>n<1||n>10000))))
                     throw new InvalidDataException("Mục "+entry.Source+" không hợp lệ.");
                 continue;
@@ -139,33 +137,5 @@ partial class StudioClone {
             result.Add(new VideoTransfer{Url=url,Path=path,Quality=quality,ExpectedSeconds=e.DurationSeconds,RequireFull=e.RequireFull,GroupKey=groupKey});
         }
         return result;
-    }
-    void SelectFilmLinks(Action<List<HongguoEpisode>,string> add,string title){
-        using(var d=StudioDialog("Tải qua link",700,455)){
-            d.MinimumSize=new Size(600,350);
-            var box=new TextBox{Dock=DockStyle.Fill,Multiline=true,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.None,
-                BackColor=Toolbar,ForeColor=Ink,AccessibleName="Liên kết video",Font=new Font("Segoe UI",10f)};
-            var inputFrame=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12),BackColor=Toolbar};inputFrame.Controls.Add(box);
-            var p=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18,14,18,14),ColumnCount=1,RowCount=4};
-            p.RowStyles.Add(new RowStyle(SizeType.Absolute,40));p.RowStyles.Add(new RowStyle(SizeType.Absolute,28));
-            p.RowStyles.Add(new RowStyle(SizeType.Percent,100));p.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=false,Padding=new Padding(0,7,0,0)};
-            var read=DialogButton("Nhập TXT",110);var ok=DialogButton("Chọn video",125);var cancel=DialogButton("Hủy",78);
-            cancel.DialogResult=DialogResult.Cancel;d.CancelButton=cancel;
-            read.Click+=delegate{using(var f=new OpenFileDialog{Filter="Văn bản|*.txt"})if(f.ShowDialog(d)==DialogResult.OK)try{
-                if(new FileInfo(f.FileName).Length>2097152)throw new IOException("Tệp TXT quá lớn.");
-                box.Text=File.ReadAllText(f.FileName);
-            }catch(Exception ex){MessageBox.Show(d,ex.Message);}};
-            List<HongguoEpisode> result=null;
-            ok.Click+=delegate{try{
-                result=FilmLinks(box.Text).Select((u,i)=>new HongguoEpisode{Number=i+1,Address=u,RequireFull=PlatformVideo.SourceOf(u)=="Hongguo"}).ToList();
-                d.DialogResult=DialogResult.OK;
-            }catch(Exception ex){MessageBox.Show(d,ex.Message);}};
-            actions.Controls.AddRange(new Control[]{read,cancel,ok});
-            p.Controls.Add(Caption("Tải video qua liên kết",17,true));
-            p.Controls.Add(Caption("Dán liên kết video công khai hoặc nhập TXT · tối đa 500 liên kết",9,false));
-            p.Controls.Add(inputFrame);p.Controls.Add(actions);d.Controls.Add(p);
-            if(d.ShowDialog(this)==DialogResult.OK)add(result,title);
-        }
     }
 }

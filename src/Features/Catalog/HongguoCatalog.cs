@@ -383,12 +383,12 @@ internal static class HongguoCatalog {
         if(best==0)throw failure??new IOException("Hongguo chưa cung cấp video đầy đủ phù hợp.");
     }
 
-    internal static void DownloadEpisode(string address,string path,bool requireFull,string quality) {
+    internal static void DownloadEpisode(string address,string path,bool requireFull,string quality,Action<string> report=null) {
         var appEpisode=Regex.Match(address??"",@"^https://hongguoduanju\.com/player/\d{8,24}/(\d{19})/?$");
         if(requireFull && appEpisode.Success && HongguoBridge.Available){
             int height;
             if(!int.TryParse(DownloadPreferences.NormalizeQuality(quality),out height))height=0;
-            HongguoBridge.Download(appEpisode.Groups[1].Value,path,-1,height);
+            HongguoBridge.Download(appEpisode.Groups[1].Value,path,-1,height,report);
             return;
         }
         string html=null,src=null;

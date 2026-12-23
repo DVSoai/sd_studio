@@ -23,7 +23,7 @@ partial class StudioClone {
         var menu=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,BackColor=PanelColor,Padding=new Padding(7)};
         var explore=DialogButton("Khám phá",133);
         var direct=DialogButton("Tải qua link",133);
-        var catalog=BuildDiscovery(true,null);
+        var catalog=BuildMangaDiscovery();
         var library=DialogButton("Thư viện",133);
         var folder=DialogButton("Thư mục tải",133);
         explore.Click+=delegate{ShowMangaView(catalog);};

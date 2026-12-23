@@ -29,6 +29,18 @@ async function download(item, raw) {
   const res=await axios({method:'GET',url:item.url,responseType:'stream',timeout:90000,...network,
     headers:{'User-Agent':item.userAgent||hongguo.UA,'Accept-Encoding':'identity',...(item.referer?{Referer:item.referer}:{})}});
   if(![200,206].includes(res.status))throw Error(`HTTP ${res.status}`);
+  const totalBytes = Number(res.headers["content-length"]);
+  let receivedBytes = 0, lastReport = 0;
+  const startedAt = Date.now();
+  res.data.on("data", chunk => {
+    receivedBytes += chunk.length;
+    const now = Date.now();
+    if (now-lastReport < 160 && receivedBytes !== totalBytes) return;
+    lastReport = now;
+    const pct = totalBytes > 0 ? Math.min(99, Math.floor(100*receivedBytes/totalBytes)) : 0;
+    const rate = Math.round(receivedBytes*1000/Math.max(1,now-startedAt));
+    console.log("SD_PROGRESS",pct,receivedBytes,rate);
+  });
   await pipeline(res.data,fs.createWriteStream(raw));
 }
 function render(item, raw, out) {
