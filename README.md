@@ -4,6 +4,29 @@
 
 Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
 
+## Đối chiếu quét kênh với Rinachi 210 · 23/12/2026
+
+- Tải qua link → Quét kênh / bộ trên Rinachi 210 trả 0 video cho trang Xiaohongshu 60f59b14000000002002eb65. Cả hai tên miền chuyển đến Rednote, 21 thẻ không có mã bài khi xem với tư cách khách. SD Studio giải thích lý do và hỗ trợ quét danh sách link bài trực tiếp.
+- Douyin thử liên kết thứ hai trong bin/dyprofile.log. Rinachi báo chưa trả danh sách công khai. SD Studio quét được 4 video, tải 7707650009692750927 dài 31,53 giây tại bin/checkdy32. Kết quả có thể thay đổi theo phiên.
+- Kênh BiliBili 2 báo không đọc được trên Rinachi. SD Studio quét theo đợt, giữ các trang trong Qt và dùng trình đọc danh sách dự phòng khi cần. Kiểm thử python qt_video/test_bili_channel_live.py trả 44 mã khác nhau, xem bin/profile-qt.log. Tải BV1hy4y1Y7Qs thành công sau khi xử lý thời lượng làm tròn lên theo giây riêng cho BiliBili, xem bin/profiledownload2.log. HTTP 412 vẫn có thể xảy ra.
+
+## Bàn giao Xiaohongshu · Qt · 23/12/2026
+
+- Rinachi 210 ẩn tìm từ khóa trên Xiaohongshu. Đã kiểm tra 10 thể loại, mỗi trang đầu 16 video. Tải qua link cho phép quét một bài, nhiều link bài đầy đủ hoặc một trang cá nhân. Khi trang cá nhân ẩn mã bài với khách, dùng danh sách link bài công khai. Chưa xác nhận quét thành công trang cá nhân bị giới hạn hoặc mọi link rút gọn.
+- `python qt_video/test_xhs_qt_live.py` kiểm tra với hàng đợi riêng. Xem bin/x-final-test.log và bin/xhs-qt-_nkdel77. Đã thử quét 2 link, thêm/bỏ hàng đợi và tải thật. Video 69fffd03000000000f03ac00 ở bin/xramen/result.mp4 trùng SHA-256 với tệp Rinachi, H.264/AAC 720×1280, 1.016.475 byte. Biểu tượng thời trang và du lịch dựng lại.
+- BiliBili dùng trang kênh công khai khi trình đọc danh sách thất bại. Kênh 2 trả 16 mục trang 1, 12 mục trang 3. HTTP 412 vẫn có thể xảy ra. Mở rộng trường hợp thử lại bằng MP4 của trình phát HTML5 nếu tải chính lỗi, có thể thấp hơn chất lượng đã chọn. Thử riêng phương thức tải dự phòng trên BV1qL4y1e7yM được 640×360 H.264/AAC 78,715 giây. Chưa ép lỗi để xác nhận mọi nhánh.
+- Douyin chọn tab đang hiển thị khi trang tạo hai nút cùng mã. Khi có bảng đăng nhập che nút, báo lỗi thay vì lấy nhầm chủ đề khác. Đã thử lại Ẩm thực, 12 video. Khi luồng tải thiếu byte, thử địa chỉ dự phòng.
+
+## Bàn giao BiliBili · Qt · 23/12/2026
+
+Mở `bin/Release/SD Studio.exe` → Tải video → BiliBili. Mục Tất cả lấy danh sách phổ biến. Chín nhóm còn lại dùng bảng xếp hạng công khai. Tìm kiếm theo từ khóa trên BiliBili, dịch từ khóa sang tiếng Trung, xóa lọc và phân trang 16 video. Nhập mã BV, av hoặc link video trong Tìm / Quét sẽ tải trực tiếp. Muốn xem trước danh sách hãy dùng Tải qua link → Quét kênh / bộ.
+
+- Kiểm thử thật bằng `python qt_video/test_bili_qt_live.py` với hàng đợi riêng. Lần thử với 猫咪 và BV1qL4y1e7yM có ảnh và tệp trong `bin/bi-qt-uim_8v70`. SD Studio lưu 1080p H.264/AAC, Rinachi 210 lưu 480p H.264/AAC. Thời lượng đều khoảng 78,715 giây.
+- Kênh công khai có thể gặp HTTP 412. Thử space.bilibili.com/2 đọc được 16 video trên SD Studio, Rinachi không lấy được danh sách trong lần thử. Chưa xác nhận mọi link rút gọn, bộ nhiều phần hoặc kênh bị giới hạn. Sáu biểu tượng thể loại được vẽ lại trong thư mục assets/studio/desktop/assets/icons.
+- BiliBili đã quét BV13gU6zzE7K thành 2 phần 01:45 và 01:30. Douyin thử Ẩm thực trong 17 chủ đề, lần cuối qua Qt hiện 12 video (bin/dyfoodqt6.log, bin/dy-qt-edf1epq1/food.png). Một số lần trước nguồn trả rỗng khi truy cập công khai.
+- TV có thêm Supervideo khi Dropload không trả danh sách phát phù hợp. Bluey S01E01 có hai tuyến công khai. Đã thử cả hai, đối chiếu SHA-256 trùng nhau tại bin/bi-drop và bin/bi-super. Các phim thiếu IMDb vẫn báo lỗi như bản 210.
+- Chạy build.ps1 và qt_video/build_runtime.ps1 để cập nhật cả EXE chính lẫn Qt. Giữ cấu trúc thư mục tools và bin/Release.
+
 ## Bàn giao Douyin và Phim truyền hình · 23/12/2026
 
 Mở `bin/Release/SD Studio.exe` → Tải video → Douyin. Giao diện dùng Qt. Chọn một trong 17 chủ đề, bấm tiêu đề danh sách hoặc Ctrl+F để lọc theo từ khóa trong video đã quét. Dùng Tải qua link → Quét kênh / bộ để nhập một video hoặc trang cá nhân công khai. Chọn Tải trên thẻ để mở tiến độ và kết quả, hoặc thêm vào hàng đợi chung. Đường dẫn video được lấy lại khi bắt đầu tải. Edge dùng phiên khách, không cần hồ sơ trình duyệt của người dùng.

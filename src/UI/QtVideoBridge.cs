@@ -34,7 +34,7 @@ internal static class QtVideoBridge {
     // Held by the worker through the final queue save. Windows releases the
     // handle even when the worker is killed. Readers can still see progress.
     static FileStream QueueLease(string action) {
-        if(action!="queue" && !action.StartsWith("queue-") && action!="download-next" && action!="links-add")return null;
+        if(action!="queue" && !action.StartsWith("queue-") && action!="download-next" && action!="links-add" && action!="links-plan")return null;
         string folder=StateFolder();
         Directory.CreateDirectory(folder);
         // A simultaneous status refresh may briefly own the lease after planning.
@@ -84,8 +84,17 @@ internal static class QtVideoBridge {
                             address=s.Address,episodes=s.Episodes,tags=s.Tags}).ToArray()};
                     break;
                 }
+                case "bili-page":
+                    result=BiliCatalog.Browse(Value(request,"query").Trim(),Number(request,"category",0),Number(request,"page",1),
+                        ScanLimit,TranslateTitles,Value(request,"scan")=="True");
+                    WriteLog("BiliBili · Đã quét danh sách video.");
+                    break;
+                case "xhs-page":
+                    result=ShortVideoCatalog.Browse(Number(request,"category",0),Value(request,"query").Trim(),Number(request,"skip",0),ScanLimit,TranslateTitles,true);
+                    WriteLog("Xiaohongshu · Đã quét danh sách video.");
+                    break;
                 case "douyin-page":
-                    result=DouyinCatalog.Browse(Number(request,"category",0),Value(request,"query").Trim(),Number(request,"skip",0),ScanLimit,TranslateTitles);
+                    result=ShortVideoCatalog.Browse(Number(request,"category",0),Value(request,"query").Trim(),Number(request,"skip",0),ScanLimit,TranslateTitles);
                     WriteLog("Douyin · Đã quét danh sách video.");
                     break;
                 case "tv-page":
@@ -308,7 +317,7 @@ internal static class QtVideoBridge {
                     break;
                 }
                 case "download-next": {
-                    string path=Path.Combine(StateFolder(),"film-queue.json");
+                    string path=Path.Combine(StateFolder(),Value(request,"directLinks")=="True"?"direct-links.json":"film-queue.json");
                     string group=Value(request,"groupKey");
                     var jobs=LoadJobs(path);
                     var selectedUrls=new HashSet<string>(Value(request,"episodeUrls").Split('\n'));
@@ -459,6 +468,56 @@ internal static class QtVideoBridge {
                     result=new {ok=true,message=message};
                     break;
                 }
+                case "link-page": {
+                    result=PlatformVideo.ScanLinks(Value(request,"query"),ScanLimit,TranslateTitles);
+                    WriteLog("Tải qua link · Đã quét danh sách video.");
+                    break;
+                }
+                case "links-plan": {
+                    var links=StudioClone.FilmLinks(Value(request,"text"));
+                    if(links.Count>ScanLimit)throw new ArgumentException("Vượt giới hạn quét đã đặt.");
+                    string directPath=Path.Combine(StateFolder(),"direct-links.json");
+                    var history=LoadJobs(directPath);
+                    var completed=new HashSet<string>(history.Concat(LoadJobs(Path.Combine(StateFolder(),"film-queue.json")))
+                        .Where(j=>j.Status=="Hoàn tất"&&File.Exists(j.Path)).Select(j=>j.Url));
+                    string root=VideoOutput();
+                    var planned=new List<StudioClone.VideoTransfer>();
+                    bool enqueue=Value(request,"enqueue")=="True";
+                    foreach(string link in links){
+                        if(completed.Contains(link))continue;
+                        string name=PlatformVideo.SourceOf(link)??"Video";
+                        string title=links.Count==1?Value(request,"title").Trim():"";
+                        if(title.Length==0)title=name;
+                        foreach(char c in Path.GetInvalidFileNameChars())title=title.Replace(c,'_');
+                        if(title.Length>76)title=title.Substring(0,76);
+                        string id=new Uri(link).Segments.Last().TrimEnd('/');
+                        if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"^[\w-]{6,40}$"))
+                            id=Guid.NewGuid().ToString("N").Substring(0,12);
+                        string file=Path.Combine(root,name,title+" ["+id+"].mp4");
+                        if(File.Exists(file)||planned.Any(j=>j.Path.Equals(file,StringComparison.OrdinalIgnoreCase)))
+                            file=Path.Combine(root,name,title+" ["+Guid.NewGuid().ToString("N").Substring(0,12)+"].mp4");
+                        planned.Add(new StudioClone.VideoTransfer{Url=link,Path=file,Quality=Quality});
+                    }
+                    if(planned.Count==0){result=new {ok=true,added=0};break;}
+                    if(enqueue){
+                        var path=Path.Combine(StateFolder(),"film-queue.json");
+                        var jobs=LoadJobs(path);
+                        int count=StudioClone.RestoreHongguoSeriesQueue(Path.Combine(StateFolder(),"hongguo-series-queue.json")).Count;
+                        if(count+jobs.Concat(planned).Where(j=>j.Status!="Hoàn tất").Select(JobGroupKey).Distinct().Count()>5)
+                            throw new InvalidOperationException("Hàng đợi đã đủ 5 vị trí.");
+                        if(planned.Any(p=>jobs.Any(j=>j.Url==p.Url)))throw new IOException("Video đã có trong hàng đợi.");
+                        jobs.AddRange(planned);
+                        StudioClone.SaveFilmQueue(path,jobs);
+                    }else{
+                        history.RemoveAll(j=>j.Status!="Hoàn tất"||!File.Exists(j.Path));
+                        history.AddRange(planned);
+                        StudioClone.SaveFilmQueue(directPath,history);
+                    }
+                    result=new {ok=true,added=planned.Count,quality=Quality,parallel=Parallelism,
+                        folder=planned.Count==1?Path.GetDirectoryName(planned[0].Path):root,
+                        items=planned.Select(j=>new {url=j.Url,path=j.Path}).ToArray()};
+                    break;
+                }
                 case "links-validate": {
                     string value=Value(request,"text");
                     if(value.Length>2097152)throw new ArgumentException("Danh sách liên kết quá dài.");
@@ -474,12 +533,30 @@ internal static class QtVideoBridge {
                     if(links.Count>ScanLimit)throw new ArgumentException("Vượt giới hạn quét. Hãy chọn lại danh sách video.");
                     string output=Value(request,"output");
                     bool single=links.Count==1;
+                    if(single && output=="" && System.Text.RegularExpressions.Regex.IsMatch(links.First(),@"^https://www\.bilibili\.com/video/BV[a-zA-Z0-9]{10}(\?p=\d+)?\z")){
+                        var uri=new Uri(links.First());
+                        string title=Value(request,"title").Trim();
+                        foreach(char c in Path.GetInvalidFileNameChars())title=title.Replace(c,'_');
+                        if(title.Length>75)title=title.Substring(0,75).TrimEnd();
+                        string folder=Path.Combine(VideoOutput(),"BiliBili");
+                        Directory.CreateDirectory(folder);
+                        string suffix=uri.Segments.Last()+"-p"+(uri.Query.Length>0?uri.Query.Substring(3):"1");
+                        output=Path.Combine(folder,title+" ["+suffix+"].mp4");
+                    }
                     if(single && output=="" && System.Text.RegularExpressions.Regex.IsMatch(links.First(),@"^https://www\.douyin\.com/video/\d{10,22}\z")){
                         string title=Value(request,"title").Split('#','!','！','。')[0].Trim();
                         foreach(char c in Path.GetInvalidFileNameChars())title=title.Replace(c,'_');
                         if(title.Length>75)title=title.Substring(0,75).TrimEnd();
                         if(title.Length==0)title="Douyin";
                         string folder=Path.Combine(VideoOutput(),"Douyin");
+                        Directory.CreateDirectory(folder);
+                        output=Path.Combine(folder,title+" ["+new Uri(links.First()).Segments.Last()+"].mp4");
+                    }
+                    if(single && output=="" && System.Text.RegularExpressions.Regex.IsMatch(links.First(),@"^https://www\.rednote\.com/discovery/item/[0-9a-f]{24}\z")){
+                        string title=Value(request,"title").Trim();
+                        foreach(char c in Path.GetInvalidFileNameChars())title=title.Replace(c,'_');
+                        if(title.Length>75)title=title.Substring(0,75).TrimEnd();
+                        string folder=Path.Combine(VideoOutput(),"Xiaohongshu");
                         Directory.CreateDirectory(folder);
                         output=Path.Combine(folder,title+" ["+new Uri(links.First()).Segments.Last()+"].mp4");
                     }
@@ -501,6 +578,7 @@ internal static class QtVideoBridge {
                         if(File.Exists(file)||jobs.Any(j=>j.Path.Equals(file,StringComparison.OrdinalIgnoreCase)))
                             throw new IOException("Tệp đầu ra đã tồn tại hoặc trùng hàng đợi: "+file);
                         jobs.Add(new StudioClone.VideoTransfer{Url=link,Path=file,Quality=Quality,
+                            ExpectedSeconds=single&&PlatformVideo.SourceOf(link)=="BiliBili"?Number(request,"duration",0):0,
                             RequireFull=PlatformVideo.SourceOf(link)=="Hongguo"});
                         added++;
                     }

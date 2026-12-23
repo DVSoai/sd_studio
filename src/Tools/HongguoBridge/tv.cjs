@@ -48,20 +48,36 @@ async function run([action,id,p,ep,q,stage]){
   if(action!=='download'||!stage||!valid(p)||!valid(ep))throw Error('Tập phim không hợp lệ.');
   const imdb=(await api('shows/'+id)).externals?.imdb;
   if(!/^tt\d+$/.test(imdb))throw Error('Nguồn chưa có mã IMDb để tìm luồng phát cho phim này.');
+  const routes=process.env.SD_TV_TEST_ROUTE==='supervideo'?['supervideo']:['dropload','supervideo'];
+  for(const route of routes){
+    try{return await transfer(imdb,p,ep,q,stage,route)}
+    catch(error){
+      if(route===routes.at(-1)||error.message!=='Các tuyến phim chưa trả luồng tải cho tập này. Hãy thử lại sau.')throw error;
+    }
+  }
+}
+async function transfer(imdb,p,ep,q,stage,route){
+  const alternate=route==='supervideo';
   const {chromium}=require(require('node:fs').existsSync(__dirname+'/Anime/node_modules/playwright-core')?'./Anime/node_modules/playwright-core':'../../../tools/Anime/node_modules/playwright-core');
   const browser=await chromium.launch({channel:'msedge',chromiumSandbox:true,timeout:10000});
   let failure='Các tuyến phim chưa trả luồng tải cho tập này. Hãy thử lại sau.';
   try{
     const page=await browser.newPage({serviceWorkers:'block',acceptDownloads:false});
     const allowed=u=>u.protocol==='https:'&&!u.port&&!u.username&&!u.password;
-    const cdn=u=>allowed(u)&&/^[a-z0-9-]+\.dropcdn\.io$/.test(u.hostname);
+    const cdn=u=>allowed(u)&&(alternate?/^[a-z0-9-]+\.supercdn\.ws$/:/^[a-z0-9-]+\.dropcdn\.io$/).test(u.hostname);
     await page.context().route('**/*',route=>{
       const u=new URL(route.request().url());
-      return cdn(u)||allowed(u)&&['devideosrc.co','dr0pstream.com'].includes(u.hostname)?route.continue():route.abort();
+      return cdn(u)||allowed(u)&&['devideosrc.co','dr0pstream.com','superplayer.ws'].includes(u.hostname)?route.continue():route.abort();
     });
     const [response]=await Promise.all([
       page.waitForResponse(r=>{const u=new URL(r.url());return r.ok()&&cdn(u)&&u.pathname.endsWith('.m3u8')},{timeout:24000}),
-      page.goto('https://devideosrc.co/custom/serial/'+imdb+'/'+p+'/'+ep,{waitUntil:'domcontentloaded',timeout:20000})
+      (async()=>{
+        await page.goto('https://devideosrc.co/custom/serial/'+imdb+'/'+p+'/'+ep,{waitUntil:'domcontentloaded',timeout:20000});
+        if(alternate){
+          await page.locator('.source-toggle').click({timeout:10000});
+          await page.locator('button[title="supervideo.tv"]').click({timeout:5000});
+        }
+      })()
     ]);
         // Read the unencrypted VOD through the same guest player. No cookies or saved media URLs.
     const frame=response.frame();

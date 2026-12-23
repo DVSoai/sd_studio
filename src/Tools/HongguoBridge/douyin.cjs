@@ -51,15 +51,43 @@ async function scan(t,tag,limit,skip){
         if(frame===p.mainFrame()&&t.type==='short')try{Object.assign(t,target(frame.url()))}catch{}
       });
     }
+    // The initial feed can replace a tab selected before hydration.
+    const ready=tag&&t.type==='feed'?p.waitForResponse(r=>{
+      const u=new URL(r.url());
+      return u.hostname.endsWith('.douyin.com')&&u.pathname.endsWith('/module/feed/')&&r.ok();
+    },{timeout:14000}).catch(()=>null):null;
     await p.goto(t.url,{waitUntil:'commit',timeout:16000});
     if(tag&&t.type==='feed'){
-      await p.locator('#semiTab0[aria-selected=true]').waitFor({timeout:9000}).catch(()=>{});
-      await p.locator('#semiTab'+tag).click({timeout:17000}).catch(()=>{throw Error('Douyin chưa hiển thị chủ đề này. Hãy thử lại sau.')});
+      await ready;
+      try{
+        await p.waitForFunction(id=>[...document.querySelectorAll('#semiTab'+id)].some(el=>{
+          const r=el.getBoundingClientRect();
+          return r.width&&r.height&&el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }),tag,{timeout:12000}).catch(()=>{});
+        const tabs=p.locator('#semiTab'+tag+':visible');
+        let clicked=false;
+        for(const tab of await tabs.all()){
+          const point=await tab.evaluate(el=>{
+            const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+            return el.contains(document.elementFromPoint(x,y))?{x,y}:null;
+          }).catch(()=>null);
+          if(point){await p.mouse.click(point.x,point.y);clicked=true;break}
+        }
+        if(!clicked)await tabs.last().click({timeout:4000});
+      }catch(error){
+        throw Error('Chưa chọn được chủ đề Douyin. Trang nguồn có thể đang chờ đăng nhập hoặc xác minh.');
+      }
     }
     const end=Date.now()+26000;
     let scroll=0, retried=false;
     while(Date.now()<end){
       await p.waitForTimeout(200);
+      if(!list.size&&!retried&&tag&&t.type==='feed'&&Date.now()>end-15500){
+        retried=true;
+        const tab=p.locator('#semiTab'+tag+':visible').first();
+        if(await tab.getAttribute('aria-selected',{timeout:1200}).catch(()=>null)==='false')
+          await tab.click({timeout:2000}).catch(()=>{});
+      }
       if(!list.size&&!retried&&t.type==='video'&&Date.now()>end-11000){
         retried=true;
         if(!/验证码|验证中心|安全验证|captcha|verify/i.test(await p.title()+' '+p.url()))
@@ -105,8 +133,8 @@ async function download(a,quality,stage){
           console.log('SD_PROGRESS '+Math.min(99,100*received/total).toFixed(1)+'% '+(received/1048576*1000/Math.max(1,last-start)).toFixed(2)+'MiB/s');
         }
       }
-    }finally{fs.closeSync(fd)}
-    if(received!==total||stream.data_size&&received!==stream.data_size)throw Error('Tệp Douyin không đủ dữ liệu.');
+    }catch(e){if(e.code)throw e;continue}finally{fs.closeSync(fd)}
+    if(received!==total||stream.data_size&&received!==stream.data_size)continue;
     console.log('SD_DURATION '+(a.video.duration||a.duration)/1000);
     return;
   }

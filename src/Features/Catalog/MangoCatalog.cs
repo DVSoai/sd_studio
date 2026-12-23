@@ -18,7 +18,7 @@ internal static class MangoCatalog {
         if(!(expected>0))throw new IOException("Không xác định được thời lượng gốc của tập MangoTV.");
         VerifyLength(path,expected);
     }
-    internal static void VerifyLength(string path,double expected){
+    internal static void VerifyLength(string path,double expected,bool roundedUp=false){
         using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20))){
             string probe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge","ffprobe.exe");
             string info=SpeechProcess.Execute(probe,new[]{"-v","error","-select_streams","v:0","-show_entries",
@@ -27,7 +27,9 @@ internal static class MangoCatalog {
             if(!double.TryParse(info.Trim(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out actual)
                 ||!(actual>0)||double.IsInfinity(actual))
                 throw new IOException("Không đọc được thời lượng video.");
-            if(actual+Math.Min(3,expected*0.02)<expected)
+            // BiliBili lists a 15.2 s clip as 16 s. Only accept a fractional
+            // difference within the same advertised whole second.
+            if(actual+Math.Min(3,expected*0.02)<expected && !(roundedUp && Math.Ceiling(actual)==expected))
                 throw new IOException("Nguồn chỉ trả một phần tập; chưa tính là tải hoàn tất.");
         }
     }

@@ -33,8 +33,58 @@ internal static class PlatformVideo {
         if(domain=="v.qq.com" && Regex.IsMatch(uri.AbsolutePath,@"^/x/cover/[A-Za-z0-9]{15}/[A-Za-z0-9]{11}\.html$"))return "Huolong";
         if(Host(domain,"bilibili.com")||Host(domain,"bilibili.tv")||Host(domain,"b23.tv"))return "BiliBili";
         if(Host(domain,"douyin.com")||Host(domain,"iesdouyin.com"))return "Douyin";
-        if(Host(domain,"xiaohongshu.com")||Host(domain,"xhslink.com"))return "Xiaohongshu";
+        if(Host(domain,"xiaohongshu.com")||Host(domain,"xhslink.com")||Host(domain,"rednote.com"))return "Xiaohongshu";
+        return PublicSource(domain);
+    }
+
+    static readonly Dictionary<string,string> PublicHosts=new Dictionary<string,string>{
+        {"facebook.com","Facebook"},{"fb.watch","Facebook"},{"fb.com","Facebook"},
+        {"tiktok.com","TikTok"},{"youtube.com","YouTube"},{"youtu.be","YouTube"},
+        {"instagram.com","Instagram"},{"twitter.com","X"},{"x.com","X"},{"vimeo.com","Vimeo"},
+        {"dailymotion.com","Dailymotion"},{"dai.ly","Dailymotion"},{"kuaishou.com","Kuaishou"},
+        {"weibo.com","Weibo"},{"weibo.cn","Weibo"},{"youku.com","Youku"},{"reddit.com","Reddit"},
+        {"twitch.tv","Twitch"},{"pinterest.com","Pinterest"},{"pin.it","Pinterest"},
+        {"rumble.com","Rumble"},{"nicovideo.jp","Niconico"},{"acfun.cn","AcFun"}
+    };
+    static string PublicSource(string host){
+        foreach(var pair in PublicHosts)if(Host(host,pair.Key))return pair.Value;
         return null;
+    }
+    internal static object ScanLinks(string url,int limit,bool translate){
+        string source=SourceOf(url);
+        if(source==null||!PublicHosts.ContainsValue(source))
+            throw new ArgumentException("Chưa nhận diện được kênh hoặc danh sách công khai này.");
+        string raw=Run("--yes-playlist --flat-playlist --skip-download --dump-json --playlist-end "+limit+" -- "+Quote(url),150);
+        var json=new JavaScriptSerializer{MaxJsonLength=8388608};
+        var seen=new HashSet<string>();
+        var clips=new List<Dictionary<string,object>>();
+        var names=new List<HongguoSeries>();
+        foreach(string line in raw.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+            var item=json.Deserialize<Dictionary<string,object>>(line);
+            string link=Value(item,"webpage_url");
+            if(SourceOf(link)!=source)link=Value(item,"url");
+            if(SourceOf(link)!=source||!seen.Add(link))continue;
+            string cover=Value(item,"thumbnail");
+            object thumbs;
+            if(cover==""&&item.TryGetValue("thumbnails",out thumbs)&&thumbs is object[])
+                foreach(var t in ((object[])thumbs).OfType<Dictionary<string,object>>()){
+                    cover=Value(t,"url");if(cover.StartsWith("https://"))break;
+                }
+            if(!cover.StartsWith("https://"))cover="";
+            double duration;
+            double.TryParse(Value(item,"duration"),out duration);
+            int sec=(int)Math.Max(0,Math.Min(864000,duration));
+            string title=Value(item,"title");
+            if(title=="")title=source+" · "+Value(item,"id");
+            names.Add(new HongguoSeries{Title=title});
+            clips.Add(new Dictionary<string,object>{{"source",source},{"id",link},{"address",link},
+                {"original",title},{"cover",cover},{"duration",sec},{"badge",sec>0?(sec/60).ToString("00")+":"+(sec%60).ToString("00"):source}});
+            if(clips.Count>=limit)break;
+        }
+        if(clips.Count==0)throw new IOException("Không tìm thấy video công khai có thể đọc từ nguồn này.");
+        if(translate)VideoTitleTranslator.Translate(names);
+        for(int i=0;i<clips.Count;i++)clips[i]["title"]=names[i].Title;
+        return new {ok=true,series=clips,hasNext=false};
     }
 
     static bool Host(string host,string domain) {
@@ -85,6 +135,14 @@ internal static class PlatformVideo {
             }
             return output.GetAwaiter().GetResult();
         }
+    }
+
+    internal static string BiliIds(string query,int offset,int count,bool profile) {
+        int end=offset+count;
+        string target=profile?query:"bilisearch"+end+":"+query;
+        string rows=Run("--yes-playlist --flat-playlist --skip-download --dump-json --playlist-items "+
+            (offset+1)+":"+end+" -- "+Quote(target),42);
+        return String.Join(",",Parse(rows,"BiliBili").Select(x=>new Uri(x.Uri).AbsolutePath.TrimEnd('/').Split('/').Last()));
     }
 
     internal static List<CatalogEntry> Lookup(string source,string input,int page) {
@@ -160,7 +218,7 @@ internal static class PlatformVideo {
             }
             string result=Path.Combine(stage,"result.mp4");
             if(SourceOf(url)=="Hongguo")HongguoCatalog.DownloadEpisode(new Uri(url).GetLeftPart(UriPartial.Path),result,requireFull,quality,report);
-            else if(SourceOf(url)=="Douyin")expected=DouyinCatalog.Download(url,quality,stage,report);
+            else if(SourceOf(url)=="Douyin"||SourceOf(url)=="Xiaohongshu")expected=ShortVideoCatalog.Download(url,quality,stage,report);
             else if(SourceOf(url)=="Phim truyền hình")expected=ExpandedCatalog.TV.DownloadTV(url,quality,stage,report);
             else try {
                 bool drama=SourceOf(url)=="DramaBox";
@@ -172,18 +230,21 @@ internal static class PlatformVideo {
                 if(iq)plugins="--abort-on-unavailable-fragments --concurrent-fragments 4 ";
                 if(drama)plugins="--abort-on-unavailable-fragments --referer https://www.dramaboxdb.com/ ";
                 if(anime)plugins="--abort-on-unavailable-fragments --referer https://zokoanime.video/ ";
-                Run(plugins+(anime||drama||wetv||iq||SourceOf(url)=="MangoTV"?"--ffmpeg-location "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge"))+" ":"")+(report==null?"--no-progress ":"--newline --progress --progress-delta 0.25 --progress-template "+Quote("download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s")+" ")+"-f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
+                if(SourceOf(url)=="BiliBili")plugins="--abort-on-unavailable-fragments ";
+                if(PublicSource(new Uri(url).IdnHost)!=null)plugins="--abort-on-unavailable-fragments ";
+                Run(plugins+"--ffmpeg-location "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge"))+" "+(report==null?"--no-progress ":"--newline --progress --progress-delta 0.25 --progress-template "+Quote("download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s")+" ")+"-f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
                     " --merge-output-format mp4 --remux-video mp4 "+
                     "--paths "+Quote(stage)+" --output \"result.%(ext)s\" -- "+Quote(media),600,report);
             } catch(IOException error) {
                 if(!BiliPublicMp4.CanUse(url) ||
-                    error.Message.IndexOf("unable to download video data: HTTP Error 403",StringComparison.OrdinalIgnoreCase)<0)throw;
+                    !Regex.IsMatch(error.Message,@"unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",RegexOptions.IgnoreCase))throw;
                 File.Delete(result);
                 BiliPublicMp4.Download(url,result,quality);
             }
             if(!File.Exists(result)||new FileInfo(result).Length==0)throw new IOException("Nguồn chưa cấp được video để xuất MP4.");
             if(SourceOf(url)=="MangoTV")MangoCatalog.Verify(url,result,expected);
-            if(SourceOf(url)=="Douyin"||SourceOf(url)=="Phim truyền hình"||SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
+            if(SourceOf(url)=="BiliBili")MangoCatalog.VerifyLength(result,expected,true);
+            else if(SourceOf(url)=="Douyin"||SourceOf(url)=="Xiaohongshu"||SourceOf(url)=="Phim truyền hình"||SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
             File.Move(result,output);
         } finally {
             foreach(string file in Directory.GetFiles(stage))File.Delete(file);
