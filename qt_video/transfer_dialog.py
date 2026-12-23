@@ -62,6 +62,8 @@ class TransferDialog(QDialog):
         self.resize(820, 650)
         self.icon = icon
         self.selection = series["selection"]
+        self.manju = series.get("manju", False)
+        self.finished_links = set()
         self.folder = None
         self.states = {}
         self.errors, self.warnings = [], []
@@ -71,7 +73,7 @@ class TransferDialog(QDialog):
         self.received = {}
         self.rates = {}
         self.stopping = False
-        if len(self.selection)==1 and not self.paths:
+        if len(self.selection)==1 and not self.paths and not self.manju:
             self.name += " - Tập " + str(next(iter(self.selection.values())))
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
@@ -127,6 +129,7 @@ class TransferDialog(QDialog):
         self.table.verticalHeader().setDefaultSectionSize(43)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setFocusPolicy(Qt.NoFocus)
         self.table.setShowGrid(False)
         self.table.setHorizontalHeaderLabels(["VIDEO / TẬP", "TRẠNG THÁI", "TIẾN ĐỘ"])
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -139,7 +142,7 @@ class TransferDialog(QDialog):
         self.rows = {}
         for i, url in enumerate(self.selection):
             self.rows[url] = i
-            self.table.setItem(i, 0, QTableWidgetItem(("Video " if self.paths else "Tập ")+str(self.selection[url])))
+            self.table.setItem(i, 0, QTableWidgetItem(("Video " if self.paths or self.manju else "Tập ")+str(self.selection[url])))
             self.table.setItem(i, 1, QTableWidgetItem("Chờ tải"))
             bar = QProgressBar()
             bar.setValue(0)
@@ -245,7 +248,7 @@ class TransferDialog(QDialog):
             else:
                 self.record({"ok":True,"items":[item]})
         self.done.setText(f"0 / {len(self.rows)}")
-        quality = result.get("quality","best")
+        quality = self.link_quality = result.get("quality","best")
         label="Cao nhất có sẵn" if quality=="best" else "Ưu tiên "+quality.removesuffix("p")+"p"
         count=str(result.get("parallel",1))+" tải đồng thời"
         self.quality_label.setText(label)
@@ -345,6 +348,8 @@ class TransferDialog(QDialog):
         missing = len(self.rows)-done-failed
         if missing:
             self.errors.append(f"{missing} tập chưa tải." if stopped else f"Không hoàn tất {missing} tập đã chọn.")
+        if self.manju:
+            return None
         return show_result(self.parentWidget(), self.icon, self.styleSheet(), self.name, done, failed,
                            self.errors, self.warnings, stopped, self.folder)
 

@@ -25,6 +25,9 @@ if(Test-Path -LiteralPath $qtSource){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
     }
 }
+$categoryMark='assets/studio/desktop/features/download/assets/platforms/hongguo.webp'
+[IO.Directory]::CreateDirectory((Split-Path (Join-Path $out $categoryMark)))|Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot $categoryMark) -Destination (Join-Path $out $categoryMark) -Force
 $originalActionIcons=Join-Path $PSScriptRoot 'assets/studio/desktop/assets/icons'
 if(Test-Path -LiteralPath $originalActionIcons){
     $actionTarget=Join-Path $out 'action-icons'
@@ -38,6 +41,15 @@ $bridgeSource=Join-Path $PSScriptRoot 'src/Tools/HongguoBridge'
 $bridgeTarget=Join-Path $out 'HongguoBridge'
 if(Test-Path -LiteralPath $bridgeSource){
     [IO.Directory]::CreateDirectory($bridgeTarget)|Out-Null
+    $animeTools=Join-Path $PSScriptRoot 'tools/Anime'
+    if (!(Test-Path (Join-Path $animeTools 'node_modules/playwright-core/index.js'))) {
+        npm.cmd ci --prefix $animeTools --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) {throw 'Anime player dependency missing'}
+    }
+    $animeTarget=Join-Path $bridgeTarget 'Anime'
+    [IO.Directory]::CreateDirectory($animeTarget)|Out-Null
+    Copy-Item -LiteralPath (Join-Path $animeTools 'public-playlist.cjs') -Destination $animeTarget -Force
+    Copy-Item -LiteralPath (Join-Path $animeTools 'node_modules') -Destination $animeTarget -Recurse -Force
     Get-ChildItem -LiteralPath $bridgeSource -File |ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination $bridgeTarget -Force}
 }
 

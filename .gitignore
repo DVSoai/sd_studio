@@ -5,3 +5,4 @@ __pycache__/
 *.py[cod]
 .vs/
 *.user
+tools/Anime/node_modules/

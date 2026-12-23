@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 internal static class PlatformVideo {
-    internal static readonly string[] Sources={"Hongguo","Huolong","MangoTV","WeTV","iQIYI","BiliBili","Douyin","Xiaohongshu"};
+    internal static readonly string[] Sources={"Hongguo","Huolong","MangoTV","WeTV","iQIYI","DramaBox","Anime","BiliBili","Douyin","Xiaohongshu"};
 
     static string ToolLocation {
         get {
@@ -22,7 +22,10 @@ internal static class PlatformVideo {
         Uri uri;
         if(!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo.Length!=0)return null;
         string domain=uri.IdnHost;
+        if(Regex.IsMatch(value,@"^https://hianime\.fm/watch/[A-Za-z0-9_-]+-\d+\?ep=\d+&number=\d+(?:\.\d+)?&mode=(?:sub|dub)\z"))return "Anime";
+        if(Host(domain,"hainanyuyue.com"))return "Manju";
         if(domain=="hongguoduanju.com" && Regex.IsMatch(uri.AbsolutePath,@"^/player/[0-9]{8,24}(?:/(?:[0-9]{1,24}|v1_[a-zA-Z0-9_-]{1,100}))?/?$"))return "Hongguo";
+        if(Regex.IsMatch(value,@"^https://www\.dramaboxdb\.com/vi/ep/[0-9]{1,20}_[^/?#]+/[0-9]{1,20}(?:_[^/?#]*)?\z"))return "DramaBox";
         if(domain=="www.iq.com" && Regex.IsMatch(value,@"^https://www\.iq\.com/play/(?:[\w%-]+-)?[a-z0-9]{6,24}(?:\?(?:r_series=[a-z0-9]{6,24}|lang=[A-Za-z_]+))?\z"))return "iQIYI";
         if(domain=="wetv.vip" && Regex.IsMatch(value,@"^https://wetv\.vip/en/play/[a-z0-9]{8,24}/[a-z0-9]{8,24}\z"))return "WeTV";
         if(domain=="www.mgtv.com" && Regex.IsMatch(value,@"^https://www\.mgtv\.com/b/[0-9]{1,14}/[0-9]{1,14}\.html$"))return "MangoTV";
@@ -157,13 +160,18 @@ internal static class PlatformVideo {
             string result=Path.Combine(stage,"result.mp4");
             if(SourceOf(url)=="Hongguo")HongguoCatalog.DownloadEpisode(new Uri(url).GetLeftPart(UriPartial.Path),result,requireFull,quality,report);
             else try {
+                bool drama=SourceOf(url)=="DramaBox";
+                bool anime=SourceOf(url)=="Anime";
+                string media=anime?ExpandedCatalog.Anime.ResolveAnime(url):drama?ExpandedCatalog.Drama.Resolve(url,ref expected):url;
                 bool wetv=SourceOf(url)=="WeTV";
                 string plugins=wetv?"--plugin-dirs "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"VideoPlugins"))+" --abort-on-unavailable-fragments --concurrent-fragments 4 ":"";
                 bool iq=SourceOf(url)=="iQIYI";
                 if(iq)plugins="--abort-on-unavailable-fragments --concurrent-fragments 4 ";
-                Run(plugins+(wetv||iq||SourceOf(url)=="MangoTV"?"--ffmpeg-location "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge"))+" ":"")+(report==null?"--no-progress ":"--newline --progress --progress-delta 0.25 --progress-template "+Quote("download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s")+" ")+"-f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
+                if(drama)plugins="--abort-on-unavailable-fragments --referer https://www.dramaboxdb.com/ ";
+                if(anime)plugins="--abort-on-unavailable-fragments --referer https://zokoanime.video/ ";
+                Run(plugins+(anime||drama||wetv||iq||SourceOf(url)=="MangoTV"?"--ffmpeg-location "+Quote(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge"))+" ":"")+(report==null?"--no-progress ":"--newline --progress --progress-delta 0.25 --progress-template "+Quote("download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s")+" ")+"-f "+Quote(format)+" -S "+Quote(DownloadPreferences.FormatSort(quality))+
                     " --merge-output-format mp4 --remux-video mp4 "+
-                    "--paths "+Quote(stage)+" --output \"result.%(ext)s\" -- "+Quote(url),600,report);
+                    "--paths "+Quote(stage)+" --output \"result.%(ext)s\" -- "+Quote(media),600,report);
             } catch(IOException error) {
                 if(!BiliPublicMp4.CanUse(url) ||
                     error.Message.IndexOf("unable to download video data: HTTP Error 403",StringComparison.OrdinalIgnoreCase)<0)throw;
@@ -172,7 +180,7 @@ internal static class PlatformVideo {
             }
             if(!File.Exists(result)||new FileInfo(result).Length==0)throw new IOException("Nguồn chưa cấp được video để xuất MP4.");
             if(SourceOf(url)=="MangoTV")MangoCatalog.Verify(url,result,expected);
-            if(SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
+            if(SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
             File.Move(result,output);
         } finally {
             foreach(string file in Directory.GetFiles(stage))File.Delete(file);

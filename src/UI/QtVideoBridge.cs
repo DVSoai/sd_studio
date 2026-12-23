@@ -61,7 +61,7 @@ internal static class QtVideoBridge {
         object result;
         string action="";
         try {
-            if(new FileInfo(requestPath).Length>65536)throw new InvalidDataException("Yêu cầu Qt quá lớn.");
+            if(new FileInfo(requestPath).Length>2097152)throw new InvalidDataException("Yêu cầu Qt quá lớn.");
             var request=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(requestPath));
             if(request==null)throw new InvalidDataException("Yêu cầu Qt không hợp lệ.");
             action=Value(request,"action");
@@ -84,6 +84,15 @@ internal static class QtVideoBridge {
                             address=s.Address,episodes=s.Episodes,tags=s.Tags}).ToArray()};
                     break;
                 }
+                case "anime-page":
+                    result=ExpandedCatalog.Anime.Browse(0,Number(request,"page",1),"",Value(request,"query").Trim(),TranslateTitles);
+                    WriteLog("Anime · Đã lấy danh sách video.");
+                    break;
+                case "dramabox-page":
+                    result=ExpandedCatalog.Drama.Browse(Number(request,"category",0),Number(request,"page",1),
+                        Value(request,"topic"),Value(request,"query").Trim(),false);
+                    WriteLog("DramaBox · Đã lấy danh sách video.");
+                    break;
                 case "iqiyi-page":
                     result=ExpandedCatalog.IQ.Browse(Number(request,"category",0),Number(request,"page",1),
                         Value(request,"topic"),Value(request,"query").Trim(),TranslateTitles);
@@ -132,7 +141,7 @@ internal static class QtVideoBridge {
                 }
                 case "episodes": {
                     string source=Value(request,"source");
-                    if(source=="WeTV"||source=="iQIYI"){
+                    if(source=="WeTV"||source=="iQIYI"||source=="DramaBox"||source=="Anime"){
                         result=new {ok=true,episodes=ExpandedCatalog.For(source).Episodes(Value(request,"id"),Value(request,"address"),Value(request,"title"))};
                     } else if(source=="MangoTV"){
                         result=new {ok=true,episodes=MangoCatalog.Episodes(Value(request,"id"),Value(request,"address"))};
@@ -161,7 +170,7 @@ internal static class QtVideoBridge {
                 case "queue-add": {
                     string source=Value(request,"source"),id=Value(request,"id");
                     string title=Value(request,"title"),cover=Value(request,"cover"),address=Value(request,"address");
-                    if(source!="Hongguo"&&source!="Huolong"&&source!="MangoTV"&&source!="WeTV"&&source!="iQIYI")throw new ArgumentException("Nguồn phim không hợp lệ.");
+                    if(source!="Hongguo"&&source!="Huolong"&&source!="MangoTV"&&source!="WeTV"&&source!="iQIYI"&&source!="DramaBox"&&source!="Anime")throw new ArgumentException("Nguồn phim không hợp lệ.");
                     var proposed=new StudioClone.HongguoSeriesRequest{Source=source=="Hongguo"?null:source,
                         SeriesId=id,Title=title,Cover=cover,Address=address,Numbers=SelectedNumbers(request)};
                     string folder=StateFolder();
@@ -216,9 +225,9 @@ internal static class QtVideoBridge {
                         var entries=StudioClone.RestoreHongguoFavorites(Path.Combine(StateFolder(),"hongguo-favorites.json"));
                         result=new {ok=true,series=entries.Select(s=>new {id=s.SeriesId,title=s.Title,cover=s.Cover,
                             address=s.Address,episodes=s.Episodes,followed=s.Followed}).ToArray()};
-                    } else if(source=="Huolong"||source=="MangoTV"||source=="WeTV"||source=="iQIYI") {
-                        bool mango=source=="MangoTV",expanded=source=="WeTV"||source=="iQIYI";
-                        var entries=StudioClone.RestoreHuolongFavorites(Path.Combine(StateFolder(),source=="iQIYI"?"iqiyi-favorites.json":source=="WeTV"?"wetv-favorites.json":mango?"mango-favorites.json":"huolong-favorites.json"),mango,expanded?ExpandedCatalog.For(source):null);
+                    } else if(source=="Huolong"||source=="MangoTV"||source=="WeTV"||source=="iQIYI"||source=="DramaBox"||source=="Anime") {
+                        bool mango=source=="MangoTV",expanded=source=="WeTV"||source=="iQIYI"||source=="DramaBox"||source=="Anime";
+                        var entries=StudioClone.RestoreHuolongFavorites(Path.Combine(StateFolder(),source=="Anime"?"anime-favorites.json":source=="DramaBox"?"dramabox-favorites.json":source=="iQIYI"?"iqiyi-favorites.json":source=="WeTV"?"wetv-favorites.json":mango?"mango-favorites.json":"huolong-favorites.json"),mango,expanded?ExpandedCatalog.For(source):null);
                         result=new {ok=true,series=entries.Select(s=>new {id=s.Id,title=s.Title,cover=s.Cover,
                             address=s.Address,episodes=s.Episodes,followed=s.Followed}).ToArray()};
                     } else throw new ArgumentException("Nguồn phim không hợp lệ.");
@@ -246,12 +255,12 @@ internal static class QtVideoBridge {
                         StudioClone.SaveHongguoFavorites(path,entries);
                         StudioClone.RestoreHongguoFavorites(path);
                         result=new {ok=true,added=added,count=entries.Count};
-                    } else if(source=="Huolong"||source=="MangoTV"||source=="WeTV"||source=="iQIYI") {
-                        bool mango=source=="MangoTV",expanded=source=="WeTV"||source=="iQIYI";
+                    } else if(source=="Huolong"||source=="MangoTV"||source=="WeTV"||source=="iQIYI"||source=="DramaBox"||source=="Anime") {
+                        bool mango=source=="MangoTV",expanded=source=="WeTV"||source=="iQIYI"||source=="DramaBox"||source=="Anime";
                         if(expanded?!ExpandedCatalog.For(source).Valid(id,address):mango?!MangoCatalog.Valid(id,address):!System.Text.RegularExpressions.Regex.IsMatch(id??"",@"^[A-Za-z0-9]{15}$")||
                             !address.StartsWith("https://m.manju.v.qq.com/",StringComparison.Ordinal))
                             throw new ArgumentException("Phim "+source+" không hợp lệ.");
-                        string path=Path.Combine(StateFolder(),source=="iQIYI"?"iqiyi-favorites.json":source=="WeTV"?"wetv-favorites.json":mango?"mango-favorites.json":"huolong-favorites.json");
+                        string path=Path.Combine(StateFolder(),source=="Anime"?"anime-favorites.json":source=="DramaBox"?"dramabox-favorites.json":source=="iQIYI"?"iqiyi-favorites.json":source=="WeTV"?"wetv-favorites.json":mango?"mango-favorites.json":"huolong-favorites.json");
                         var entries=StudioClone.RestoreHuolongFavorites(path,mango,expanded?ExpandedCatalog.For(source):null);
                         int index=entries.FindIndex(s=>s.Id==id);
                         if(index<0 && Value(request,"removeOnly")=="True"){
@@ -408,12 +417,46 @@ internal static class QtVideoBridge {
                     result=new {ok=true,count=0};
                     break;
                 }
+                case "manju-link": {
+                    string url=Value(request,"url");
+                    if(PlatformVideo.SourceOf(url)!="Manju")
+                        throw new ArgumentException("Nhập link chia sẻ HTTPS của Mạn kịch.");
+                    string folder=Path.Combine(VideoOutput(),"Mạn kịch");
+                    Directory.CreateDirectory(folder);
+                    string file=Path.Combine(folder,"Video "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+".mp4");
+                    string quality=Value(request,"quality");
+                    if(!DownloadPreferences.QualityIds.Contains(quality))quality=Quality;
+                    Action<string> report=line=>{
+                        try {File.AppendAllText(responsePath+".progress",Json.Serialize(new {url=url,progress=line})+Environment.NewLine);}
+                        catch(IOException){}
+                    };
+                    try {
+                        report("start");
+                        if(PlatformVideo.CanHandle(url))PlatformVideo.Download(url,file,quality,false,0,report);
+                        else VideoDownloadPage.Download(url,file);
+                        try {File.AppendAllText(Path.Combine(StateFolder(),"video-history.txt"),file+Environment.NewLine);}
+                        catch(IOException e){WriteLog("Không ghi được lịch sử: "+e.Message);}
+                        WriteLog("Đã lưu "+file);
+                        result=new {ok=true,path=file};
+                    } catch(Exception ex) {
+                        WriteLog("Mạn kịch · "+ex.Message);
+                        throw;
+                    }
+                    break;
+                }
+                case "manju-summary": {
+                    int done=Number(request,"done",0),failed=Number(request,"failed",0);
+                    string message="Đã tải "+done+" video vào Kho video · "+failed+" lỗi.";
+                    WriteLog(message);
+                    result=new {ok=true,message=message};
+                    break;
+                }
                 case "links-validate": {
                     string value=Value(request,"text");
                     if(value.Length>2097152)throw new ArgumentException("Danh sách liên kết quá dài.");
                     var scanned=StudioClone.FilmLinks(value);
                     int limit=ScanLimit;
-                    result=new {ok=true,links=scanned.Take(limit).ToArray(),omitted=Math.Max(0,scanned.Count-limit)};
+                    result=new {ok=true,quality=Quality,folder=Path.Combine(VideoOutput(),"Mạn kịch"),links=scanned.Take(limit).ToArray(),omitted=Math.Max(0,scanned.Count-limit)};
                     break;
                 }
                 case "links-add": {
@@ -431,7 +474,7 @@ internal static class QtVideoBridge {
                     var jobs=LoadJobs(path);
                     var queuedSeries=StudioClone.RestoreHongguoSeriesQueue(Path.Combine(StateFolder(),"hongguo-series-queue.json"));
                     var occupied=new HashSet<string>(jobs.Where(j=>j.Status!="Hoàn tất").Select(JobGroupKey));
-                    foreach(var link in links)occupied.Add(PlatformVideo.SourceOf(link)=="iQIYI"?IqGroup(link):PlatformVideo.SourceOf(link)=="WeTV"?"WeTV:"+new Uri(link).AbsolutePath.Split('/')[3]:PlatformVideo.SourceOf(link)=="MangoTV"?
+                    foreach(var link in links)occupied.Add(PlatformVideo.SourceOf(link)=="Anime"?"Anime:"+new Uri(link).AbsolutePath.Split('/')[2]:PlatformVideo.SourceOf(link)=="DramaBox"?DramaGroup(link):PlatformVideo.SourceOf(link)=="iQIYI"?IqGroup(link):PlatformVideo.SourceOf(link)=="WeTV"?"WeTV:"+new Uri(link).AbsolutePath.Split('/')[3]:PlatformVideo.SourceOf(link)=="MangoTV"?
                         "MangoTV:"+new Uri(link).AbsolutePath.Split('/')[2]:"Video:"+link);
                     if(occupied.Count+queuedSeries.Count>5)
                         throw new InvalidOperationException("Hàng đợi đã đủ 5 vị trí.");
@@ -519,7 +562,7 @@ internal static class QtVideoBridge {
     static List<StudioClone.VideoTransfer> PlanSelection(StudioClone.HongguoSeriesRequest entry,
             List<StudioClone.VideoTransfer> jobs,string folder) {
         List<HongguoEpisode> episodes;
-        if(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI")episodes=(entry.Source!="MangoTV"?ExpandedCatalog.For(entry.Source).Episodes(entry.SeriesId,entry.Address,entry.Title):MangoCatalog.Episodes(entry.SeriesId,entry.Address))
+        if(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI"||entry.Source=="DramaBox"||entry.Source=="Anime")episodes=(entry.Source!="MangoTV"?ExpandedCatalog.For(entry.Source).Episodes(entry.SeriesId,entry.Address,entry.Title):MangoCatalog.Episodes(entry.SeriesId,entry.Address))
             .Select(e=>new HongguoEpisode{DurationSeconds=e.durationSeconds,Number=e.number,Address=e.address,RequireFull=true}).ToList();
         else if(entry.Source=="Huolong")episodes=HuolongCatalog.EpisodeLinks(entry.SeriesId)
             .Select((url,index)=>new HongguoEpisode{Number=index+1,Address=url,RequireFull=true}).ToList();
@@ -539,6 +582,7 @@ internal static class QtVideoBridge {
         var match=System.Text.RegularExpressions.Regex.Match(name,@"^(.*?) - Tập \d+(?: - Xem trước)?$");
         return match.Success?match.Groups[1].Value:name;
     }
+    static string DramaGroup(string url){return "DramaBox:"+new Uri(url).AbsolutePath.Split('/')[3].Split('_')[0];}
     static string IqGroup(string url){
         var uri=new Uri(url);
         return "iQIYI:"+(uri.Query.StartsWith("?r_series=")?uri.Query.Substring(10):uri.AbsolutePath.Split('/').Last().Split('-').Last());
@@ -547,6 +591,8 @@ internal static class QtVideoBridge {
         if(!String.IsNullOrWhiteSpace(job.GroupKey))return job.GroupKey;
         var platform=PlatformVideo.SourceOf(job.Url);
         if(platform=="Hongguo")return platform+":"+new Uri(job.Url).AbsolutePath.Split('/')[2];
+        if(platform=="Anime")return "Anime:"+new Uri(job.Url).AbsolutePath.Split('/')[2];
+        if(platform=="DramaBox")return DramaGroup(job.Url);
         if(platform=="iQIYI")return IqGroup(job.Url);
         if(platform=="WeTV")return platform+":"+new Uri(job.Url).AbsolutePath.Split('/')[3];
         if(platform=="MangoTV")return platform+":"+new Uri(job.Url).AbsolutePath.Split('/')[2];

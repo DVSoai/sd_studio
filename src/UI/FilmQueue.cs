@@ -38,7 +38,7 @@ partial class StudioClone {
         var entries=new JavaScriptSerializer().Deserialize<List<HongguoSeriesRequest>>(File.ReadAllText(path));
         if(entries==null)throw new InvalidDataException("Hàng đợi phim không hợp lệ.");
         foreach(var entry in entries){
-            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI")){
+            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI"||entry.Source=="DramaBox"||entry.Source=="Anime")){
                 if(!(entry.Source!="MangoTV"?ExpandedCatalog.For(entry.Source).Valid(entry.SeriesId,entry.Address):MangoCatalog.Valid(entry.SeriesId,entry.Address))||string.IsNullOrWhiteSpace(entry.Title)||
                    (entry.Numbers!=null&&(entry.Numbers.Length>10000||entry.Numbers.Any(n=>n<1||n>10000))))
                     throw new InvalidDataException("Mục "+entry.Source+" không hợp lệ.");
@@ -131,7 +131,8 @@ partial class StudioClone {
             var uri=new Uri(url);
             string suffix=Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
             if(!new[]{".mp4",".webm",".mov",".mkv",".ogv"}.Contains(suffix))suffix=".mp4";
-            string name=CatalogFilename(title,"Video")+" - Tập "+e.Number.ToString("D3")+(PlatformVideo.SourceOf(url)=="Hongguo"&&!e.RequireFull?" - Xem trước":"");
+            string variant=PlatformVideo.SourceOf(url)=="Anime"?(url.EndsWith("&mode=dub")?" [Dub]":" [Sub]"):"";
+            string name=CatalogFilename(title,"Video")+variant+" - Tập "+e.Number.ToString("D3")+(PlatformVideo.SourceOf(url)=="Hongguo"&&!e.RequireFull?" - Xem trước":"");
             string path=Path.Combine(folder,name+suffix);
             if(File.Exists(path)||!paths.Add(path))continue;
             result.Add(new VideoTransfer{Url=url,Path=path,Quality=quality,ExpectedSeconds=e.DurationSeconds,RequireFull=e.RequireFull,GroupKey=groupKey});

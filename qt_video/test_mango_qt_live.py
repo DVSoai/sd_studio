@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import time
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 root = Path(__file__).resolve().parents[1] / "bin"
 release = root / "Release"
 sys.path.insert(0, str(release/"qt_video"))
