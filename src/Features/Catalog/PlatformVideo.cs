@@ -22,6 +22,7 @@ internal static class PlatformVideo {
         Uri uri;
         if(!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo.Length!=0)return null;
         string domain=uri.IdnHost;
+        if(Regex.IsMatch(value,@"^https://www\.tvmaze\.com/shows/[1-9]\d{0,8}\?season=[1-9]\d{0,8}&episode=[1-9]\d{0,8}\z"))return "Phim truyền hình";
         if(Regex.IsMatch(value,@"^https://hianime\.fm/watch/[A-Za-z0-9_-]+-\d+\?ep=\d+&number=\d+(?:\.\d+)?&mode=(?:sub|dub)\z"))return "Anime";
         if(Host(domain,"hainanyuyue.com"))return "Manju";
         if(domain=="hongguoduanju.com" && Regex.IsMatch(uri.AbsolutePath,@"^/player/[0-9]{8,24}(?:/(?:[0-9]{1,24}|v1_[a-zA-Z0-9_-]{1,100}))?/?$"))return "Hongguo";
@@ -159,6 +160,8 @@ internal static class PlatformVideo {
             }
             string result=Path.Combine(stage,"result.mp4");
             if(SourceOf(url)=="Hongguo")HongguoCatalog.DownloadEpisode(new Uri(url).GetLeftPart(UriPartial.Path),result,requireFull,quality,report);
+            else if(SourceOf(url)=="Douyin")expected=DouyinCatalog.Download(url,quality,stage,report);
+            else if(SourceOf(url)=="Phim truyền hình")expected=ExpandedCatalog.TV.DownloadTV(url,quality,stage,report);
             else try {
                 bool drama=SourceOf(url)=="DramaBox";
                 bool anime=SourceOf(url)=="Anime";
@@ -180,7 +183,7 @@ internal static class PlatformVideo {
             }
             if(!File.Exists(result)||new FileInfo(result).Length==0)throw new IOException("Nguồn chưa cấp được video để xuất MP4.");
             if(SourceOf(url)=="MangoTV")MangoCatalog.Verify(url,result,expected);
-            if(SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
+            if(SourceOf(url)=="Douyin"||SourceOf(url)=="Phim truyền hình"||SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
             File.Move(result,output);
         } finally {
             foreach(string file in Directory.GetFiles(stage))File.Delete(file);

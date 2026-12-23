@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -51,7 +51,7 @@ internal static class SpeechProcess {
             match.Groups[1].Value+match.Groups[1].Value+"\\\"":match.Value+match.Value)+"\"";
     }
     internal static string Execute(string application,IEnumerable<string> arguments,CancellationToken token,
-        Action<ProcessStartInfo> configure=null,string input=null,IProgress<string> progress=null) {
+        Action<ProcessStartInfo> configure=null,string input=null,IProgress<string> progress=null,Action<string> outputLine=null) {
         token.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo(application,string.Join(" ",arguments.Select(Quote))){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true,
@@ -61,10 +61,11 @@ internal static class SpeechProcess {
         using(var process=Process.Start(info))
         using(token.Register(()=>{try{if(!process.HasExited)process.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}})) {
             Task<string> output;
-            if(progress==null)output=process.StandardOutput.ReadToEndAsync();
+            if(progress==null&&outputLine==null)output=process.StandardOutput.ReadToEndAsync();
             else {
                 process.OutputDataReceived+=delegate(object sender,DataReceivedEventArgs e){
-                    if(e.Data!=null&&e.Data.StartsWith("CapCut · "))progress.Report(e.Data);
+                    if(outputLine!=null&&e.Data!=null)outputLine(e.Data);
+                    if(progress!=null&&e.Data!=null&&e.Data.StartsWith("CapCut · "))progress.Report(e.Data);
                 };
                 process.BeginOutputReadLine();
                 output=Task.FromResult("");

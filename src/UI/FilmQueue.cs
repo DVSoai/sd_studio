@@ -38,7 +38,7 @@ partial class StudioClone {
         var entries=new JavaScriptSerializer().Deserialize<List<HongguoSeriesRequest>>(File.ReadAllText(path));
         if(entries==null)throw new InvalidDataException("Hàng đợi phim không hợp lệ.");
         foreach(var entry in entries){
-            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI"||entry.Source=="DramaBox"||entry.Source=="Anime")){
+            if(entry!=null&&(entry.Source=="MangoTV"||entry.Source=="WeTV"||entry.Source=="iQIYI"||entry.Source=="DramaBox"||entry.Source=="Anime"||entry.Source=="Phim truyền hình")){
                 if(!(entry.Source!="MangoTV"?ExpandedCatalog.For(entry.Source).Valid(entry.SeriesId,entry.Address):MangoCatalog.Valid(entry.SeriesId,entry.Address))||string.IsNullOrWhiteSpace(entry.Title)||
                    (entry.Numbers!=null&&(entry.Numbers.Length>10000||entry.Numbers.Any(n=>n<1||n>10000))))
                     throw new InvalidDataException("Mục "+entry.Source+" không hợp lệ.");
@@ -133,6 +133,10 @@ partial class StudioClone {
             if(!new[]{".mp4",".webm",".mov",".mkv",".ogv"}.Contains(suffix))suffix=".mp4";
             string variant=PlatformVideo.SourceOf(url)=="Anime"?(url.EndsWith("&mode=dub")?" [Dub]":" [Sub]"):"";
             string name=CatalogFilename(title,"Video")+variant+" - Tập "+e.Number.ToString("D3")+(PlatformVideo.SourceOf(url)=="Hongguo"&&!e.RequireFull?" - Xem trước":"");
+            if(PlatformVideo.SourceOf(url)=="Phim truyền hình"){
+                var parts=System.Text.RegularExpressions.Regex.Match(url,@"shows/(\d+)\?season=(\d+)&episode=(\d+)");
+                name=CatalogFilename(title,"Video")+" - S"+parts.Groups[2].Value.PadLeft(2,'0')+"E"+parts.Groups[3].Value.PadLeft(2,'0')+" ["+parts.Groups[1].Value+"]";
+            }
             string path=Path.Combine(folder,name+suffix);
             if(File.Exists(path)||!paths.Add(path))continue;
             result.Add(new VideoTransfer{Url=url,Path=path,Quality=quality,ExpectedSeconds=e.DurationSeconds,RequireFull=e.RequireFull,GroupKey=groupKey});

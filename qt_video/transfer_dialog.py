@@ -73,7 +73,15 @@ class TransferDialog(QDialog):
         self.received = {}
         self.rates = {}
         self.stopping = False
-        if len(self.selection)==1 and not self.paths and not self.manju:
+        tv_labels={}
+        if series.get("source")=="Phim truyền hình":
+            for url in self.selection:
+                match=re.search(r"\?season=(\d+)&episode=(\d+)$",url)
+                if match:
+                    tv_labels[url]=f"{self.name} - S{int(match[1]):02d}E{int(match[2]):02d}"
+        if len(tv_labels)==len(self.selection)==1:
+            self.name=next(iter(tv_labels.values()))
+        elif len(self.selection)==1 and not self.paths and not self.manju:
             self.name += " - Tập " + str(next(iter(self.selection.values())))
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
@@ -89,8 +97,10 @@ class TransferDialog(QDialog):
         column = QVBoxLayout()
         column.setContentsMargins(0,4,0,3)
         header.addLayout(column, 1)
-        title = QLabel(objectName="title")
+        title = QLabel(self,objectName="title")
         title.setTextFormat(Qt.PlainText)
+        title.ensurePolished()
+        title.setMaximumWidth(640)
         title.setText(title.fontMetrics().elidedText(self.name, Qt.ElideRight, 600))
         title.setToolTip(self.name)
         column.addWidget(title)
@@ -98,7 +108,7 @@ class TransferDialog(QDialog):
         self.meta = QLabel(self.platform)
         chips = QHBoxLayout()
         column.addLayout(chips)
-        self.meta.setText("wetv.vip" if self.platform=="WeTV" else self.platform)
+        self.meta.setText("www.tvmaze.com" if self.platform=="Phim truyền hình" else "wetv.vip" if self.platform=="WeTV" else self.platform)
         self.quality_label, self.parallel_label = QLabel(), QLabel()
         for chip in (self.meta,self.quality_label,self.parallel_label):
             chip.setStyleSheet("background:#232941;color:#bac5df;border-radius:7px;padding:4px 11px")
@@ -142,7 +152,7 @@ class TransferDialog(QDialog):
         self.rows = {}
         for i, url in enumerate(self.selection):
             self.rows[url] = i
-            self.table.setItem(i, 0, QTableWidgetItem(("Video " if self.paths or self.manju else "Tập ")+str(self.selection[url])))
+            self.table.setItem(i, 0, QTableWidgetItem(tv_labels.get(url) or ("Video " if self.paths or self.manju else "Tập ")+str(self.selection[url])))
             self.table.setItem(i, 1, QTableWidgetItem("Chờ tải"))
             bar = QProgressBar()
             bar.setValue(0)

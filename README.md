@@ -4,6 +4,14 @@
 
 Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
 
+## Bàn giao Douyin và Phim truyền hình · 23/12/2026
+
+Mở `bin/Release/SD Studio.exe` → Tải video → Douyin. Giao diện dùng Qt. Chọn một trong 17 chủ đề, bấm tiêu đề danh sách hoặc Ctrl+F để lọc theo từ khóa trong video đã quét. Dùng Tải qua link → Quét kênh / bộ để nhập một video hoặc trang cá nhân công khai. Chọn Tải trên thẻ để mở tiến độ và kết quả, hoặc thêm vào hàng đợi chung. Đường dẫn video được lấy lại khi bắt đầu tải. Edge dùng phiên khách, không cần hồ sơ trình duyệt của người dùng.
+
+- Đối chiếu Rinachi 210 bằng video Douyin 7721169081240215461. Tệp 66.165.803 byte, HEVC 3840 × 2160, AAC. Kiểm thử thật dùng `python qt_video/test_douyin_qt_live.py` với hàng đợi riêng trong bin.
+- Đã kiểm tra trang chủ, Ẩm thực, lọc, liên kết, trang cá nhân công khai, thêm và bỏ hàng đợi. Cần kiểm tra thêm các chủ đề khác, phân trang khi nguồn thay đổi và liên kết rút gọn. Douyin có thể không trả dữ liệu cho khách. Không coi tệp tải dở là hoàn tất.
+- Phim truyền hình vẫn cần IMDb giống 210. Đã thử Bluey Minisodes S01E01 thiếu mã và tải Bluey S01E01. SD Studio nhận danh sách phát trực tiếp hoặc thử chất lượng khác khi danh sách con không sử dụng được trên máy chủ công khai hiện hỗ trợ. Chưa bao phủ mọi tuyến phát của 210.
+
 ## Build trên Windows
 
 Cần .NET Framework 4.8, Windows PowerShell và Python. Chạy từ thư mục dự án.
@@ -19,9 +27,17 @@ Mở bin/Release/SD Studio.exe sau khi build. Giọng đọc cục bộ có các
 
 "# sd_studio" 
 
+## Phim truyền hình trong Tải video Qt
+
+Mốc bàn giao ngày 23/12/2026 là Phim truyền hình. Mở `bin/Release/SD Studio.exe` → Tải video → Phim truyền hình. Theo Rinachi 1.0.0.210, Phim bộ được chọn cố định và nguồn chưa có bộ lọc chủ đề. Có tìm kiếm TVmaze, liên kết bộ, theo dõi, chọn phần và tải thêm 50 tập mỗi lần. Mỗi bộ chiếm một vị trí trong hàng đợi. Dùng P1 · T1 trong bảng cho vừa cột, S01E01 trong tên tệp và tiến độ.
+
+- Cần Edge và bộ công cụ đã đóng gói cùng Anime. Chỉ xử lý danh sách phát HLS công khai không mã hóa dạng MPEG-TS có đủ đoạn. Phim thiếu IMDb hoặc thiếu luồng tương thích sẽ báo lỗi. Thời lượng kiểm tra theo danh sách phát vì TVmaze ghi số phút làm tròn.
+- `python qt_video/test_tv_queue.py` kiểm tra liên kết, theo dõi, hai trang và nhóm tập qua nhiều phần. `python qt_video/test_tv_qt_live.py` tải thật Bluey S01E01 qua Qt. Dữ liệu thử riêng trong bin. Phim có 153 tập ở thời điểm kiểm tra.
+- Đã dùng 10 Credit cho một lần tải trên Rinachi. Bản SD và Rinachi cùng 52.299.877 byte, 1280×720, 438 giây, SHA-256 hai luồng H.264 và AAC khớp. Xem bin/tv-final.log và bin/tvq2.log.
+
 ## Anime trong Tải video Qt
 
-Mốc bàn giao ngày 23/12/2026 là Anime. Mở `bin/Release/SD Studio.exe` và chọn Tải video → Anime. Sau khi sửa Qt, chạy cả `./build.ps1` và `./qt_video/build_runtime.ps1`.
+Đã triển khai Anime. Mở `bin/Release/SD Studio.exe` và chọn Tải video → Anime. Sau khi sửa Qt, chạy cả `./build.ps1` và `./qt_video/build_runtime.ps1`.
 
 - Danh mục, tìm kiếm và danh sách tập lấy từ HiAnime. Trong bản 210, Anime có lựa chọn Sub/Dub, các bộ lọc chủ đề và thể loại bị vô hiệu hóa. Đã đối chiếu tìm kiếm One Piece và số tập. Hai trang đầu bên SD có 32 mã phim khác nhau.
 - Khi tải, ứng dụng dùng Microsoft Edge với hồ sơ tạm để đọc danh sách phát công khai của ZokoAnime. Cần cài Edge. Lần build đầu cần npm để cài playwright-core theo tools/Anime/package-lock.json. Không cam kết mọi tập đều có cả hai phiên bản. Không tải tệp phụ đề riêng.

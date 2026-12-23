@@ -168,7 +168,7 @@ internal static class MangoCatalog {
     }
 
     internal sealed class Episode {
-        public int number; public string address,title; public double durationSeconds; public bool vip;
+        public int number,season,episode; public string address,title; public double durationSeconds; public bool vip;
     }
     internal static List<Episode> Episodes(string id,string address){
         if(!Valid(id,address))throw new ArgumentException("Liên kết MangoTV không hợp lệ.");
