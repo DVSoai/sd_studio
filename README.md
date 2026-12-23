@@ -4,6 +4,17 @@
 
 Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
 
+## Kiểm thử 12 nguồn · 23/12/2026
+
+Xem [đối chiếu 12 nguồn với Rinachi 210](LINKS-210.md) để biết link thử, kết quả quét kênh, bộ phim và chất lượng video. Đã sửa tải trực tiếp Hongguo để dùng bản đầy đủ và thêm trình đọc danh sách Facebook công khai trong HongguoBridge. Quét trang cá nhân Douyin và Xiaohongshu vẫn phụ thuộc nội dung hiển thị với khách. Các số đo bên dưới về lần thử đầu chỉ áp dụng cho lần đó.
+
+## Tải qua link · Qt · 23/12/2026
+
+- Dùng chung `qt_video/link_dialog.py` cho tất cả các tab. Gợi ý mở kênh TikTok @street_food619. Nguồn hỗ trợ liệt kê 12 website. Nhập TXT UTF-8 có hoặc không có BOM, tối đa 2 MB. Quét một kênh hoặc bộ mỗi lần, riêng Xiaohongshu vẫn nhận nhiều URL bài đầy đủ.
+- `link-page` đọc danh sách công khai. Qt giữ các trang, mỗi trang 16 video. BiliBili, Douyin, Xiaohongshu và các nguồn phim có luồng riêng. `links-plan` ghi lượt tải trực tiếp vào direct-links.json, tách khỏi 5 vị trí hàng đợi. Tệp đã hoàn thành còn trên ổ đĩa được bỏ qua khi lập lại danh sách theo URL.
+- Build bằng `./build.ps1` rồi `./qt_video/build_runtime.ps1`. Chạy `python qt_video/test_links_qt_live.py` để quét, chuyển trang, thêm/bỏ hàng đợi và tải video đầu kênh bằng dữ liệu thử riêng. Cần mạng và ít nhất 100 video công khai cho bài thử này.
+- Lần đối chiếu với Rinachi 210, hai ứng dụng đều quét được 100 video, 7 trang. Video 7692898768588541207 có hình HEVC 1080×1920 và tiếng MP3, thời lượng 152,16 giây. SD Studio lưu MP4, Rinachi lưu MKV. FFmpeg streamhash cho cùng SHA-256 ở từng luồng hình và tiếng. Nhật ký thử nằm trong bin/link-win.log, bin/multi.log, bin/link-bili.log và bin/album.log. TXT có 2 URL TikTok và 1 dòng lặp tải được 2 video. Thử thêm BiliBili BV1qL4y1e7yM thành công, bộ WeTV le1lbx64do19qal mở danh sách 41 tập. Chưa xác nhận mọi định dạng URL, trang yêu cầu đăng nhập hay tải thật cả 12 nguồn qua hộp mới.
+
 ## Đối chiếu quét kênh với Rinachi 210 · 23/12/2026
 
 - Tải qua link → Quét kênh / bộ trên Rinachi 210 trả 0 video cho trang Xiaohongshu 60f59b14000000002002eb65. Cả hai tên miền chuyển đến Rednote, 21 thẻ không có mã bài khi xem với tư cách khách. SD Studio giải thích lý do và hỗ trợ quét danh sách link bài trực tiếp.

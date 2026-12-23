@@ -496,7 +496,9 @@ internal static class QtVideoBridge {
                         string file=Path.Combine(root,name,title+" ["+id+"].mp4");
                         if(File.Exists(file)||planned.Any(j=>j.Path.Equals(file,StringComparison.OrdinalIgnoreCase)))
                             file=Path.Combine(root,name,title+" ["+Guid.NewGuid().ToString("N").Substring(0,12)+"].mp4");
-                        planned.Add(new StudioClone.VideoTransfer{Url=link,Path=file,Quality=Quality});
+                        int seconds;
+                        if(links.Count!=1||!Int32.TryParse(Value(request,"duration"),out seconds))seconds=0;
+                        planned.Add(new StudioClone.VideoTransfer{Url=link,Path=file,Quality=Quality,RequireFull=name=="Hongguo",ExpectedSeconds=Math.Max(0,seconds)});
                     }
                     if(planned.Count==0){result=new {ok=true,added=0};break;}
                     if(enqueue){
@@ -513,7 +515,8 @@ internal static class QtVideoBridge {
                         history.AddRange(planned);
                         StudioClone.SaveFilmQueue(directPath,history);
                     }
-                    result=new {ok=true,added=planned.Count,quality=Quality,parallel=Parallelism,
+                    var platforms=planned.Select(j=>PlatformVideo.SourceOf(j.Url)??"Video").Distinct().ToArray();
+                    result=new {ok=true,added=planned.Count,quality=Quality,parallel=Parallelism,platforms,
                         folder=planned.Count==1?Path.GetDirectoryName(planned[0].Path):root,
                         items=planned.Select(j=>new {url=j.Url,path=j.Path}).ToArray()};
                     break;

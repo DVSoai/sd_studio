@@ -54,7 +54,14 @@ internal static class PlatformVideo {
         string source=SourceOf(url);
         if(source==null||!PublicHosts.ContainsValue(source))
             throw new ArgumentException("Chưa nhận diện được kênh hoặc danh sách công khai này.");
-        string raw=Run("--yes-playlist --flat-playlist --skip-download --dump-json --playlist-end "+limit+" -- "+Quote(url),150);
+        string raw;
+        if(source=="Facebook" && Regex.IsMatch(new Uri(url).GetLeftPart(UriPartial.Path),@"\Ahttps://(?:www\.)?facebook\.com/[a-zA-Z0-9._-]+/(?:videos|reels)/?\z")){
+            string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"HongguoBridge");
+            using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(100))){
+                raw=SpeechProcess.Execute(Path.Combine(dir,"node.exe"),
+                    new[]{Path.Combine(dir,"facebook.cjs"),new Uri(url).GetLeftPart(UriPartial.Path),limit.ToString()},timeout.Token);
+            }
+        }else raw=Run("--yes-playlist --flat-playlist --skip-download --dump-json --playlist-end "+limit+" -- "+Quote(url),150);
         var json=new JavaScriptSerializer{MaxJsonLength=8388608};
         var seen=new HashSet<string>();
         var clips=new List<Dictionary<string,object>>();
@@ -66,8 +73,8 @@ internal static class PlatformVideo {
             if(SourceOf(link)!=source||!seen.Add(link))continue;
             string cover=Value(item,"thumbnail");
             object thumbs;
-            if(cover==""&&item.TryGetValue("thumbnails",out thumbs)&&thumbs is object[])
-                foreach(var t in ((object[])thumbs).OfType<Dictionary<string,object>>()){
+            if(cover==""&&item.TryGetValue("thumbnails",out thumbs)&&thumbs is System.Collections.IEnumerable)
+                foreach(var t in ((System.Collections.IEnumerable)thumbs).OfType<Dictionary<string,object>>()){
                     cover=Value(t,"url");if(cover.StartsWith("https://"))break;
                 }
             if(!cover.StartsWith("https://"))cover="";
@@ -243,7 +250,7 @@ internal static class PlatformVideo {
             }
             if(!File.Exists(result)||new FileInfo(result).Length==0)throw new IOException("Nguồn chưa cấp được video để xuất MP4.");
             if(SourceOf(url)=="MangoTV")MangoCatalog.Verify(url,result,expected);
-            if(SourceOf(url)=="BiliBili")MangoCatalog.VerifyLength(result,expected,true);
+            if(SourceOf(url)=="BiliBili" || (PublicSource(new Uri(url).IdnHost)!=null && expected>0))MangoCatalog.VerifyLength(result,expected,true);
             else if(SourceOf(url)=="Douyin"||SourceOf(url)=="Xiaohongshu"||SourceOf(url)=="Phim truyền hình"||SourceOf(url)=="Anime"||SourceOf(url)=="DramaBox"||SourceOf(url)=="WeTV"||SourceOf(url)=="iQIYI")MangoCatalog.VerifyLength(result,expected);
             File.Move(result,output);
         } finally {

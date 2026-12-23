@@ -158,6 +158,10 @@ class LinkDialog(QDialog):
     def apply(self,scan):
         try:
             self.links=parse_links(self.box.toPlainText())
+            if scan and len(self.links)>1:
+                notes=[re.fullmatch(r"https?://(?:www\.)?(?:xiaohongshu|rednote)\.com/(?:explore|discovery/item|search_result)/([0-9a-f]{24})/?(?:\?.*)?",link) for link in self.links]
+                if all(notes):
+                    self.links=["notes:"+",".join(dict.fromkeys(m[1] for m in notes))]
             if scan and len(self.links)!=1:
                 raise ValueError("Mỗi lượt quét dùng một link kênh, playlist hoặc bộ phim.")
         except ValueError as exc:

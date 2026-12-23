@@ -8,18 +8,34 @@ function target(text){
   const link=text.match(/https?:\/\/[^\s，。！]+/i)?.[0]||text;
   const u=new URL(link);
   if(!/^https?:$/.test(u.protocol)||u.port||u.username||u.password||!/(^|\.)(ies)?douyin\.com$/.test(u.hostname))throw Error('Cần liên kết Douyin.');
-  const id=u.searchParams.get('modal_id')||u.pathname.match(/\/video\/(\d+)/)?.[1];
+  const id=u.searchParams.get('modal_id')||u.pathname.match(/^\/(?:share\/)?(?:video|note)\/(\d+)\/?$/)?.[1];
   if(/^\d{10,22}$/.test(id))return {url:home+'video/'+id,type:'video',id};
-  const profile=u.pathname.match(/^\/user\/([\w-]+)/);
-  if(profile)return {url:home+'user/'+profile[1],type:'user'};
+  const profile=u.pathname.match(/^\/(?:share\/)?user\/([\w-]+)\/?$/);
+  if(profile)return {url:home+'user/'+profile[1],type:'user',uid:profile[1]};
   if(u.hostname==='v.douyin.com'&&/^\/[\w-]+\/?$/.test(u.pathname))return {url:'https://v.douyin.com'+u.pathname,type:'short'};
   throw Error('Hãy dán liên kết video hoặc trang cá nhân Douyin.');
 }
 function card(a){
-  const sec=Math.round((a.duration||a.video.duration)/1000);
+  const sec=Math.round((a.duration||a.video.duration||0)/1000);
   return {id:a.aweme_id,address:home+'video/'+a.aweme_id,title:(a.desc||a.author?.nickname||'Douyin').slice(0,400),
     author:a.author?.nickname||'',cover:a.video.cover?.url_list?.find(x=>x.startsWith('https://'))||'',
-    badge:[Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':')};
+    badge:!sec?"Douyin":[Math.floor(sec/60),sec%60].map(x=>String(x).padStart(2,'0')).join(':')};
+}
+// Public profile pages can render the author's posts without a post-list response.
+// Never take links from the recommendations or the trending footer.
+async function visiblePosts(p,uid){
+  return p.evaluate(uid=>{
+    if(location.pathname.replace(/\/$/,'')!=='/user/'+uid)return [];
+    const author=document.title.replace(/的抖音\s*-.*/,'');
+    return [...document.querySelectorAll('[data-e2e="user-post-list"] a[href*="/video/"]')].flatMap(a=>{
+      const u=new URL(a.href),id=u.pathname.match(/^\/video\/(\d{10,22})\/?$/)?.[1];
+      if(!id||u.hostname!=='www.douyin.com')return [];
+      const img=a.querySelector('img');
+      const title=img?.alt||a.innerText.trim().split('\n').pop()||'';
+      const cover=img?.currentSrc||img?.src||img?.dataset.src||'';
+      return [{aweme_id:id,author:{nickname:author},desc:title,video:{cover:{url_list:[cover]}}}];
+    });
+  },uid).catch(()=>[]);
 }
 async function scan(t,tag,limit,skip){
   const browser=await chromium.launch({channel:'msedge',chromiumSandbox:true,timeout:12000});
@@ -40,6 +56,7 @@ async function scan(t,tag,limit,skip){
       const j=await r.json().catch(()=>null);
       if(!j)return;
       for(const a of j.aweme_list||[j.aweme_detail]){
+        if(type==='user'&&a?.author?.sec_uid&&a.author.sec_uid!==t.uid)continue;
         if(!a?.video||!(a.duration||a.video.duration)||a.is_ads||a.images?.length||!/^\d{10,22}$/.test(a.aweme_id)||t.id&&t.id!==a.aweme_id)continue;
         if(!list.has(a.aweme_id))changed=Date.now();
         list.set(a.aweme_id,a);
@@ -80,8 +97,20 @@ async function scan(t,tag,limit,skip){
     }
     const end=Date.now()+26000;
     let scroll=0, retried=false;
+    let lastCheck=0,usedShare=false;
     while(Date.now()<end){
       await p.waitForTimeout(200);
+      if(t.type==='user'&&Date.now()-lastCheck>900){
+        lastCheck=Date.now();
+        for(const post of await visiblePosts(p,t.uid)){
+          if(!list.has(post.aweme_id)){list.set(post.aweme_id,post);changed=Date.now()}
+        }
+        if(!list.size&&!usedShare&&Date.now()>end-14500){
+          usedShare=true;
+          if(!/验证码|验证中心|安全验证|captcha|verify/i.test(await p.title()+' '+p.url()))
+            await p.goto('https://www.iesdouyin.com/share/user/'+t.uid+'/',{waitUntil:'commit',timeout:9000}).catch(()=>{});
+        }
+      }
       if(!list.size&&!retried&&tag&&t.type==='feed'&&Date.now()>end-15500){
         retried=true;
         const tab=p.locator('#semiTab'+tag+':visible').first();

@@ -69,6 +69,7 @@ class TransferDialog(QDialog):
         self.errors, self.warnings = [], []
         self.started = time.monotonic()
         self.name = series["title"]
+        self.direct_links = series.get("directLinks",False)
         self.paths = series.get("paths", [])
         self.received = {}
         self.rates = {}
@@ -152,7 +153,7 @@ class TransferDialog(QDialog):
         self.rows = {}
         for i, url in enumerate(self.selection):
             self.rows[url] = i
-            self.table.setItem(i, 0, QTableWidgetItem(tv_labels.get(url) or ("Video " if self.paths or self.manju else "Tập ")+str(self.selection[url])))
+            self.table.setItem(i, 0, QTableWidgetItem(self.name if self.direct_links and len(self.selection)==1 else tv_labels.get(url) or ("Video " if self.paths or self.manju else "Tập ")+str(self.selection[url])))
             self.table.setItem(i, 1, QTableWidgetItem("Chờ tải"))
             bar = QProgressBar()
             bar.setValue(0)
