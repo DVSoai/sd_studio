@@ -108,7 +108,7 @@ partial class StudioClone {
             }
             var job=new SpeechRecognition{Source=request.source,Model=request.model,Language=request.language,
                 LanguageTo=request.target,LanguageToName=SpeechDetectionPage.LanguageNames[Array.IndexOf(SpeechDetectionPage.LanguageCodes,request.target)],
-                Width=SpeechRecognition.LineWidth,TranslationRoutes=routes,Target=ReserveTranscript(request.output,request.extension=="txt"?"txt":"srt")};
+                TranslationRoutes=routes,Target=ReserveTranscript(request.output,request.extension=="txt"?"txt":"srt")};
             var item=new SpeechQueue.Item{Name=Path.GetFileName(job.Source),Output=job.Target,
                 Description=(job.Model+" · "+(job.Language.Length==0?"auto":job.Language)+(translate?" → "+job.LanguageTo:"")+" · "+provider+"\n"+job.Target)};
             var context=SynchronizationContext.Current;

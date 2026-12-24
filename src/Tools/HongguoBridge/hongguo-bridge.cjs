@@ -4,15 +4,8 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-};
 var __commonJS = (cb, mod) => function __require() {
   return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-};
-var __export = (target2, all) => {
-  for (var name in all)
-    __defProp(target2, name, { get: all[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -9626,7 +9619,7 @@ var require_get_intrinsic = __commonJS({
     var throwTypeError = function() {
       throw new $TypeError();
     };
-    var ThrowTypeError = $gOPD ? function() {
+    var ThrowTypeError = $gOPD ? (function() {
       try {
         arguments.callee;
         return throwTypeError;
@@ -9637,7 +9630,7 @@ var require_get_intrinsic = __commonJS({
           return throwTypeError;
         }
       }
-    }() : throwTypeError;
+    })() : throwTypeError;
     var hasSymbols = require_has_symbols()();
     var getProto = require_get_proto();
     var $ObjectGPO = require_Object_getPrototypeOf();
@@ -9901,7 +9894,7 @@ var require_get_intrinsic = __commonJS({
             if (!allowMissing) {
               throw new $TypeError("base intrinsic for " + name + " exists, but the property is not available.");
             }
-            return void 0;
+            return void undefined2;
           }
           if ($gOPD && i + 1 >= parts.length) {
             var desc = $gOPD(value, part);
@@ -9988,8 +9981,8 @@ var require_form_data = __commonJS({
     var CombinedStream = require_combined_stream();
     var util = require("util");
     var path2 = require("path");
-    var http2 = require("http");
-    var https2 = require("https");
+    var http = require("http");
+    var https = require("https");
     var parseUrl = require("url").parse;
     var fs2 = require("fs");
     var Stream = require("stream").Stream;
@@ -10261,9 +10254,9 @@ var require_form_data = __commonJS({
       }
       options.headers = this.getHeaders(params.headers);
       if (options.protocol === "https:") {
-        request = https2.request(options);
+        request = https.request(options);
       } else {
-        request = http2.request(options);
+        request = http.request(options);
       }
       this.getLength(function(err, length) {
         if (err && err !== "Unknown stream") {
@@ -10766,133 +10759,6 @@ var require_browser = __commonJS({
   }
 });
 
-// hongguo-drama/node_modules/has-flag/index.js
-var require_has_flag = __commonJS({
-  "hongguo-drama/node_modules/has-flag/index.js"(exports2, module2) {
-    "use strict";
-    module2.exports = (flag, argv = process.argv) => {
-      const prefix = flag.startsWith("-") ? "" : flag.length === 1 ? "-" : "--";
-      const position = argv.indexOf(prefix + flag);
-      const terminatorPosition = argv.indexOf("--");
-      return position !== -1 && (terminatorPosition === -1 || position < terminatorPosition);
-    };
-  }
-});
-
-// hongguo-drama/node_modules/supports-color/index.js
-var require_supports_color = __commonJS({
-  "hongguo-drama/node_modules/supports-color/index.js"(exports2, module2) {
-    "use strict";
-    var os = require("os");
-    var tty = require("tty");
-    var hasFlag = require_has_flag();
-    var { env } = process;
-    var flagForceColor;
-    if (hasFlag("no-color") || hasFlag("no-colors") || hasFlag("color=false") || hasFlag("color=never")) {
-      flagForceColor = 0;
-    } else if (hasFlag("color") || hasFlag("colors") || hasFlag("color=true") || hasFlag("color=always")) {
-      flagForceColor = 1;
-    }
-    function envForceColor() {
-      if ("FORCE_COLOR" in env) {
-        if (env.FORCE_COLOR === "true") {
-          return 1;
-        }
-        if (env.FORCE_COLOR === "false") {
-          return 0;
-        }
-        return env.FORCE_COLOR.length === 0 ? 1 : Math.min(Number.parseInt(env.FORCE_COLOR, 10), 3);
-      }
-    }
-    function translateLevel(level) {
-      if (level === 0) {
-        return false;
-      }
-      return {
-        level,
-        hasBasic: true,
-        has256: level >= 2,
-        has16m: level >= 3
-      };
-    }
-    function supportsColor(haveStream, { streamIsTTY, sniffFlags = true } = {}) {
-      const noFlagForceColor = envForceColor();
-      if (noFlagForceColor !== void 0) {
-        flagForceColor = noFlagForceColor;
-      }
-      const forceColor = sniffFlags ? flagForceColor : noFlagForceColor;
-      if (forceColor === 0) {
-        return 0;
-      }
-      if (sniffFlags) {
-        if (hasFlag("color=16m") || hasFlag("color=full") || hasFlag("color=truecolor")) {
-          return 3;
-        }
-        if (hasFlag("color=256")) {
-          return 2;
-        }
-      }
-      if (haveStream && !streamIsTTY && forceColor === void 0) {
-        return 0;
-      }
-      const min = forceColor || 0;
-      if (env.TERM === "dumb") {
-        return min;
-      }
-      if (process.platform === "win32") {
-        const osRelease = os.release().split(".");
-        if (Number(osRelease[0]) >= 10 && Number(osRelease[2]) >= 10586) {
-          return Number(osRelease[2]) >= 14931 ? 3 : 2;
-        }
-        return 1;
-      }
-      if ("CI" in env) {
-        if (["TRAVIS", "CIRCLECI", "APPVEYOR", "GITLAB_CI", "GITHUB_ACTIONS", "BUILDKITE", "DRONE"].some((sign) => sign in env) || env.CI_NAME === "codeship") {
-          return 1;
-        }
-        return min;
-      }
-      if ("TEAMCITY_VERSION" in env) {
-        return /^(9\.(0*[1-9]\d*)\.|\d{2,}\.)/.test(env.TEAMCITY_VERSION) ? 1 : 0;
-      }
-      if (env.COLORTERM === "truecolor") {
-        return 3;
-      }
-      if ("TERM_PROGRAM" in env) {
-        const version = Number.parseInt((env.TERM_PROGRAM_VERSION || "").split(".")[0], 10);
-        switch (env.TERM_PROGRAM) {
-          case "iTerm.app":
-            return version >= 3 ? 3 : 2;
-          case "Apple_Terminal":
-            return 2;
-        }
-      }
-      if (/-256(color)?$/i.test(env.TERM)) {
-        return 2;
-      }
-      if (/^screen|^xterm|^vt100|^vt220|^rxvt|color|ansi|cygwin|linux/i.test(env.TERM)) {
-        return 1;
-      }
-      if ("COLORTERM" in env) {
-        return 1;
-      }
-      return min;
-    }
-    function getSupportLevel(stream, options = {}) {
-      const level = supportsColor(stream, {
-        streamIsTTY: stream && stream.isTTY,
-        ...options
-      });
-      return translateLevel(level);
-    }
-    module2.exports = {
-      supportsColor: getSupportLevel,
-      stdout: getSupportLevel({ isTTY: tty.isatty(1) }),
-      stderr: getSupportLevel({ isTTY: tty.isatty(2) })
-    };
-  }
-});
-
 // hongguo-drama/node_modules/debug/src/node.js
 var require_node = __commonJS({
   "hongguo-drama/node_modules/debug/src/node.js"(exports2, module2) {
@@ -10911,7 +10777,7 @@ var require_node = __commonJS({
     );
     exports2.colors = [6, 2, 3, 4, 5, 1];
     try {
-      const supportsColor = require_supports_color();
+      const supportsColor = require("supports-color");
       if (supportsColor && (supportsColor.stderr || supportsColor).level >= 2) {
         exports2.colors = [
           20,
@@ -11553,8 +11419,8 @@ var require_follow_redirects = __commonJS({
   "hongguo-drama/node_modules/follow-redirects/index.js"(exports2, module2) {
     var url = require("url");
     var URL2 = url.URL;
-    var http2 = require("http");
-    var https2 = require("https");
+    var http = require("http");
+    var https = require("https");
     var Writable = require("stream").Writable;
     var assert = require("assert");
     var debug = require_debug();
@@ -12057,7 +11923,7 @@ var require_follow_redirects = __commonJS({
     function escapeRegex(regex) {
       return regex.replace(/[\^$\\.*+?()[\]{}|]/g, "\\$&");
     }
-    module2.exports = wrap({ http: http2, https: https2 });
+    module2.exports = wrap({ http, https });
     module2.exports.wrap = wrap;
   }
 });
@@ -12070,9 +11936,9 @@ var require_axios = __commonJS({
     var crypto = require("crypto");
     var url = require("url");
     var HttpsProxyAgent = require_dist();
-    var http2 = require("http");
-    var https2 = require("https");
-    var http22 = require("http2");
+    var http = require("http");
+    var https = require("https");
+    var http2 = require("http2");
     var util = require("util");
     var path2 = require("path");
     var followRedirects = require_follow_redirects();
@@ -14183,13 +14049,13 @@ var require_axios = __commonJS({
         computedHeaders["Content-Length"] = contentLength;
       }
       headersHandler && headersHandler(computedHeaders);
-      return stream.Readable.from(async function* () {
+      return stream.Readable.from((async function* () {
         for (const part of parts) {
           yield boundaryBytes;
           yield* part.encode();
         }
         yield footerBytes;
-      }());
+      })());
     };
     var ZlibHeaderTransformStream = class extends stream.Transform {
       __transform(chunk, encoding, callback) {
@@ -14227,7 +14093,7 @@ var require_axios = __commonJS({
             }
           }
         }
-        const session = http22.connect(authority, options);
+        const session = http2.connect(authority, options);
         let removed;
         let timer;
         const removeSession = () => {
@@ -14886,7 +14752,7 @@ var require_axios = __commonJS({
       return Boolean(agentOptions && utils$1.hasOwnProp(agentOptions, "proxyEnv") && agentOptions.proxyEnv != null);
     }
     function getProxyEnvAgent(options, configHttpAgent, configHttpsAgent) {
-      return isHttps.test(options.protocol) ? configHttpsAgent || https2.globalAgent : configHttpAgent || http2.globalAgent;
+      return isHttps.test(options.protocol) ? configHttpsAgent || https.globalAgent : configHttpAgent || http.globalAgent;
     }
     function getTunnelingAgent(agentOptions, userHttpsAgent) {
       const key = agentOptions.protocol + "//" + agentOptions.hostname + ":" + (agentOptions.port || "") + "#" + (agentOptions.auth || "");
@@ -15138,7 +15004,7 @@ var require_axios = __commonJS({
           HTTP2_HEADER_METHOD,
           HTTP2_HEADER_PATH,
           HTTP2_HEADER_STATUS
-        } = http22.constants;
+        } = http2.constants;
         const http2Headers = {
           [HTTP2_HEADER_SCHEME]: options.protocol.replace(":", ""),
           [HTTP2_HEADER_METHOD]: options.method,
@@ -15462,7 +15328,7 @@ var require_axios = __commonJS({
           if (configTransport) {
             transport = configTransport;
           } else if (maxRedirects === 0) {
-            transport = isHttpsRequest ? https2 : http2;
+            transport = isHttpsRequest ? https : http;
             isNativeTransport = true;
           } else {
             transportEnforcesMaxBodyLength = true;
@@ -15535,6 +15401,7 @@ var require_axios = __commonJS({
               delete res.headers["content-encoding"];
             }
             switch ((res.headers["content-encoding"] || "").toLowerCase()) {
+              /*eslint default-case:0*/
               case "gzip":
               case "x-gzip":
               case "compress":
@@ -17302,7 +17169,15 @@ var require_playback_device = __commonJS({
     var crypto = require("node:crypto");
     var { gzipSync } = require("node:zlib");
     var { abortError, throwIfAborted, boundedSignal, networkFailure, withAbort, createAbortController } = require_request_signal();
-    var REGISTER_URL = "https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1";
+    var REGISTER_PATH = "/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1";
+    var REGISTER_HOSTS = Object.freeze([
+      "log5-applog-lf.fqnovel.com",
+      "log5-applog-lq.fqnovel.com",
+      "log5-applog-hl.fqnovel.com",
+      "log3-applog-lf.fqnovel.com",
+      "log.snssdk.com"
+    ]);
+    var REGISTER_URL = `https://${REGISTER_HOSTS[0]}${REGISTER_PATH}`;
     var KDF_SALT = Buffer.from("4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58", "hex");
     var DEVICE_PROFILES = Object.freeze([
       Object.freeze({
@@ -17645,6 +17520,7 @@ var require_playback_device = __commonJS({
       })
     ]);
     var profileCursor = 0;
+    var registerHostCursor = 0;
     var identityProfiles = /* @__PURE__ */ new WeakMap();
     var registration;
     var registrationState = null;
@@ -17679,6 +17555,7 @@ var require_playback_device = __commonJS({
         ...lastNetworkFailure ? { networkFailure: lastNetworkFailure } : {}
       });
       const activeProfile = profile || (rotate ? rotateDeviceProfile() : getCurrentDeviceProfile());
+      const requestDeadline = Date.now() + 8e3;
       const request = boundedSignal(signal, 8e3);
       try {
         throwIfAborted(request.signal);
@@ -17745,24 +17622,59 @@ var require_playback_device = __commonJS({
         const cipher = crypto.createCipheriv("aes-128-cbc", derived.subarray(0, 16), derived.subarray(16, 32));
         const plaintext = Buffer.concat([crypto.createHash("sha512").update(compressed).digest(), compressed]);
         const data = Buffer.concat([Buffer.from("746305100000", "hex"), random, cipher.update(plaintext), cipher.final()]);
-        const response = await requestJson(REGISTER_URL, {
-          method: "POST",
-          headers: {
-            "User-Agent": `com.phoenix.read/72232 (Linux; U; Android ${activeProfile.os_version}; zh_CN; ${activeProfile.device_model}; Build/${activeProfile.build_id})`,
-            Accept: "application/json",
-            "Content-Type": "application/octet-stream;tt-data=a",
-            "log-encode-type": "gzip",
-            "x-ss-dp": "8662",
-            "x-ss-req-ticket": String(now),
-            "x-vc-bdturing-sdk-version": "4.0.3.cn",
-            lc: "101",
-            "sdk-version": "2",
-            "passport-sdk-version": "5051452",
-            "x-neptune": "-8|50:51:59:30:40:47:49:39",
-            "x-ss-stub": crypto.createHash("md5").update(data).digest("hex").toUpperCase()
-          },
-          data
-        }, Date.now() + 8e3, request.signal);
+        const requestHeaders = {
+          "User-Agent": `com.phoenix.read/72232 (Linux; U; Android ${activeProfile.os_version}; zh_CN; ${activeProfile.device_model}; Build/${activeProfile.build_id})`,
+          Accept: "application/json",
+          "Content-Type": "application/octet-stream;tt-data=a",
+          "log-encode-type": "gzip",
+          "x-ss-dp": "8662",
+          "x-ss-req-ticket": String(now),
+          "x-vc-bdturing-sdk-version": "4.0.3.cn",
+          lc: "101",
+          "sdk-version": "2",
+          "passport-sdk-version": "5051452",
+          "x-neptune": "-8|50:51:59:30:40:47:49:39",
+          "x-ss-stub": crypto.createHash("md5").update(data).digest("hex").toUpperCase()
+        };
+        const isRetryableHostFailure = (err) => {
+          if (!err || request.signal.aborted || err.code === "ERR_CANCELED") return false;
+          if (["ECONNABORTED", "ETIMEDOUT"].includes(err.code)) return true;
+          const status = Number(err.status);
+          if (status === 403 || status >= 500 && status <= 599) return true;
+          return Boolean(networkFailure(err.code)) || err.code === "ERR_NETWORK";
+        };
+        let response;
+        let lastHostError;
+        for (let offset = 0; offset < REGISTER_HOSTS.length; offset += 1) {
+          throwIfAborted(request.signal);
+          const remaining = requestDeadline - Date.now();
+          if (remaining <= 0) {
+            throw Object.assign(new Error("Host registration timed out"), { code: "ETIMEDOUT" });
+          }
+          const hostIndex = (registerHostCursor + offset) % REGISTER_HOSTS.length;
+          const endpointUrl = `https://${REGISTER_HOSTS[hostIndex]}${REGISTER_PATH}`;
+          const hostBudgetMs = offset + 1 < REGISTER_HOSTS.length ? Math.min(2500, remaining) : remaining;
+          const hostBudget = boundedSignal(request.signal, hostBudgetMs);
+          try {
+            response = await requestJson(endpointUrl, {
+              method: "POST",
+              headers: requestHeaders,
+              data
+            }, Date.now() + hostBudgetMs, hostBudget.signal);
+            registerHostCursor = hostIndex;
+            lastHostError = void 0;
+            break;
+          } catch (hostError) {
+            const normalizedError = !request.signal.aborted && hostBudget.signal.aborted ? Object.assign(new Error("Host registration timed out"), { code: "ETIMEDOUT" }) : hostError;
+            lastHostError = normalizedError;
+            if (offset + 1 >= REGISTER_HOSTS.length || !isRetryableHostFailure(normalizedError)) {
+              throw normalizedError;
+            }
+          } finally {
+            hostBudget.dispose();
+          }
+        }
+        if (lastHostError) throw lastHostError;
         throwIfAborted(request.signal);
         const device_id = responseId(response, "device_id");
         const iid = responseId(response, "install_id");
@@ -17887,54 +17799,6 @@ var require_child_env = __commonJS({
   }
 });
 
-// hongguo-drama/node_modules/electron/index.js
-var require_electron = __commonJS({
-  "hongguo-drama/node_modules/electron/index.js"(exports2, module2) {
-    var { spawnSync: spawnSync2 } = require("child_process");
-    var fs2 = require("fs");
-    var path2 = require("path");
-    var pathFile = path2.join(__dirname, "path.txt");
-    function downloadElectron() {
-      console.log("Downloading Electron binary...");
-      const result = spawnSync2(process.execPath, [path2.join(__dirname, "install.js")], {
-        stdio: "inherit"
-      });
-      if (result.status !== 0) {
-        throw new Error(
-          'Electron failed to install correctly. Please delete `node_modules/electron` and run "npx install-electron --no" manually.'
-        );
-      }
-    }
-    function getElectronPath() {
-      let executablePath;
-      if (fs2.existsSync(pathFile)) {
-        executablePath = fs2.readFileSync(pathFile, "utf-8");
-      }
-      if (process.env.ELECTRON_OVERRIDE_DIST_PATH) {
-        return path2.join(process.env.ELECTRON_OVERRIDE_DIST_PATH, executablePath || "electron");
-      }
-      if (executablePath) {
-        const fullPath = path2.join(__dirname, "dist", executablePath);
-        if (!fs2.existsSync(fullPath)) {
-          downloadElectron();
-        }
-        return fullPath;
-      } else {
-        try {
-          downloadElectron();
-        } catch {
-          throw new Error(
-            'Electron failed to install correctly. Please delete `node_modules/electron` and run "npx install-electron --no" manually.'
-          );
-        }
-        executablePath = fs2.readFileSync(pathFile, "utf-8");
-        return path2.join(__dirname, "dist", executablePath);
-      }
-    }
-    module2.exports = getElectronPath();
-  }
-});
-
 // hongguo-drama/src/native/sdk-playback.js
 var require_sdk_playback = __commonJS({
   "hongguo-drama/src/native/sdk-playback.js"(exports2, module2) {
@@ -17973,7 +17837,7 @@ var require_sdk_playback = __commonJS({
     function electronApp() {
       if (!process.versions?.electron) return null;
       try {
-        const electron = require_electron();
+        const electron = require("electron");
         return electron?.app?.getPath ? electron.app : null;
       } catch {
         return null;
@@ -18906,6 +18770,7 @@ var require_playback_v5 = __commonJS({
     var { gunzipSync } = require("node:zlib");
     var sm3 = require_sm3();
     var PROCESS_NONCE = crypto.randomBytes(18).toString("base64url");
+    var DEVICE_TOKEN = "A" + PROCESS_NONCE;
     var PROCESS_STARTED = Date.now();
     var MAGIC = Buffer.from("2d4b4fca49750d433fb5ae2c226dcc56", "hex");
     var SIGN_KEY = Buffer.from("b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d", "hex");
@@ -18940,6 +18805,11 @@ var require_playback_v5 = __commonJS({
         if (type === "sint") {
           const n = BigInt(value);
           return Buffer.concat([varint(tag * 8), varint(n < 0n ? -n * 2n - 1n : n * 2n)]);
+        }
+        if (type === "float") {
+          const out = Buffer.alloc(4);
+          out.writeFloatLE(Number(value));
+          return Buffer.concat([varint(tag * 8 + 5), out]);
         }
         const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
         return bytes.length ? Buffer.concat([varint(tag * 8 + 2), varint(bytes.length), bytes]) : Buffer.alloc(0);
@@ -19091,25 +18961,61 @@ var require_playback_v5 = __commonJS({
       encoded[0] = (encoded[0] ^ encoded[1]) + sum & 255;
       return encoded;
     }
-    function medusa(query, f13, ts, who, field21 = 377) {
+    function medusa(query, f13, ts, who, field21 = 369, now = Date.now()) {
       const flags = Buffer.alloc(8);
+      const brand = who.device_brand || "HONOR";
+      const envLaunch = Math.floor(Math.random() * 21) + 100;
+      const envPid = Math.floor(Math.random() * 2e3) + 10001;
       const device = proto([
         [1, 1, "sint"],
         [2, 2, "sint"],
         [3, "8662"],
         [4, who.device_id],
-        [5, PROCESS_NONCE],
+        [5, DEVICE_TOKEN],
         [6, "!noperm!"],
+        [7, -888888, "sint"],
+        [8, -888888, "sint"],
+        [9, 3, "sint"],
+        [10, -888888, "sint"],
+        [11, "!notset!"],
         [12, "Asia/Shanghai,8"],
         [13, "zh_CN"],
+        [14, 4, "sint"],
+        [16, 0, "float"],
+        [17, 0, "float"],
+        [18, 0, "float"],
+        [19, 0, "float"],
+        [20, 0, "float"],
+        [21, 0, "float"],
         [22, who.os_version],
+        [23, 41, "sint"],
+        [24, 36, "sint"],
         [25, PROCESS_STARTED, "sint"],
+        [26, PROCESS_STARTED, "sint"],
+        [27, PROCESS_STARTED, "sint"],
+        [28, now, "sint"],
+        [29, -1, "sint"],
         [30, who.device_type],
-        [31, "HONOR"],
+        [31, brand],
         [32, who.device_type],
-        [34, "HONOR"]
+        [33, who.device_type],
+        [34, brand],
+        [35, brand],
+        [36, brand],
+        [38, 31, "sint"]
       ]);
-      const env = proto([[6, "v04.10.03.04-bugfix"], [8, who.channel], [12, device], [14, who.version_name]]);
+      const env = proto([
+        [1, envLaunch, "sint"],
+        [2, 247235599, "sint"],
+        [3, 247235596, "sint"],
+        [5, 7, "sint"],
+        [6, "v04.10.03.04-bugfix"],
+        [7, envPid, "sint"],
+        [8, who.channel],
+        [12, device],
+        [13, proto([[1, ts, "sint"], [2, -2, "sint"], [4, 200, "sint"]])],
+        [14, who.version_name]
+      ]);
       const message = proto([
         [1, MAGIC],
         [2, 5, "sint"],
@@ -19124,7 +19030,8 @@ var require_playback_v5 = __commonJS({
         [12, ts, "sint"],
         [13, f13],
         [14, query.subarray(0, 6)],
-        [15, proto([[1, 1, "sint"], [2, 1, "sint"], [3, 1, "sint"], [5, 1, "sint"]])],
+        [15, proto([[1, 305, "sint"], [2, 4, "sint"], [3, 694367, "sint"], [5, 1621072674, "sint"]])],
+        [16, DEVICE_TOKEN],
         [17, ts, "sint"],
         [20, "none"],
         [21, field21, "sint"],
@@ -19213,7 +19120,7 @@ var require_playback_v5 = __commonJS({
     }
     function signPlaybackV5(input) {
       if (!plainObject(input)) throw new TypeError("V5 signing options are required");
-      const { base, values, body, now = Date.now(), field21 = 377 } = input;
+      const { base, values, body, now = Date.now(), field21 = 369 } = input;
       if (typeof base !== "string" || base.length > 8192 || /[\s?#]/.test(base)) throw new TypeError("V5 base must be an HTTPS URL without query or fragment");
       let parsed;
       try {
@@ -19248,7 +19155,7 @@ var require_playback_v5 = __commonJS({
         return { url: `${parsed.href}?${query}`, headers: {
           "x-khronos": String(ts),
           "x-helios": helios(ts),
-          "x-medusa": medusa(queryHash, f13, ts, who, field21),
+          "x-medusa": medusa(queryHash, f13, ts, who, field21, now),
           ...hasBody ? { "x-ss-stub": bodyHash.toString("hex").toUpperCase() } : {}
         } };
       }
@@ -20147,7 +20054,7 @@ var require_app_source = __commonJS({
         iid: identity.iid,
         cdid: identity.cdid,
         device_id: identity.device_id
-      }, body, { ...route, headers: { "User-Agent": buildProfileUserAgent(identity, "74532"), ...route.headers || {} } }, { field21: 312 });
+      }, body, { ...route, headers: { "User-Agent": buildProfileUserAgent(identity, "74532"), ...route.headers || {} } });
     }
     function videoTabRequest(identity, videoId, routeId = "video_tab", defaultAuth = "player", host = "") {
       const policy = sourcePolicy.getPolicy();
@@ -20305,6 +20212,7 @@ var require_app_source = __commonJS({
     var ACCOUNT_API_ALLOWLIST = [
       "/reading/user/info/v1/",
       "/reading/bookapi/read_history/list/v1/",
+      "/reading/bookapi/read_history/update/v1/",
       "/reading/bookapi/read_progress/list/v1/",
       "/reading/bookapi/read_progress/upload/v1/",
       "/reading/bookapi/multi-detail/v1/",
@@ -21115,7 +21023,7 @@ var require_app_source = __commonJS({
         iid: identity.iid,
         cdid: identity.cdid,
         device_id: identity.device_id
-      }, body, { auth, headers: { "User-Agent": buildProfileUserAgent(identity, "74532") } }, auth === "v5" ? { field21: 312 } : {});
+      }, body, { auth, headers: { "User-Agent": buildProfileUserAgent(identity, "74532") } });
     }
     function safeDetailCover(value) {
       return normalizeCoverUrl(str(value));
@@ -21213,7 +21121,6 @@ var require_app_source = __commonJS({
           vid,
           vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
           title: typeof item.title === "string" ? item.title : "",
-          duration: Number(item.duration ?? item.video_duration ?? item.duration_seconds ?? 0),
           series_id: sid,
           series_title: seriesTitle,
           cover: safeDetailCover(item.cover_url || item.series_cover) || seriesCover,
@@ -21241,6 +21148,7 @@ var require_app_source = __commonJS({
         source: "app"
       };
     }
+    var RACE_POLICY_ROUTES = /* @__PURE__ */ new Set(["preload_current", "video_tab", "player_b", "player_a", "model_0", "model_1", "legacy"]);
     function buildRaceRequest(kind, identity, vid, contentType = "1004", host = "", batchVids = null) {
       const cleanHost = str(host).toLowerCase();
       const withHost = (baseUrl) => {
@@ -21249,10 +21157,23 @@ var require_app_source = __commonJS({
         parsed.hostname = cleanHost;
         return checkedUrl(parsed.href, ["fqnovel.com", "snssdk.com"]);
       };
+      const routeId = RACE_POLICY_ROUTES.has(kind) ? kind : {
+        preload: "preload_current",
+        player: "player_b",
+        model: "model_0",
+        legacy: "legacy"
+      }[kind] || "video_tab";
+      const policy = sourcePolicy.getPolicy();
+      const configured = sourcePolicy.route(routeId) || {};
+      const policyRoute = configured && policy.revision <= 1 && routeId === "video_tab" && configured.auth === "v5" ? { ...configured, auth: "player" } : configured;
+      const routeWith = (defaults) => {
+        const route2 = { ...defaults, ...policyRoute };
+        return { ...route2, url: withHost(route2.url || defaults.url) };
+      };
       const vidList = Array.isArray(batchVids) && batchVids.length > 0 ? [.../* @__PURE__ */ new Set([String(vid), ...batchVids.map((v) => String(v || "").trim()).filter((v) => /^\d{1,30}$/.test(v))])].slice(0, 8) : [String(vid)];
-      if (kind === "preload") {
-        const base2 = withHost(PRELOAD_API);
-        const payload2 = JSON.stringify({
+      if (routeId === "preload_current") {
+        const route2 = routeWith({ auth: "v5", url: PRELOAD_API });
+        const payload2 = JSON.stringify(applyBodyOverrides({
           biz_param: {
             detail_page_version: 0,
             device_level: 2,
@@ -21266,10 +21187,10 @@ var require_app_source = __commonJS({
           },
           mixed_video_id_map: { [contentType]: vidList },
           dr_scene: "preload"
-        });
+        }, route2.body));
         const body2 = gzipSync(Buffer.from(payload2));
         const fp = identityProfileParams(identity);
-        return signedRoute(base2, {
+        return signedRoute(route2.url, {
           aid: "8662",
           app_name: "novelread",
           version_code: "74532",
@@ -21290,11 +21211,11 @@ var require_app_source = __commonJS({
           iid: identity.iid,
           cdid: identity.cdid,
           device_id: identity.device_id
-        }, body2, { auth: "v5", headers: { "user-agent": buildProfileUserAgent(identity, "74532") } }, { field21: 312 });
+        }, body2, { ...route2, headers: { "user-agent": buildProfileUserAgent(identity, "74532"), ...route2.headers || {} } });
       }
-      if (kind === "video_tab") {
-        const base2 = withHost(VIDEO_TAB_API);
-        const signed = signedRoute(base2, {
+      if (routeId === "video_tab") {
+        const route2 = routeWith({ auth: "player", url: VIDEO_TAB_API });
+        const signed = signedRoute(route2.url, {
           aid: "8662",
           app_name: "novelread",
           version_code: "74332",
@@ -21316,21 +21237,73 @@ var require_app_source = __commonJS({
           video_platform: "1024",
           source: "0",
           from_video_id: ""
-        }, null, { auth: "player" }, { method: "GET", userAgent: buildProfileUserAgent(identity, "74332") });
+        }, null, { ...route2, headers: { "user-agent": buildProfileUserAgent(identity, "74332"), ...route2.headers || {} } }, {
+          method: "GET",
+          userAgent: buildProfileUserAgent(identity, "74332")
+        });
         return { ...signed, body: null, method: "GET" };
       }
-      if (kind === "model") {
-        const base2 = withHost(MODEL_APIS[0]);
-        return playbackModelRequest(identity, vid, base2, contentType, "model_0");
+      if (routeId.startsWith("model_")) {
+        const route2 = routeWith({ auth: "v5", url: MODEL_APIS[0] });
+        const payload2 = JSON.stringify(applyBodyOverrides({
+          biz_param: {
+            detail_page_version: 0,
+            device_level: 3,
+            disable_digg_stat: false,
+            from_video_id: "",
+            need_all_video_definition: true,
+            need_mp4_align: false,
+            source: 9,
+            use_os_player: false,
+            use_server_dns: false,
+            video_platform: 3
+          },
+          content_type: Number(contentType),
+          video_id: String(vid)
+        }, route2.body));
+        const body2 = gzipSync(Buffer.from(payload2));
+        return signedRoute(route2.url, {
+          aid: "8662",
+          app_name: "novelread",
+          version_code: "74332",
+          version_name: "7.4.3.32",
+          channel: "vivo_8662_64",
+          device_platform: "android",
+          device_type: "PGT-AN10",
+          os_version: "12",
+          update_version_code: "74332",
+          iid: identity.iid,
+          cdid: identity.cdid,
+          device_id: identity.device_id
+        }, body2, { ...route2, headers: { "user-agent": buildProfileUserAgent(identity, "74332"), ...route2.headers || {} } });
       }
-      const base = withHost(PLAYER_API);
-      const payload = JSON.stringify({
+      if (routeId === "legacy") {
+        const route2 = routeWith({ auth: "player", url: VIDEO_API });
+        const payload2 = JSON.stringify(applyBodyOverrides({
+          biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
+          mixed_video_id_map: { [contentType]: vidList },
+          dr_scene: "player"
+        }, route2.body));
+        const body2 = gzipSync(Buffer.from(payload2));
+        const fp = identityProfileParams(identity);
+        return signedRoute(route2.url, {
+          ...PLAYBACK_DEVICE,
+          ...fp,
+          iid: identity.iid,
+          cdid: identity.cdid,
+          device_id: identity.device_id
+        }, body2, { ...route2, headers: { "user-agent": buildProfileUserAgent(identity, "74332"), ...route2.headers || {} } }, {
+          userAgent: buildProfileUserAgent(identity, "74332")
+        });
+      }
+      const route = routeWith({ auth: "v5", url: PLAYER_API });
+      const payload = JSON.stringify(applyBodyOverrides({
         biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
         mixed_video_id_map: { [contentType]: vidList },
         dr_scene: "player"
-      });
+      }, route.body));
       const body = gzipSync(Buffer.from(payload));
-      return signedRoute(base, {
+      return signedRoute(route.url, {
         aid: "8662",
         app_name: "novelread",
         version_code: "74332",
@@ -21343,7 +21316,7 @@ var require_app_source = __commonJS({
         iid: identity.iid,
         cdid: identity.cdid,
         device_id: identity.device_id
-      }, body, { auth: "v5" });
+      }, body, { ...route, headers: { "user-agent": buildProfileUserAgent(identity, "74332"), ...route.headers || {} } });
     }
     async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now() + 1e4, signal) {
       const inline = model.video_list && typeof model.video_list === "object" && Object.keys(model.video_list).length > 0;
@@ -21439,6 +21412,7 @@ var require_app_race_source = __commonJS({
     "use strict";
     var appSource = require_app_source();
     var playbackDevice = require_playback_device();
+    var sourcePolicy = require_source_policy();
     var { abortError, throwIfAborted, boundedSignal, createAbortController } = require_request_signal();
     var DEFAULT_EDGE_HOSTS = Object.freeze([
       "api5-normal-sinfonlineb.fqnovel.com",
@@ -21463,6 +21437,23 @@ var require_app_race_source = __commonJS({
       "api5-normal-lq.fqnovel.com"
     ]);
     var DEFAULT_ROUTE_KINDS = Object.freeze(["video_tab", "preload", "player", "model"]);
+    var POLICY_RACE_ROUTES = Object.freeze([
+      { id: "video_tab", order: 5, auth: "player" },
+      { id: "preload_current", order: 10, auth: "v5" },
+      { id: "player_b", order: 30, auth: "v5" },
+      { id: "player_a", order: 40, auth: "v5" },
+      { id: "model_0", order: 50, auth: "v5" },
+      { id: "model_1", order: 60, auth: "v5" },
+      { id: "legacy", order: 70, auth: "player" }
+    ]);
+    var POLICY_ROUTE_IDS = new Set(POLICY_RACE_ROUTES.map((route) => route.id));
+    var hostKindOf = (kind) => kind === "preload" || kind === "preload_current" ? "preload" : "player";
+    var policyRouteIdOf = (kind) => POLICY_ROUTE_IDS.has(kind) ? kind : {
+      preload: "preload_current",
+      player: "player_b",
+      model: "model_0",
+      legacy: "legacy"
+    }[kind] || "video_tab";
     var DEFAULT_MAX_DEVICES = 5;
     var DEFAULT_HEDGE_DELAYS_MS = Object.freeze([0, 380, 950]);
     var DEFAULT_REGISTER_PACING_MS = 4e3;
@@ -21644,6 +21635,7 @@ var require_app_race_source = __commonJS({
       modelCacheMax = DEFAULT_MODEL_CACHE_MAX,
       now = () => Date.now()
     } = {}) {
+      const useDynamicPolicy = routeKinds === DEFAULT_ROUTE_KINDS && buildRaceRequest === appSource.buildRaceRequest;
       const hostPicker = createHostPicker({ edgeHosts, preloadHosts, now });
       const devicePool = createSpareDevicePool({
         registerDevice,
@@ -21655,10 +21647,22 @@ var require_app_race_source = __commonJS({
       });
       let winningRouteKind = "";
       let winningRouteHits = 0;
+      let policyRevision = sourcePolicy.getPolicy().revision;
       const routeCooldownUntil = /* @__PURE__ */ new Map();
       const modelCache = /* @__PURE__ */ new Map();
       const inFlightBatch = /* @__PURE__ */ new Map();
       const cacheKeyOf = (contentType, vid) => `${contentType}:${vid}`;
+      const syncPolicyRevision = () => {
+        const revision = sourcePolicy.getPolicy().revision;
+        if (revision === policyRevision) return;
+        policyRevision = revision;
+        winningRouteKind = "";
+        winningRouteHits = 0;
+        routeCooldownUntil.clear();
+        modelCache.clear();
+        inFlightBatch.clear();
+      };
+      const activeRouteKinds = () => useDynamicPolicy ? sourcePolicy.applyRoutes(POLICY_RACE_ROUTES).map((route) => route.id) : routeKinds;
       const awaitWithSignal = (promise, signal) => {
         if (!signal) return promise;
         if (signal.aborted) return Promise.reject(abortError(signal));
@@ -21701,15 +21705,15 @@ var require_app_race_source = __commonJS({
           expiresAt: now() + modelCacheTtlMs
         });
       };
-      const BATCH_CAPABLE_ROUTES = /* @__PURE__ */ new Set(["preload", "player"]);
+      const BATCH_CAPABLE_ROUTES = /* @__PURE__ */ new Set(["preload", "player", "preload_current", "player_b", "player_a", "legacy"]);
       const isRouteCooling = (kind, ts = now()) => (routeCooldownUntil.get(kind) || 0) > ts;
       const isRouteRejectError = (error) => {
         if (!error) return false;
         return ["EMPTY_RESPONSE", "MISSING_MODEL", "BUSINESS_REJECTED"].includes(error.code);
       };
-      const pickPlan = (preferBatch = false) => {
+      const pickPlan = (preferBatch = false, kinds = routeKinds) => {
         const ts = now();
-        const baseOrder = winningRouteKind ? [winningRouteKind, ...routeKinds.filter((kind) => kind !== winningRouteKind)] : [...routeKinds];
+        const baseOrder = winningRouteKind ? [winningRouteKind, ...kinds.filter((kind) => kind !== winningRouteKind)] : [...kinds];
         const healthyRoutes = baseOrder.filter((kind) => !isRouteCooling(kind, ts));
         const coolingRoutes = baseOrder.filter((kind) => isRouteCooling(kind, ts));
         const sortBatch = (list) => {
@@ -21724,7 +21728,16 @@ var require_app_race_source = __commonJS({
         const usedPairs = /* @__PURE__ */ new Set();
         const usedHosts = /* @__PURE__ */ new Set();
         const pushRoute = (kind) => {
-          const hosts = hostPicker.order(kind);
+          const policyRoute = sourcePolicy.route(policyRouteIdOf(kind));
+          let policyHost = "";
+          if (policyRoute?.url) {
+            try {
+              policyHost = new URL(policyRoute.url).hostname.toLowerCase();
+            } catch (_) {
+            }
+          }
+          const baseHosts = hostPicker.order(hostKindOf(kind));
+          const hosts = policyHost ? [policyHost, ...baseHosts.filter((host) => host !== policyHost)] : baseHosts;
           const chosenHost = hosts.find((h) => !usedHosts.has(h) && !usedPairs.has(`${kind}:${h}`)) || hosts.find((h) => !usedPairs.has(`${kind}:${h}`)) || hosts[0];
           if (!chosenHost || usedPairs.has(`${kind}:${chosenHost}`)) return false;
           usedHosts.add(chosenHost);
@@ -21845,6 +21858,7 @@ var require_app_race_source = __commonJS({
       }
       async function fetchAppRacePlayUrl2(rawVid, options = {}) {
         throwIfAborted(options.signal);
+        syncPolicyRevision();
         const vid = String(rawVid || "").trim();
         if (!/^\d{1,30}$/.test(vid)) {
           throw Object.assign(new Error("\u7EA2\u679C\u89C6\u9891\u7F16\u53F7\u65E0\u6548"), { code: "INVALID_OPTIONS" });
@@ -21911,7 +21925,7 @@ var require_app_race_source = __commonJS({
           }
         }
         const batchList = Array.isArray(options.batchVids) ? [.../* @__PURE__ */ new Set([vid, ...options.batchVids.map((v) => String(v || "").trim()).filter((v) => /^\d{1,30}$/.test(v))])].slice(0, 8) : [vid];
-        const plan = pickPlan(batchList.length > 1);
+        const plan = pickPlan(batchList.length > 1, activeRouteKinds());
         if (!plan.length) {
           outer.dispose();
           throw Object.assign(new Error("\u672A\u914D\u7F6E\u53EF\u7528\u7684\u7ADE\u901F\u8282\u70B9"), { code: "NO_COMPATIBLE_SOURCE" });
@@ -22048,8 +22062,8 @@ var require_web_media_guard = __commonJS({
   "hongguo-drama/src/native/web-media-guard.js"(exports2, module2) {
     var { isIP, BlockList } = require("node:net");
     var dns = require("node:dns");
-    var http2 = require("node:http");
-    var https2 = require("node:https");
+    var http = require("node:http");
+    var https = require("node:https");
     function guardedAgent(Agent) {
       const agent = new Agent({ keepAlive: true });
       const getName = agent.getName;
@@ -22062,9 +22076,9 @@ var require_web_media_guard = __commonJS({
       agent.getName = (options) => `${getName.call(agent, options)}:${options[proxyRoute] ? "proxy" : "direct"}`;
       return agent;
     }
-    var httpAgent = guardedAgent(http2.Agent);
-    var httpsAgent = guardedAgent(https2.Agent);
-    var trustedOfficialHttpsAgent = guardedAgent(https2.Agent);
+    var httpAgent = guardedAgent(http.Agent);
+    var httpsAgent = guardedAgent(https.Agent);
+    var trustedOfficialHttpsAgent = guardedAgent(https.Agent);
     var blocked = new BlockList();
     for (const [address, prefix] of [
       ["0.0.0.0", 8],
@@ -22127,8 +22141,8 @@ var require_web_media_guard = __commonJS({
       if (publicDnsPending.has(key)) return publicDnsPending.get(key);
       const requests = [];
       const pending = Promise.any(["https://1.1.1.1/dns-query", "https://223.5.5.5/resolve"].map((endpoint) => new Promise((resolve, reject) => {
-        const request = https2.get(`${endpoint}?name=${encodeURIComponent(hostname)}&type=A`, {
-          agent: new https2.Agent({ keepAlive: false }),
+        const request = https.get(`${endpoint}?name=${encodeURIComponent(hostname)}&type=A`, {
+          agent: new https.Agent({ keepAlive: false }),
           headers: { Accept: "application/dns-json" }
         }, (response) => {
           let body = "";
@@ -22173,7 +22187,7 @@ var require_web_media_guard = __commonJS({
       if (!isPublicMediaUrl(value)) throw blockedAddress();
       const initial = new URL(value);
       if (trustedOfficialDns && initial.origin !== "https://hongguoduanju.com") throw blockedAddress();
-      const hosts = /* @__PURE__ */ new Map([[initial.hostname.toLowerCase(), initial]]);
+      const hosts = /* @__PURE__ */ new Map([[initial.hostname.toLowerCase(), { url: initial, downgraded: false }]]);
       return {
         maxRedirects: 5,
         // Reuse only this guard's sockets; new connections still run the request's checked lookup.
@@ -22187,7 +22201,8 @@ var require_web_media_guard = __commonJS({
             else if (addresses.length) callback(null, addresses[0].address, addresses[0].family);
             else callback(new Error("\u7247\u6E90\u57DF\u540D\u672A\u89E3\u6790\u5230\u5730\u5740"));
           };
-          const target2 = hosts.get(hostname.toLowerCase());
+          const entry = hosts.get(hostname.toLowerCase());
+          const target2 = entry?.url;
           const official = target2?.origin === "https://hongguoduanju.com";
           if (official && trustedOfficialDns) {
             if (settings.family === 6) return callback(blockedAddress());
@@ -22197,8 +22212,8 @@ var require_web_media_guard = __commonJS({
           dns.lookup(hostname, { ...settings, all: true }, (error, addresses) => {
             if (error) return callback(error);
             if (target2 && (!addresses.length || addresses.some((item) => !isPublicAddress(item.address)))) {
-              const fakeOnly = addresses.length > 0 && addresses.every((item) => isFakeAddress(item.address));
-              if (fakeOnly && target2.protocol === "https:" && settings.family !== 6) {
+              const fakeFallback = addresses.length > 0 && addresses.some((item) => isFakeAddress(item.address)) && addresses.every((item) => isFakeAddress(item.address) || isPublicAddress(item.address));
+              if (fakeFallback && !entry.downgraded && settings.family !== 6) {
                 resolvePublicAddresses(hostname).then(finish, callback);
                 return;
               }
@@ -22208,9 +22223,14 @@ var require_web_media_guard = __commonJS({
           });
         },
         beforeRedirect(_options, response, request) {
+          const previous = new URL(request.url);
           const target2 = new URL(response.headers.location, request.url);
           if (!isPublicMediaUrl(target2.href)) throw blockedAddress();
-          hosts.set(target2.hostname.toLowerCase(), target2);
+          const prevEntry = hosts.get(previous.hostname.toLowerCase());
+          hosts.set(target2.hostname.toLowerCase(), {
+            url: target2,
+            downgraded: Boolean(prevEntry?.downgraded) || previous.protocol === "https:" && target2.protocol === "http:"
+          });
         }
       };
     }
@@ -22303,7 +22323,7 @@ var require_catalog = __commonJS({
     var axios2 = require_axios();
     var net;
     try {
-      ({ net } = require_electron());
+      ({ net } = require("electron"));
     } catch (error) {
       if (error.code !== "MODULE_NOT_FOUND") throw error;
     }
@@ -22594,11 +22614,24 @@ var require_catalog = __commonJS({
 var require_reelshort = __commonJS({
   "hongguo-drama/src/native/reelshort.js"(exports2, module2) {
     var axios2 = require_axios();
-    var { isPublicMediaUrl, webMediaRequestOptions: webMediaRequestOptions2 } = require_web_media_guard();
+    var { isPublicMediaUrl } = require_web_media_guard();
     var ORIGIN = "https://www.reelshort.com";
-    var UA = "Mozilla/5.0";
+    var UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     var ID = /^[a-zA-Z0-9_]{1,100}$/;
     var SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    var requestTransport = null;
+    function setRequestTransport(transport) {
+      requestTransport = transport && typeof transport.fetchText === "function" ? transport : null;
+    }
+    async function isSignedInSession() {
+      if (!requestTransport) return false;
+      try {
+        if (typeof requestTransport.refreshSignedIn === "function") return Boolean(await requestTransport.refreshSignedIn());
+        if (typeof requestTransport.isSignedIn === "function") return Boolean(requestTransport.isSignedIn());
+      } catch (_) {
+      }
+      return false;
+    }
     function text(value) {
       return String(value || "").replace(/<[^>]*>/g, "").trim();
     }
@@ -22628,12 +22661,20 @@ var require_reelshort = __commonJS({
       const timeout = Math.min(1e4, remaining), controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
-        const url = ORIGIN + route;
-        const response = await axios2.get(url, {
-          ...webMediaRequestOptions2(url),
+        const target2 = new URL(ORIGIN + route);
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v !== void 0 && v !== null) target2.searchParams.set(k, String(v));
+        }
+        const headers = {
+          "User-Agent": UA,
+          Referer: ORIGIN + "/",
+          "Accept-Language": "en-US,en;q=0.9",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        };
+        const response = requestTransport ? await requestTransport.fetchText(target2.href, { headers, signal: controller.signal, maxContentLength: 4 * 1024 * 1024 }) : await axios2.get(ORIGIN + route, {
           maxRedirects: 0,
           params,
-          headers: { "User-Agent": UA, Referer: ORIGIN + "/", "Accept-Language": "en-US,en;q=0.9" },
+          headers,
           timeout,
           signal: controller.signal,
           responseType: "text",
@@ -22653,7 +22694,7 @@ var require_reelshort = __commonJS({
         if (status === 403 || status === 451) throw new Error(`ReelShort \u5F53\u524D\u5730\u533A\u6216\u7F51\u7EDC\u6682\u4E0D\u53EF\u7528\uFF08HTTP ${status}\uFF09`);
         if (status === 429) throw new Error("ReelShort \u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
         if (error.message?.startsWith("ReelShort ")) throw error;
-        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? "ReelShort \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "ReelShort \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5");
+        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? "ReelShort \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5206\u6D41\u6216\u4EE3\u7406\u540E\u91CD\u8BD5" : "ReelShort \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5206\u6D41\u6216\u4EE3\u7406\u8BBE\u7F6E\u540E\u91CD\u8BD5");
       } finally {
         clearTimeout(timer);
       }
@@ -22663,6 +22704,35 @@ var require_reelshort = __commonJS({
     }
     function locked(item) {
       return ["locked", "is_locked", "is_lock", "isCharge"].some((key) => [true, 1, "1"].includes(item?.[key]));
+    }
+    function strictlyLocked(item) {
+      return ["locked", "is_locked", "is_lock"].some((key) => [true, 1, "1"].includes(item?.[key]));
+    }
+    function assertMediaUrl(value) {
+      let url;
+      try {
+        url = new URL(value);
+      } catch (_) {
+        throw new Error("ReelShort \u7247\u6E90\u5730\u5740\u65E0\u6548");
+      }
+      if (url.protocol !== "https:" || url.port || url.username || url.password || !isPublicMediaUrl(value)) {
+        throw new Error("ReelShort \u7247\u6E90\u5FC5\u987B\u6765\u81EA\u5B98\u65B9\u516C\u7F51 HTTPS \u5730\u5740");
+      }
+      const host = url.hostname.toLowerCase();
+      const isOfficialCdn = host === "reelshort.com" || host.endsWith(".reelshort.com") || host === "crazymaplestudios.com" || host.endsWith(".crazymaplestudios.com");
+      if (!isOfficialCdn) return { url, officialCdn: false };
+      return { url, officialCdn: true };
+    }
+    function mediaRequestOptions(value) {
+      const { officialCdn } = assertMediaUrl(value);
+      if (!officialCdn) return null;
+      return {
+        maxRedirects: 3,
+        beforeRedirect(_options, response, req) {
+          const next = assertMediaUrl(new URL(response.headers.location, req.url).href);
+          if (!next.officialCdn) throw new Error("ReelShort \u7247\u6E90\u8DF3\u8F6C\u5230\u975E\u5B98\u65B9\u5730\u5740");
+        }
+      };
     }
     function normalizeBook(book) {
       const id2 = String(book?.book_id || book?._id || ""), title = text(book?.book_title), path2 = slug(title);
@@ -22736,7 +22806,11 @@ var require_reelshort = __commonJS({
         if (page > 1) return pageResult([], page);
         const data = await request("/search", { keywords }, options);
         if (!Array.isArray(data.books)) throw new Error("ReelShort \u5B98\u7F51\u641C\u7D22\u683C\u5F0F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
-        return pageResult(data.books, page);
+        const result = pageResult(data.books, page);
+        if (!result.results.length && /[\u4e00-\u9fff]/.test(keywords)) {
+          result.notice = "ReelShort \u4E3A\u82F1\u6587\u6D77\u5916\u7AD9\uFF0C\u4E2D\u6587\u5173\u952E\u8BCD\u53EF\u80FD\u641C\u4E0D\u5230\u5185\u5BB9\uFF0C\u5EFA\u8BAE\u6539\u7528\u82F1\u6587\u5267\u540D\u6216\u5173\u952E\u8BCD\u641C\u7D22";
+        }
+        return result;
       } catch (error) {
         return { success: false, error: error.message };
       }
@@ -22748,38 +22822,54 @@ var require_reelshort = __commonJS({
       return { id: id2, data };
     }
     async function fetchEpisodeList(seriesId) {
-      const { data } = await detail(seriesId);
+      const [{ data }, signedIn] = await Promise.all([detail(seriesId), isSignedInSession()]);
       const series_title = text(data.book_title), cover = mediaUrl(data.book_pic), seen = /* @__PURE__ */ new Map();
       if (!series_title) throw new Error("ReelShort \u7F3A\u5C11\u5267\u96C6\u6807\u9898\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
-      const episodes = data.online_base.filter((ep) => Number.isSafeInteger(Number(ep.serial_number)) && Number(ep.serial_number) > 0 && Number(ep.serial_number) <= 9999 && ID.test(String(ep.chapter_id || ""))).map((ep) => ({
-        vid: `${seriesId}:${Number(ep.serial_number)}:${ep.chapter_id}`,
-        vid_index: Number(ep.serial_number),
-        title: text(ep.chapter_name) || `\u7B2C ${Number(ep.serial_number)} \u96C6`,
-        series_id: seriesId,
-        series_title,
-        cover,
-        locked: locked(ep),
-        source: "reelshort"
-      })).filter((ep) => {
+      const episodes = data.online_base.filter((ep) => Number.isSafeInteger(Number(ep.serial_number)) && Number(ep.serial_number) > 0 && Number(ep.serial_number) <= 9999 && ID.test(String(ep.chapter_id || ""))).map((ep) => {
+        const rawLocked = locked(ep);
+        return {
+          vid: `${seriesId}:${Number(ep.serial_number)}:${ep.chapter_id}`,
+          vid_index: Number(ep.serial_number),
+          title: text(ep.chapter_name) || `\u7B2C ${Number(ep.serial_number)} \u96C6`,
+          series_id: seriesId,
+          series_title,
+          cover,
+          // 已登录 ReelShort 官网会话时，官网列表 SSR 可能仍保留静态收费标记；允许前端点播由单集页按账号实际权限核验。
+          locked: signedIn ? false : rawLocked,
+          ...rawLocked ? { account_locked: true } : {},
+          source: "reelshort"
+        };
+      }).filter((ep) => {
         if (seen.has(ep.vid_index) && seen.get(ep.vid_index) !== ep.vid) throw new Error("ReelShort \u5206\u96C6\u7F16\u53F7\u51B2\u7A81\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
         if (seen.has(ep.vid_index)) return false;
         seen.set(ep.vid_index, ep.vid);
         return true;
       }).sort((a, b) => a.vid_index - b.vid_index);
       if (!episodes.length) throw new Error("ReelShort \u5206\u96C6\u5217\u8868\u4E3A\u7A7A");
-      return { series_id: seriesId, series_title, cover, intro: text(data.special_desc), total: episodes.length, episodes, source: "reelshort" };
+      return { series_id: seriesId, series_title, cover, intro: text(data.special_desc), total: episodes.length, episodes, source: "reelshort", signed_in: signedIn };
     }
     async function fetchPlayUrlSingle(vid, seriesId) {
       try {
         const id2 = parseId(vid, true);
         if (seriesId != null && seriesId !== "" && seriesId !== id2.seriesId) throw new Error("ReelShort \u5206\u96C6\u4E0D\u5C5E\u4E8E\u5F53\u524D\u5267\u96C6");
-        const list = await fetchEpisodeList(id2.seriesId), episode = list.episodes.find((ep) => ep.vid === vid);
-        if (!episode) throw new Error("ReelShort \u672A\u627E\u5230\u8BE5\u5206\u96C6");
-        if (episode.locked) return { url: null, source: "reelshort", locked: true, error: "\u8BE5\u96C6\u5DF2\u9501\u5B9A\uFF0C\u8BF7\u5728 ReelShort \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650" };
+        const signedIn = await isSignedInSession();
+        if (!signedIn) {
+          const list = await fetchEpisodeList(id2.seriesId), episode = list.episodes.find((ep) => ep.vid === vid);
+          if (!episode) throw new Error("ReelShort \u672A\u627E\u5230\u8BE5\u5206\u96C6");
+          if (episode.locked) return { url: null, source: "reelshort", locked: true, error: "\u8BE5\u96C6\u5DF2\u9501\u5B9A\uFF0C\u8BF7\u5728 ReelShort \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650" };
+        }
         const props = await request(`/episodes/episode-${id2.number}-${id2.slug}-${id2.bookId}-${id2.chapterId}`, { play_time: 1 });
         const data = props.data;
         if (!data || Number(data.serial_number) !== id2.number || data.chapter_id && String(data.chapter_id) !== id2.chapterId) throw new Error("ReelShort \u8FD4\u56DE\u7684\u5206\u96C6\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4");
-        if (locked(data) || !data.video_url) return { url: null, source: "reelshort", locked: true, error: "\u8BE5\u96C6\u672A\u63D0\u4F9B\u516C\u5F00\u64AD\u653E\u5730\u5740\uFF0C\u8BF7\u5728 ReelShort \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650" };
+        const isBlocked = signedIn ? strictlyLocked(data) || !data.video_url : locked(data) || !data.video_url;
+        if (isBlocked) {
+          return {
+            url: null,
+            source: "reelshort",
+            locked: true,
+            error: signedIn ? "\u8BE5\u96C6\u672A\u89E3\u9501\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u7684 ReelShort \u8D26\u53F7\u62E5\u6709 VIP \u6216\u5DF2\u89E3\u9501\u672C\u96C6\u6743\u9650" : "\u8BE5\u96C6\u672A\u63D0\u4F9B\u516C\u5F00\u64AD\u653E\u5730\u5740\uFF0C\u8BF7\u5728 ReelShort \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650"
+          };
+        }
         const url = mediaUrl(data.video_url), extension = url && new URL(url).pathname.match(/\.(mp4|m3u8)$/i)?.[1].toLowerCase();
         if (!extension) throw new Error("ReelShort \u672A\u63D0\u4F9B\u53EF\u76F4\u63A5\u64AD\u653E\u7684 HTTPS MP4 \u6216 M3U8 \u5730\u5740");
         return {
@@ -22796,7 +22886,7 @@ var require_reelshort = __commonJS({
         return { url: null, source: "reelshort", spadeA: null, codec: null, error: error.message };
       }
     }
-    module2.exports = { resolveSeriesId, browseList, search, fetchEpisodeList, fetchPlayUrlSingle };
+    module2.exports = { resolveSeriesId, browseList, search, fetchEpisodeList, fetchPlayUrlSingle, mediaRequestOptions, setRequestTransport };
   }
 });
 
@@ -22806,8 +22896,21 @@ var require_dramabox = __commonJS({
     var axios2 = require_axios();
     var { isPublicMediaUrl } = require_web_media_guard();
     var ORIGIN = "https://www.dramabox.com";
-    var UA = "Mozilla/5.0";
+    var UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     var ID = /^\d{1,24}$/;
+    var requestTransport = null;
+    function setRequestTransport(transport) {
+      requestTransport = transport && typeof transport.fetchText === "function" ? transport : null;
+    }
+    async function isSignedInSession() {
+      if (!requestTransport) return false;
+      try {
+        if (typeof requestTransport.refreshSignedIn === "function") return Boolean(await requestTransport.refreshSignedIn());
+        if (typeof requestTransport.isSignedIn === "function") return Boolean(requestTransport.isSignedIn());
+      } catch (_) {
+      }
+      return false;
+    }
     var text = (value) => String(value || "").replace(/<[^>]*>/g, "").trim();
     function parseId(value, episode = false) {
       const parts = String(value || "").split(":");
@@ -22822,7 +22925,7 @@ var require_dramabox = __commonJS({
       } catch (_) {
         throw new Error("DramaBox \u5206\u4EAB\u94FE\u63A5\u65E0\u6548");
       }
-      const id2 = url.pathname.match(/^\/(?:drama|movie)\/(\d{1,24})(?:\/|$)/)?.[1];
+      const id2 = url.pathname.match(/^\/(?:en\/)?(?:drama|movie)\/(\d{1,24})(?:\/|$)/)?.[1];
       if (url.protocol !== "https:" || !["www.dramabox.com", "www.dramaboxdb.com"].includes(url.hostname) || url.port || url.username || url.password || !id2) throw new Error("\u8BF7\u8F93\u5165 DramaBox \u82F1\u6587\u5B98\u7F51\u5267\u96C6\u94FE\u63A5");
       return `dramabox:${id2}`;
     }
@@ -22832,24 +22935,45 @@ var require_dramabox = __commonJS({
       const timeout = Math.min(1e4, remaining), controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
-        const response = await axios2.get(ORIGIN + route, {
-          params,
-          timeout,
-          signal: controller.signal,
-          maxRedirects: 0,
-          maxContentLength: 8 * 1024 * 1024,
-          responseType: "text",
-          headers: { "User-Agent": UA, Referer: ORIGIN + "/", "Accept-Language": "en-US,en;q=0.9" }
-        });
-        const raw = String(response.data).match(/<script\b(?=[^>]*\bid=["']__NEXT_DATA__["'])[^>]*>([\s\S]*?)<\/script\s*>/i)?.[1];
-        let data;
-        try {
-          data = JSON.parse(raw);
-        } catch (_) {
-          throw new Error("DramaBox \u5B98\u7F51\u6570\u636E\u683C\u5F0F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
+        const headers = {
+          "User-Agent": UA,
+          Referer: ORIGIN + "/",
+          "Accept-Language": "en-US,en;q=0.9",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        };
+        const fetchPage = async (targetRoute) => {
+          const target2 = new URL(ORIGIN + targetRoute);
+          for (const [k, v] of Object.entries(params || {})) {
+            if (v !== void 0 && v !== null) target2.searchParams.set(k, String(v));
+          }
+          const response = requestTransport ? await requestTransport.fetchText(target2.href, { headers, signal: controller.signal, maxContentLength: 8 * 1024 * 1024 }) : await axios2.get(ORIGIN + targetRoute, {
+            params,
+            timeout,
+            signal: controller.signal,
+            maxRedirects: 0,
+            maxContentLength: 8 * 1024 * 1024,
+            responseType: "text",
+            headers
+          });
+          const raw = String(response.data).match(/<script\b(?=[^>]*\bid=["']__NEXT_DATA__["'])[^>]*>([\s\S]*?)<\/script\s*>/i)?.[1];
+          let data2;
+          try {
+            data2 = JSON.parse(raw);
+          } catch (_) {
+            throw new Error("DramaBox \u5B98\u7F51\u6570\u636E\u683C\u5F0F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
+          }
+          return { data: data2, props: data2?.props?.pageProps };
+        };
+        let { data, props } = await fetchPage(route);
+        if (requestTransport && props && typeof props === "object" && (props.locale ?? data.locale) !== "en" && !String(route).startsWith("/en/")) {
+          try {
+            ({ data, props } = await fetchPage(`/en${route === "/" ? "" : route}`));
+          } catch (_) {
+          }
         }
-        const props = data?.props?.pageProps;
-        if (!props || typeof props !== "object" || (props.locale ?? data.locale) !== "en") throw new Error("DramaBox \u5B98\u7F51\u6570\u636E\u6216\u8BED\u8A00\u4E0D\u5339\u914D");
+        if (!props || typeof props !== "object" || (props.locale ?? data.locale) !== "en") {
+          throw new Error(requestTransport ? "DramaBox \u5B98\u7F51\u5F53\u524D\u4E3A\u975E\u82F1\u6587\u8BED\u8A00\uFF0C\u8BF7\u5728\u300C\u8BBE\u7F6E \u2192 \u5185\u7F6E\u6765\u6E90\u300D\u6253\u5F00 DramaBox \u5B98\u7F51\u5C06\u8BED\u8A00\u5207\u56DE English \u540E\u91CD\u8BD5" : "DramaBox \u5B98\u7F51\u6570\u636E\u6216\u8BED\u8A00\u4E0D\u5339\u914D");
+        }
         return props;
       } catch (error) {
         const status = error.response?.status;
@@ -22926,18 +23050,22 @@ var require_dramabox = __commonJS({
       return { book, chapters: sorted };
     }
     async function fetchEpisodeList(seriesId, options = {}) {
-      const { book, chapters } = await detail(seriesId, options);
-      return { ...book, total: chapters.length, episodes: chapters.map((chapter) => ({
-        vid: `${seriesId}:${chapter.id}`,
-        vid_index: chapter.index + 1,
-        title: text(chapter.name) || `\u7B2C ${chapter.index + 1} \u96C6`,
-        series_id: seriesId,
-        series_title: book.series_title,
-        cover: book.cover,
-        duration: Number(chapter.duration) / 1e3 || 0,
-        locked: chapter.unlock !== true,
-        source: "dramabox"
-      })) };
+      const [{ book, chapters }, signedIn] = await Promise.all([detail(seriesId, options), isSignedInSession()]);
+      return { ...book, total: chapters.length, signed_in: signedIn, episodes: chapters.map((chapter) => {
+        const rawLocked = chapter.unlock !== true;
+        return {
+          vid: `${seriesId}:${chapter.id}`,
+          vid_index: chapter.index + 1,
+          title: text(chapter.name) || `\u7B2C ${chapter.index + 1} \u96C6`,
+          series_id: seriesId,
+          series_title: book.series_title,
+          cover: book.cover,
+          duration: Number(chapter.duration) / 1e3 || 0,
+          locked: signedIn ? false : rawLocked,
+          ...rawLocked ? { account_locked: true } : {},
+          source: "dramabox"
+        };
+      }) };
     }
     function assertMediaUrl(value) {
       let url;
@@ -22959,9 +23087,17 @@ var require_dramabox = __commonJS({
       try {
         const id2 = parseId(vid, true);
         if (seriesId != null && seriesId !== "" && seriesId !== id2.seriesId) throw new Error("DramaBox \u5206\u96C6\u4E0D\u5C5E\u4E8E\u5F53\u524D\u5267\u96C6");
-        const { chapters } = await detail(id2.seriesId, options), chapter = chapters.find((item) => String(item.id) === id2.chapterId);
+        const [{ chapters }, signedIn] = await Promise.all([detail(id2.seriesId, options), isSignedInSession()]);
+        const chapter = chapters.find((item) => String(item.id) === id2.chapterId);
         if (!chapter) throw new Error("DramaBox \u672A\u627E\u5230\u8BE5\u5206\u96C6");
-        if (chapter.unlock !== true) return { url: null, source: "dramabox", locked: true, error: "\u8BE5\u96C6\u672A\u516C\u5F00\u89E3\u9501\uFF0C\u8BF7\u5728 DramaBox \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650" };
+        if (chapter.unlock !== true) {
+          return {
+            url: null,
+            source: "dramabox",
+            locked: true,
+            error: signedIn ? "\u8BE5\u96C6\u672A\u89E3\u9501\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u767B\u5F55\u7684 DramaBox \u8D26\u53F7\u62E5\u6709 VIP \u6216\u5DF2\u89E3\u9501\u672C\u96C6\u6743\u9650" : "\u8BE5\u96C6\u672A\u516C\u5F00\u89E3\u9501\uFF0C\u8BF7\u5728 DramaBox \u5B98\u65B9\u5E73\u53F0\u786E\u8BA4\u89C2\u770B\u6743\u9650"
+          };
+        }
         const url = assertMediaUrl(chapter.mp4);
         if (chapter.m3u8Flag || !/\.mp4$/i.test(url.pathname) || /encrypt/i.test(url.pathname)) throw new Error("DramaBox \u5F53\u524D\u4EC5\u652F\u6301\u5B98\u65B9\u516C\u5F00\u672A\u52A0\u5BC6 MP4");
         return {
@@ -22979,7 +23115,7 @@ var require_dramabox = __commonJS({
         return { url: null, source: "dramabox", spadeA: null, codec: null, error: error.message };
       }
     }
-    module2.exports = { resolveSeriesId, browseList, search, fetchEpisodeList, fetchPlayUrlSingle, mediaRequestOptions };
+    module2.exports = { resolveSeriesId, browseList, search, fetchEpisodeList, fetchPlayUrlSingle, mediaRequestOptions, setRequestTransport };
   }
 });
 
@@ -24533,298 +24669,6 @@ var require_hongguo_creator_album = __commonJS({
   }
 });
 
-// hongguo-drama/node_modules/openhongguo/index.js
-var openhongguo_exports = {};
-__export(openhongguo_exports, {
-  Client: () => Client,
-  OpenhongguoError: () => OpenhongguoError,
-  SearchFilter: () => SearchFilter,
-  createClient: () => createClient,
-  defaultProfilePath: () => defaultProfilePath,
-  fileProfileStore: () => fileProfileStore,
-  memoryProfileStore: () => memoryProfileStore,
-  nodeTransport: () => nodeTransport
-});
-function loadRuntime() {
-  runtime ??= (async () => {
-    globalThis.crypto ??= import_node_crypto.webcrypto;
-    const require2 = (0, import_node_module.createRequire)(import_meta.url);
-    require2((0, import_node_path.join)(here, "dist", "wasm_exec.js"));
-    const go = new globalThis.Go();
-    const bytes = await (0, import_promises.readFile)((0, import_node_path.join)(here, "dist", "openhongguo.wasm"));
-    const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
-    go.run(instance);
-    if (!globalThis.__openhongguo) {
-      throw new OpenhongguoError({ code: "UNKNOWN", message: "openhongguo: wasm did not start" });
-    }
-    return globalThis.__openhongguo;
-  })();
-  return runtime;
-}
-function defaultProfilePath() {
-  if (process.env.OHG_CONFIG_DIR) return (0, import_node_path.join)(process.env.OHG_CONFIG_DIR, "anonymous.json");
-  let base;
-  if (process.platform === "darwin") base = (0, import_node_path.join)((0, import_node_os.homedir)(), "Library", "Application Support");
-  else if (process.platform === "win32") base = process.env.AppData ?? (0, import_node_path.join)((0, import_node_os.homedir)(), "AppData", "Roaming");
-  else base = process.env.XDG_CONFIG_HOME ?? (0, import_node_path.join)((0, import_node_os.homedir)(), ".config");
-  return (0, import_node_path.join)(base, "openhongguo", "anonymous.json");
-}
-function fileProfileStore(path2 = defaultProfilePath()) {
-  return {
-    async load() {
-      try {
-        return await (0, import_promises.readFile)(path2, "utf8");
-      } catch (e) {
-        if (e.code === "ENOENT") return null;
-        throw e;
-      }
-    },
-    async save(json) {
-      await (0, import_promises.mkdir)((0, import_node_path.dirname)(path2), { recursive: true, mode: 448 });
-      const tmp = `${path2}.${process.pid}.tmp`;
-      await (0, import_promises.writeFile)(tmp, json, { mode: 384 });
-      await (0, import_promises.rename)(tmp, path2);
-    },
-    async reset() {
-      await (0, import_promises.rm)(path2, { force: true });
-    }
-  };
-}
-function memoryProfileStore() {
-  let saved = null;
-  return {
-    async load() {
-      return saved;
-    },
-    async save(json) {
-      saved = json;
-    },
-    async reset() {
-      saved = null;
-    }
-  };
-}
-function nodeTransport({ timeoutMs = 3e4 } = {}) {
-  return (req) => new Promise((resolve, reject) => {
-    const url = new URL(req.url);
-    const mod = url.protocol === "http:" ? import_node_http.default : import_node_https.default;
-    const r = mod.request(url, { method: req.method || "GET", headers: req.headers, timeout: timeoutMs }, (res) => {
-      const chunks = [];
-      let size = 0;
-      res.on("data", (c) => {
-        size += c.length;
-        if (size > MAX_BODY) r.destroy(new Error("response body too large"));
-        else chunks.push(c);
-      });
-      res.on("error", reject);
-      res.on("end", () => {
-        const headers = {};
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (k === "set-cookie" || k === "cookie" || v === void 0) continue;
-          headers[k] = Array.isArray(v) ? v[0] : String(v);
-        }
-        const cookies = {};
-        for (const line of res.headers["set-cookie"] ?? []) {
-          const pair = line.split(";", 1)[0];
-          const i = pair.indexOf("=");
-          if (i > 0) cookies[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
-        }
-        resolve({ status: res.statusCode, headers, cookies, body: new Uint8Array(Buffer.concat(chunks)) });
-      });
-    });
-    r.on("timeout", () => r.destroy(new Error("request timed out")));
-    r.on("error", reject);
-    if (req.body && req.body.length > 0) r.write(Buffer.from(req.body));
-    r.end();
-  });
-}
-function toError(e) {
-  if (e instanceof Error) return e;
-  return new OpenhongguoError(e);
-}
-async function createClient(options = {}) {
-  const rt = await loadRuntime();
-  const {
-    profile = fileProfileStore(),
-    transport = nodeTransport({ timeoutMs: options.timeoutMs }),
-    log,
-    apiOrigin,
-    registerOrigin,
-    distributionOrigin,
-    retryAttempts = 3,
-    deviceResets = 2,
-    device,
-    signerUrl,
-    signerToken
-  } = options;
-  const store = typeof profile === "string" ? fileProfileStore(profile) : profile;
-  const res = rt.newClient({
-    transport,
-    profile: store,
-    log,
-    options: JSON.stringify({
-      apiOrigin,
-      registerOrigin,
-      distributionOrigin,
-      retryAttempts,
-      deviceResets,
-      device,
-      signerUrl,
-      signerToken
-    })
-  });
-  if (res.error) throw new OpenhongguoError(res.error);
-  return new Client(res.call);
-}
-var import_promises, import_node_http, import_node_https, import_node_module, import_node_os, import_node_path, import_node_url, import_node_crypto, import_meta, here, MAX_BODY, SearchFilter, OpenhongguoError, runtime, Client;
-var init_openhongguo = __esm({
-  "hongguo-drama/node_modules/openhongguo/index.js"() {
-    import_promises = require("node:fs/promises");
-    import_node_http = __toESM(require("node:http"), 1);
-    import_node_https = __toESM(require("node:https"), 1);
-    import_node_module = require("node:module");
-    import_node_os = require("node:os");
-    import_node_path = require("node:path");
-    import_node_url = require("node:url");
-    import_node_crypto = require("node:crypto");
-    import_meta = {};
-    here = (0, import_node_path.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
-    MAX_BODY = 8 << 20;
-    SearchFilter = Object.freeze({
-      ShortPlay: "content_type_short_play",
-      // 真人剧
-      Comic: "content_type_dynamic_comic",
-      // 漫剧
-      AIComic: "content_type_ai_dynamic_comic",
-      // AI剧
-      Film: "content_type_long_video",
-      // 影视剧
-      Unwatched: "search_range_unread"
-      // 未看过
-    });
-    OpenhongguoError = class extends Error {
-      constructor({ code = "UNKNOWN", message = "", retryable = false, retryAfterMs = 0 } = {}) {
-        super(message);
-        this.name = "OpenhongguoError";
-        this.code = code;
-        this.retryable = retryable;
-        this.retryAfterMs = retryAfterMs;
-      }
-    };
-    Client = class {
-      #call;
-      constructor(call) {
-        this.#call = call;
-      }
-      async #invoke(name, ...args) {
-        let out;
-        try {
-          out = await this.#call(name, JSON.stringify(args));
-        } catch (e) {
-          throw toError(e);
-        }
-        return out === void 0 || out === "null" ? void 0 : JSON.parse(out);
-      }
-      discover(options = {}) {
-        return this.#invoke("discover", options);
-      }
-      search(query, options = {}) {
-        return this.#invoke("search", query, options);
-      }
-      suggest(prefix) {
-        return this.#invoke("suggest", prefix);
-      }
-      hotSearch() {
-        return this.#invoke("hotSearch");
-      }
-      searchCues() {
-        return this.#invoke("searchCues");
-      }
-      newReleases(query = {}) {
-        return this.#invoke("newReleases", query);
-      }
-      getSeries(seriesId) {
-        return this.#invoke("getSeries", seriesId);
-      }
-      getSeriesBatch(seriesIds) {
-        return this.#invoke("getSeriesBatch", seriesIds);
-      }
-      listEpisodes(seriesId, options = {}) {
-        return this.#invoke("listEpisodes", seriesId, options);
-      }
-      listDanmaku(seriesId, episodeId, options = {}) {
-        return this.#invoke("listDanmaku", seriesId, episodeId, options);
-      }
-      seasons(seriesId) {
-        return this.#invoke("seasons", seriesId);
-      }
-      seriesRecommend(seriesId) {
-        return this.#invoke("seriesRecommend", seriesId);
-      }
-      getAlbum(albumId) {
-        return this.#invoke("getAlbum", albumId);
-      }
-      shortRank(query = {}) {
-        return this.#invoke("shortRank", query);
-      }
-      shortFilterPanel(genre = "") {
-        return this.#invoke("shortFilterPanel", genre);
-      }
-      shortFilter(query = {}) {
-        return this.#invoke("shortFilter", query);
-      }
-      ranking(activityId, rankListId) {
-        return this.#invoke("ranking", activityId, rankListId);
-      }
-      rankRows(cellId, offset = 0) {
-        return this.#invoke("rankRows", cellId, offset);
-      }
-      rankGroups() {
-        return this.#invoke("rankGroups");
-      }
-      person(userId) {
-        return this.#invoke("person", userId);
-      }
-      personWorks(userId, cursor = "") {
-        return this.#invoke("personWorks", userId, cursor);
-      }
-      categories(categoryId) {
-        return this.#invoke("categories", categoryId);
-      }
-      categoryLanding(categoryId, options = {}) {
-        return this.#invoke("categoryLanding", categoryId, options);
-      }
-      resolvePlayback(episodeId) {
-        return this.#invoke("resolvePlayback", episodeId);
-      }
-      resetDevice() {
-        return this.#invoke("resetDevice");
-      }
-      /** discoverAll 沿着游标逐部返回一个书城频道的剧，并去掉跨页重复的剧。 */
-      discoverAll(options = {}, { maxPages = Infinity } = {}) {
-        return this.#walk((cursor) => this.discover({ ...options, cursor }), options.cursor, maxPages);
-      }
-      /** searchAll 沿着游标逐部返回搜索结果，并去掉跨页重复的剧。 */
-      searchAll(query, options = {}, { maxPages = Infinity } = {}) {
-        return this.#walk((cursor) => this.search(query, { ...options, cursor }), options.cursor, maxPages);
-      }
-      async *#walk(fetch2, cursor, maxPages) {
-        const seen = /* @__PURE__ */ new Set();
-        for (let pages = 0; pages < maxPages; pages++) {
-          const page = await fetch2(cursor ?? "");
-          for (const item of page.items ?? []) {
-            if (seen.has(item.id)) continue;
-            seen.add(item.id);
-            yield item;
-          }
-          if (!page.has_more || !page.cursor) return;
-          cursor = page.cursor;
-        }
-      }
-    };
-  }
-});
-
 // hongguo-drama/src/native/openhongguo-source.js
 var require_openhongguo_source = __commonJS({
   "hongguo-drama/src/native/openhongguo-source.js"(exports2, module2) {
@@ -24848,7 +24692,7 @@ var require_openhongguo_source = __commonJS({
     }
     function profilePath() {
       try {
-        const { app } = require_electron();
+        const { app } = require("electron");
         return path2.join(app.getPath("userData"), "openhongguo", "anonymous.json");
       } catch {
         const home = os.homedir() || "";
@@ -24857,15 +24701,15 @@ var require_openhongguo_source = __commonJS({
       }
     }
     function createLazyClient({
-      loadSdk = () => Promise.resolve().then(() => (init_openhongguo(), openhongguo_exports)),
+      loadSdk = () => import("openhongguo"),
       createTransport = axiosTransport,
       getProfilePath = profilePath
     } = {}) {
       let pending = null;
       return async () => {
         if (!pending) {
-          pending = Promise.resolve().then(loadSdk).then(({ createClient: createClient2, fileProfileStore: fileProfileStore2 }) => createClient2({
-            profile: fileProfileStore2(getProfilePath()),
+          pending = Promise.resolve().then(loadSdk).then(({ createClient, fileProfileStore }) => createClient({
+            profile: fileProfileStore(getProfilePath()),
             transport: createTransport(),
             retryAttempts: 1,
             deviceResets: 0,
@@ -26809,7 +26653,7 @@ var id = process.argv[2];
 var destination = process.argv[3];
 var expected = Number(process.argv[4]);
 var target = Number(process.argv[5]);
-const bestAvailable = target === 0;
+var bestAvailable = target === 0;
 var ffmpeg = process.env.RINACHI_FFMPEG || (fs.existsSync(path.join(__dirname, "ffmpeg.exe")) ? path.join(__dirname, "ffmpeg.exe") : "ffmpeg");
 var ffprobe = process.env.RINACHI_FFPROBE || (fs.existsSync(path.join(__dirname, "ffprobe.exe")) ? path.join(__dirname, "ffprobe.exe") : "ffprobe");
 var fail = (code, message) => {
@@ -26837,14 +26681,14 @@ async function download(item, raw) {
   const totalBytes = Number(res.headers["content-length"]);
   let receivedBytes = 0, lastReport = 0;
   const startedAt = Date.now();
-  res.data.on("data", chunk => {
+  res.data.on("data", (chunk) => {
     receivedBytes += chunk.length;
     const now = Date.now();
-    if (now-lastReport < 160 && receivedBytes !== totalBytes) return;
+    if (now - lastReport < 160 && receivedBytes !== totalBytes) return;
     lastReport = now;
-    const pct = totalBytes > 0 ? Math.min(99, Math.floor(100*receivedBytes/totalBytes)) : 0;
-    const rate = Math.round(receivedBytes*1000/Math.max(1,now-startedAt));
-    console.log("SD_PROGRESS",pct,receivedBytes,rate);
+    const pct = totalBytes > 0 ? Math.min(99, Math.floor(100 * receivedBytes / totalBytes)) : 0;
+    const rate = Math.round(receivedBytes * 1e3 / Math.max(1, now - startedAt));
+    console.log("SD_PROGRESS", pct, receivedBytes, rate);
   });
   await pipeline(res.data, fs.createWriteStream(raw));
 }
@@ -26883,17 +26727,13 @@ function render(item, raw, out) {
     process.stdout.write(JSON.stringify({ ok: true, total: list.total }) + "\n");
     return;
   }
-  if (!/^\d{19}$/.test(id) || !destination || !Number.isFinite(expected) || !bestAvailable && (!Number.isInteger(target)||target<360||target>2160))
+  if (!/^\d{19}$/.test(id) || !destination || !Number.isFinite(expected) || !bestAvailable && (!Number.isInteger(target) || target < 360 || target > 2160))
     throw Error("Tham s\u1ED1 t\u1EA3i kh\xF4ng h\u1EE3p l\u1EC7.");
   const parent = path.dirname(destination);
   fs.mkdirSync(parent, { recursive: true });
   const info = await fetchAppRacePlayUrl(id, { quality: bestAvailable ? "auto" : `${target}p`, allowLowerQuality: false, signal: AbortSignal.timeout(6e4) });
-  const variants = [info, ...(info.variants || [])].filter(v =>
-    v.url && v.height > 0 && v.width > 0 &&
-    (bestAvailable || (v.codec === "hevc" && v.height >= target && v.width >= target)));
-  variants.sort((a,b) => bestAvailable
-    ? b.width*b.height - a.width*a.height || (Number(b.bitrate)||0) - (Number(a.bitrate)||0)
-    : a.height - b.height);
+  const variants = [info, ...info.variants || []].filter((v) => v.url && v.height > 0 && v.width > 0 && (bestAvailable || v.codec === "hevc" && v.height >= target && v.width >= target));
+  variants.sort((a, b) => bestAvailable ? b.width * b.height - a.width * a.height || (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0) : a.height - b.height);
   const picks = [];
   for (const v of variants) if (!picks.some((x) => x.url === v.url)) picks.push(v);
   if (!picks.length) throw Error("Kh\xF4ng c\xF3 ngu\u1ED3n HEVC \u1EDF ch\u1EA5t l\u01B0\u1EE3ng y\xEAu c\u1EA7u.");
@@ -26907,7 +26747,7 @@ function render(item, raw, out) {
       await download(item, raw);
       render(item, raw, output);
       const meta = probe(output);
-      if ((!bestAvailable && meta.height !== target) || !meta.width || !meta.height || meta.duration < 10 || expected > 0 && Math.abs(meta.duration - expected) > 1.5) {
+      if (!bestAvailable && meta.height !== target || !meta.width || !meta.height || meta.duration < 10 || expected > 0 && Math.abs(meta.duration - expected) > 1.5) {
         shortHeight = item.height;
         throw Error(`Th\u1EDDi l\u01B0\u1EE3ng ho\u1EB7c \u0111\u1ED9 ph\xE2n gi\u1EA3i kh\xF4ng kh\u1EDBp: ${meta.duration.toFixed(3)} gi\xE2y.`);
       }

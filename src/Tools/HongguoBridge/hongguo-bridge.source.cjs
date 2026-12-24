@@ -1,4 +1,4 @@
-﻿// Source resolution and playback code bundled from jackotom/hongguo-drama 10.0.6.
+﻿// Source resolution and playback code bundled from jackotom/hongguo-drama 10.2.9.
 // This bridge and bundled upstream code are GPL-3.0-only; see THIRD_PARTY_LICENSES.txt.
 const fs = require('node:fs');
 const path = require('node:path');

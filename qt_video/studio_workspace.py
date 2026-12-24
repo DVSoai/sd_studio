@@ -649,6 +649,9 @@ class Workspace(QWidget):
             handlers[action]()
 
     def receive_state(self,state):
+        if "caption" in state and hasattr(self,"captions"):
+            self.captions.receive(state["caption"])
+            return
         if "recognition" in state and hasattr(self,"recognition"):
             self.recognition.receive(state["recognition"])
             return
@@ -706,6 +709,12 @@ class Workspace(QWidget):
                 if bar:bar.setValue(state[key])
         if "page" not in state:return
         page = state["page"]
+        self.project_path=state.get("projectPath")
+        if page=="Auto" and not hasattr(self,"automation"):
+            from automation_page import AutomationPage
+            self.automation=AutomationPage(self)
+            self.stack.addWidget(self.automation)
+            QApplication.instance().aboutToQuit.connect(self.automation.shutdown)
         self.editor = state["editor"]
         self.ai.setEnabled(state["assistant"])
         self.zoom.setIcon(self.icon("window/restore" if state["maximized"] else "window/maximize","#85e3cc"))
@@ -724,6 +733,10 @@ class Workspace(QWidget):
                 self.clones=VoiceLibrary(self,lambda:self.open_settings(1),lambda:send("settings-resources"))
                 self.stack.addWidget(self.clones)
             if self.stack.currentWidget()!=self.clones:self.clones.reload()
+        if page=="Phụ đề" and not hasattr(self,"captions"):
+            from subtitle_page import SubtitlePage
+            self.captions=SubtitlePage(self,send)
+            self.stack.addWidget(self.captions)
         if page=="STT" and not hasattr(self,"recognition"):
             from stt_page import RecognitionPage
             self.recognition=RecognitionPage(self,send,type(self.video.queue_button))
@@ -732,7 +745,7 @@ class Workspace(QWidget):
             from tts_page import SpeechPage
             self.speech=SpeechPage(self,send,type(self.video.queue_button))
             self.stack.addWidget(self.speech)
-        self.stack.setCurrentWidget(self.recognition if page=="STT" else self.speech if page=="TTS" else self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
+        self.stack.setCurrentWidget(self.automation if page=="Auto" else self.captions if page=="Phụ đề" else self.recognition if page=="STT" else self.speech if page=="TTS" else self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
             self.projects if page=="Edit Video" and not self.editor else self.placeholder)
 
     def closeEvent(self,event):

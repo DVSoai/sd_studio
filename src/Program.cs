@@ -123,7 +123,9 @@ internal static class Program {
             SpeechDetectionPage.Subtitle(args[1],args[2],args[3]);return 0;
         }
         if(args.Length==3 && args[0]=="--auto") {
-            AutomationPage.Run(args[1], args[2]);
+            SpeechProcess.Execute(SpeechProcess.StudioPython,new[]{"-B","-X","utf8",
+                System.IO.Path.Combine(SpeechProcess.ProjectRoot,"editor","auto_worker.py"),args[1],args[2]},
+                System.Threading.CancellationToken.None);
             return 0;
         }
         if(args.Length==3 && args[0]=="--download") {

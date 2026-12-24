@@ -1,0 +1,180 @@
+from PySide6.QtCore import Qt, QPointF, QRectF, Signal
+from PySide6.QtGui import QColor, QPen, QPainterPath, QPainter, QFont, QBrush
+from PySide6.QtWidgets import QGraphicsView,QGraphicsScene,QGraphicsItem,QGraphicsPathItem
+from auto_graph import PORTS, NAMES, IO
+
+COLORS=dict(zip("fvsaptc",("#42c989","#549ff6","#efa841","#34c7bb","#a3b5dc","#919ebb","#46bf86")))
+
+COLORS.update(y='#42c989',n='#f68492')
+
+class Block(QGraphicsItem):
+    def __init__(self,view,n):
+        super().__init__()
+        self.view,self.n=view,n
+        self.k=n["kind"]
+        self.h=105+28*max(1,*map(len,IO[self.k]))
+        self.setPos(n["x"],n["y"])
+        self.setFlags(QGraphicsItem.ItemIsMovable|QGraphicsItem.ItemIsSelectable|QGraphicsItem.ItemSendsGeometryChanges)
+        self.setCursor(Qt.OpenHandCursor)
+
+    def boundingRect(self):
+        return QRectF(-9,-3,318,self.h+6)
+
+    def port(self,side,p):
+        return QPointF(300*side,78+max(0,IO[self.k][side].find(p))*28)
+
+    def paint(self,p,option,widget=None):
+        p.setPen(QPen(QColor("#8d96ff" if self.isSelected() else "#33405a"),2))
+        p.setBrush(QColor("#151c2b"))
+        p.drawRoundedRect(QRectF(0,0,300,self.h),11,11)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#253938" if self.k in ("start","schedule") else "#233047"))
+        p.drawRoundedRect(QRectF(2,2,296,41),9,9)
+        p.setPen(QColor("#f2f5ff"))
+        p.setFont(QFont("Segoe UI",14))
+        self.view.icon(self.k).paint(p,14,10,22,22)
+        p.drawText(44,29,p.fontMetrics().elidedText(NAMES[self.k],Qt.ElideRight,246))
+        p.setFont(QFont("Segoe UI",10))
+        p.setPen(QColor("#bdcbe0"))
+        text=self.n["value"] or dict(start="Chạy khi bấm nút",done="Kết thúc quy trình",dub="Dịch · tạo giọng · căn thời gian",stt="Nhận dạng lời thoại",video="Chọn một hoặc nhiều video").get(self.k,"")
+        p.drawText(14,60,p.fontMetrics().elidedText(text.replace("\n"," · "),Qt.ElideMiddle,272))
+        for side,ports in enumerate(IO[self.k]):
+            for key in ports:
+                pos=self.port(side,key)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(COLORS[key]))
+                p.drawEllipse(pos,6,6)
+                p.setPen(QColor("#d0daec"))
+                name="Tất cả" if side and key=="f" else PORTS[key]
+                p.drawText(286-p.fontMetrics().horizontalAdvance(name) if side else 15,int(pos.y())+5,name)
+        p.setPen(QColor("#5ad6b9"))
+        p.drawText(14,self.h-10,self.view.status.get(self.n["id"],""))
+
+    def itemChange(self,change,value):
+        if change==QGraphicsItem.ItemPositionHasChanged and self.scene():self.view.lines()
+        return super().itemChange(change,value)
+
+def curve(a,b):
+    path=QPainterPath(a)
+    delta=max(60,abs(a.x()-b.x())*.4)
+    path.cubicTo(a+QPointF(delta,0),b-QPointF(delta,0),b)
+    return path
+
+class Canvas(QGraphicsView):
+    selected=Signal(object)
+    changed=Signal()
+    zoomed=Signal(str)
+    message=Signal(str)
+    def __init__(self,icon):
+        super().__init__()
+        self.icon=icon
+        self.status={}
+        self.setScene(QGraphicsScene(self))
+        self.setRenderHint(QPainter.Antialiasing)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setStyleSheet("QGraphicsView {border:0;background:#0d121c}")
+        self.blocks={}
+        self.wires=[]
+        self.pending=None
+        self.move=None
+
+    def drawBackground(self,p,rect):
+        p.fillRect(rect,QColor("#0d121c"))
+        p.setPen(QPen(QColor("#25334a"),1.6))
+        step=32 if self.transform().m11()>.3 else 96
+        points=[QPointF(x,y) for x in range(int(rect.left()//step)*step,int(rect.right()),step)
+                for y in range(int(rect.top()//step)*step,int(rect.bottom()),step)]
+        if points:p.drawPoints(points)
+
+    def load(self,nodes):
+        self.pending=self.move=None
+        self.scene().clear()
+        self.blocks={}
+        self.wires=[]
+        for n in nodes:
+            b=Block(self,n)
+            self.scene().addItem(b)
+            self.blocks[n["id"]]=b
+        for b in self.blocks.values():
+            for port,parent in b.n["inputs"].items():
+                a=self.blocks[parent]
+                key=port if port in IO[a.k][1] else next(iter(IO[a.k][1]),"f")
+                if a.k=="condition":key=b.n.get("branches",{}).get(port,"y")
+                wire=QGraphicsPathItem()
+                wire.setZValue(-1)
+                wire.setPen(QPen(QColor(COLORS[key]),2.3))
+                self.scene().addItem(wire)
+                self.wires.append((wire,a,key,b,port))
+        self.lines()
+        self.scene().setSceneRect(self.scene().itemsBoundingRect().adjusted(-2000,-2000,2000,2000))
+
+    def lines(self):
+        for wire,a,key,b,port in self.wires:
+            wire.setPath(curve(a.pos()+a.port(1,key),b.pos()+b.port(0,port)))
+
+    def fit(self):
+        self.fitInView(self.scene().itemsBoundingRect().adjusted(-150,-100,150,100),Qt.KeepAspectRatio)
+        self.zoom(1)
+
+    def zoom(self,f):
+        scale=self.transform().m11()
+        ratio=max(.1,min(1.6,scale*f))/scale
+        self.scale(ratio,ratio)
+        self.zoomed.emit(f"{self.transform().m11():.0%}")
+
+    def wheelEvent(self,e):
+        self.zoom(1.15 if e.angleDelta().y()>0 else 1/1.15)
+
+    def hit(self,point,side):
+        for b in self.blocks.values():
+            for port in IO[b.k][side]:
+                if (b.pos()+b.port(side,port)-point).manhattanLength()<18:return b,port
+        return None,None
+
+    def mousePressEvent(self,e):
+        q=e.position().toPoint()
+        obj=self.itemAt(q)
+        pos=self.mapToScene(q)
+        if e.button()==Qt.RightButton:
+            for wire,a,key,b,port in self.wires:
+                if obj==wire or (pos-b.pos()-b.port(0,port)).manhattanLength()<14:
+                    del b.n["inputs"][port]
+                    b.n.get("branches",{}).pop(port,None)
+                    self.changed.emit()
+                    return
+        a,key=self.hit(pos,1)
+        if a and e.button()==Qt.LeftButton:
+            self.pending=(a,key,self.scene().addPath(QPainterPath(),QPen(QColor(COLORS[key]),3)))
+            return
+        self.move=obj if isinstance(obj,Block) else None
+        self.selected.emit(self.move.n if self.move else None)
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self,e):
+        if self.pending:
+            a,key,line=self.pending
+            line.setPath(curve(a.pos()+a.port(1,key),self.mapToScene(e.position().toPoint())))
+        else:super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self,e):
+        if self.pending:
+            a,key,line=self.pending
+            self.scene().removeItem(line)
+            self.pending=None
+            b,port=self.hit(self.mapToScene(e.position().toPoint()),0)
+            if b and a!=b and (port==key or port=="f" or (key in ("y","n") and port=="c")):
+                if a.k=="condition":b.n.setdefault("branches",{})[port]=key
+                else:b.n.get("branches",{}).pop(port,None)
+                b.n["inputs"][port]=a.n["id"]
+                self.changed.emit()
+            else:self.message.emit("Nối các cổng cùng loại hoặc nối vào Đầu vào.")
+            return
+        super().mouseReleaseEvent(e)
+        if self.move:
+            b=self.move
+            self.move=None
+            xy=round(b.x()),round(b.y())
+            if xy!=(b.n["x"],b.n["y"]):
+                b.n.update(x=xy[0],y=xy[1])
+                self.changed.emit()

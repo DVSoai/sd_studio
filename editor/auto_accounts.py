@@ -1,0 +1,64 @@
+"""Desktop YouTube authorization. The workspace only sees channel names and IDs."""
+import json
+import sys
+import re
+
+SERVICE="SD Studio Auto YouTube"
+SCOPES=["https://www.googleapis.com/auth/youtube.upload","https://www.googleapis.com/auth/youtube.readonly"]
+
+def channels(creds):
+    from google.auth.transport.requests import AuthorizedSession
+    with AuthorizedSession(creds) as client:
+        r=client.get("https://www.googleapis.com/youtube/v3/channels",
+                     params=dict(part="id,snippet",mine="true"),timeout=20)
+        r.raise_for_status()
+        return [{"id":c["id"],"name":c["snippet"]["title"]} for c in r.json().get("items",[])]
+
+def connect(client,secret):
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    import keyring
+    if not client.endswith(".apps.googleusercontent.com") or not secret:
+        raise ValueError("Nhập Client ID và Client Secret của ứng dụng Desktop.")
+    config={"installed":dict(client_id=client,client_secret=secret,
+            auth_uri="https://accounts.google.com/o/oauth2/v2/auth",token_uri="https://oauth2.googleapis.com/token",
+            redirect_uris=["http://localhost"])}
+    flow=InstalledAppFlow.from_client_config(config,SCOPES,autogenerate_code_verifier=True)
+    creds=flow.run_local_server(host="127.0.0.1",port=0,timeout_seconds=180,prompt="consent",
+        authorization_prompt_message=None,success_message="SD Studio: You can close this window.")
+    if not creds.refresh_token:raise RuntimeError("Google chưa cấp quyền ngoại tuyến.")
+    rows=channels(creds)
+    if len(rows)!=1:raise RuntimeError("Chọn đúng một kênh YouTube để kết nối.")
+    keyring.set_password(SERVICE,rows[0]["id"],json.dumps(dict(client_id=client,client_secret=secret,
+        refresh_token=creds.refresh_token)))
+    return rows[0]
+
+def access(channel):
+    import keyring
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request
+    try:
+        info=json.loads(keyring.get_password(SERVICE,channel) or "{}")
+        creds=Credentials(token=None,token_uri="https://oauth2.googleapis.com/token",scopes=SCOPES,**info)
+        creds.refresh(Request())
+        if [r["id"] for r in channels(creds)]==[channel]:return creds.token
+    except Exception:pass
+    raise RuntimeError("Hãy kết nối lại đúng kênh YouTube đã chọn.")
+
+def main(req):
+    if req["action"]=="connect":return connect(req["client"].strip(),req["secret"].strip())
+    if req["action"]=="remove":
+        import keyring
+        if not re.fullmatch(r"[\w-]+",req["id"]):raise ValueError("Mã kênh không hợp lệ.")
+        if keyring.get_password(SERVICE,req["id"]):keyring.delete_password(SERVICE,req["id"])
+        return {"removed":True}
+    if req["action"]=="scan":
+        from auto_sources import scan
+        return {"rows":scan(req["url"],req["source"])}
+    raise ValueError("Thao tác không hợp lệ.")
+
+if __name__=="__main__":
+    try:
+        result=main(json.loads(sys.stdin.buffer.read()))
+    except Exception as e:
+        result={"error":"Không thực hiện được. Kiểm tra thông tin kết nối hoặc liên kết nguồn · "+type(e).__name__}
+    print("@RESULT "+json.dumps(result),flush=True)

@@ -1,0 +1,154 @@
+"""SD Studio Auto. Serializable graph shared by the Qt editor and the worker."""
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+import json
+
+GROUPS = {
+    "KÍCH HOẠT": "start schedule",
+    "SD STUDIO · NGUỒN": "library current-project text episodes",
+    "SD STUDIO · XỬ LÝ": "stt translate-local tts open-edit translate dub review-ai edit",
+    "NGUỒN VÀO": "video folder srt audio project download-urls download-episodes",
+    "KẾT XUẤT": "translate-srt convert render save library-save library-last",
+    "XUẤT BẢN": "youtube tiktok facebook publish-api",
+    "ĐIỀU KHIỂN": "condition done note",
+}
+NAMES = dict(zip(" ".join(GROUPS.values()).split(),
+    ("Bắt đầu|Lịch chạy|Lấy từ Kho video|Dự án đang mở|Soạn văn bản|Chọn bộ và tập|STT · Tạo phụ đề|Dịch cục bộ|TTS · Tạo giọng|Đưa vào Edit|Dịch bằng nguồn AI|Lồng tiếng phim|Review phim AI|Tạo dự án Edit|Video đầu vào|Thư mục video|SRT / TXT đầu vào|Âm thanh đầu vào|Dự án Edit đầu vào|Tải nhiều video|Tải tập đã chọn|Dịch SRT đa ngôn ngữ|Chuyển mã video|Kết xuất dự án Edit|Lưu tệp đầu ra|Lưu video vào Kho|Lấy kết quả vừa lưu từ Kho|Đăng YouTube|Đăng TikTok|Đăng Facebook|Đăng qua API|Điều kiện|Hoàn tất|Ghi chú").split("|"), strict=True))
+PUBLISH = GROUPS["XUẤT BẢN"].split()
+FILES = dict(video="v",library="v",episodes="v",audio="a",srt="st",project="p",folder="v")
+FILES["current-project"]="p"
+PORTS = dict(zip("fvsaptc", ["Đầu vào","Video","Phụ đề","Âm thanh","Dự án","Văn bản","Điều kiện"]))
+PORTS.update(y="Đúng",n="Sai")
+IO = {k:("f",v) for k,v in FILES.items()}
+IO.update(start=("","f"),schedule=("","f"),note=("",""),text=("f","t"),stt=("vac","s"),
+          tts=("tsc","a"),translate=("stc","st"),dub=("vsc","vsapt"),edit=("vsac","p"),
+          render=("pc","v"),convert=("vsac","v"),save=("fvsapt","fvsapt"),condition=("fvsapt","yn"),
+          done=("fvsapt",""))
+IO.update({"download-urls":("f","v"),"download-episodes":("f","v"),"translate-local":("stc","st"),
+           "translate-srt":("sc","s"),"review-ai":("vsc","vsapt"),"open-edit":("vsapc","p"),
+           "library-save":("vc","v"),"library-last":("v","v")})
+IO.update({k:("vc","fv") for k in PUBLISH})
+CATEGORIES=["Lồng tiếng","Review AI","Phụ đề","Giọng đọc","Dựng và xuất","Tải và lưu","Xuất bản"]
+RECIPES=[]
+for k,title in zip(PUBLISH[:3],["YouTube","TikTok","Facebook"]):
+    RECIPES.append((6,"A–Z · Kho / đĩa → lồng tiếng → Kho → "+title,"video dub render library-save library-last "+k))
+for group,k,title in [(0,"dub","lồng tiếng"),(1,"review-ai","review AI")]:
+    RECIPES.extend([(group,"Kho video → "+title+" → MP4","library "+k+" render"),
+                    (group,"Thư mục → "+title+" → MP4","folder "+k+" render"),
+                    (group,"Video + SRT → dự án "+title,"video srt "+k),
+                    (group,"Bộ phim → tải tập → "+title,"download-episodes "+k+" render")])
+RECIPES.extend([
+ (2,"Video → STT → SRT/TXT","video stt save"),
+ (2,"Kho video → phụ đề dịch AI","library stt translate-srt save"),
+ (2,"Thư mục → phụ đề dịch → gắn vào video","folder stt translate-srt edit render"),
+ (2,"Thư mục → dịch phụ đề cục bộ","folder stt translate-local save"),
+ (2,"SRT có sẵn → dịch AI → lưu","srt translate-srt save"),
+ (2,"Đã có SRT thì dùng lại, thiếu thì STT","video stt save"),
+ (3,"Văn bản → giọng cấu hình chung","text tts"),
+ (3,"Nhiều TXT → nhiều tệp giọng","srt tts"),
+ (3,"SRT → tệp giọng đọc","srt tts"),
+ (3,"Văn bản → dịch AI → tạo giọng","text translate tts"),
+ (3,"Văn bản → giọng → đưa vào Edit","text tts open-edit"),
+ (4,"Video + SRT → tạo dự án Edit","video srt edit"),
+ (4,"Nhiều dự án → xuất MP4","project render"),
+ (4,"Dự án đang mở → xuất bản chụp","current-project render"),
+ (4,"Thư mục → chuyển mã MP4","folder convert"),
+ (5,"Danh sách URL → tải → lưu","download-urls save"),
+ (5,"Bộ phim → tải khoảng tập","download-episodes save")])
+for k,name in zip(PUBLISH,["YouTube riêng tư","TikTok chỉ mình tôi","Facebook Reels","API lưu trữ của bạn"]):
+    for source,title in [("video","Từ đĩa"),("library","Từ kho")]:
+        RECIPES.append((6,title+" → "+name,source+" "+k))
+
+def uid():
+    return uuid4().hex
+
+def node(kind,index):
+    return dict(id=uid(),kind=kind,x=30+420*(index%4),y=30+300*(index//4),inputs={},value="",options={})
+
+def graph(title="Quy trình mới",recipe=""):
+    nodes=[]
+    for k in ("start "+recipe+(" done" if recipe else "")).split():
+        n=node(k,len(nodes))
+        if nodes:
+            parent=nodes[-1]
+            common=[p for p in IO[k][0] if p in IO[parent["kind"]][1]]
+            port=common[0] if common else "f"
+            n["inputs"][port]=parent["id"]
+        if k=="stt" and title.startswith("Đã có"):n["options"]["reuse"]=True
+        nodes.append(n)
+    return dict(id=uid(),title=title,nodes=nodes,folder="")
+
+def legacy(items,title):
+    g=graph(title)
+    g["nodes"]=[]
+    for i,r in enumerate(items):
+        n=node(r["Kind"],i)
+        n.update(id=r["Id"],x=r.get("X",0),y=r.get("Y",0),value=r.get("Value") or "")
+        if r.get("Parent"):n["inputs"]["f"]=r["Parent"]
+        for p,v in (r.get("Inputs") or {}).items():
+            if v:n["inputs"][next(key for key,s in PORTS.items() if s==p)]=v
+        if r.get("CaptionParent"):n["inputs"]["s"]=r["CaptionParent"]
+        if n["kind"] in PUBLISH+["review-ai","schedule","translate-local"] and n["value"]:
+            n["options"]=json.loads(n["value"])
+            n["value"]=""
+        if n["kind"] in ("translate","translate-srt") and "|" in n["value"]:
+            n["options"]["Target"]=n["value"].split("|")[-1]
+        g["nodes"].append(n)
+    return g
+
+def ordered(g,validate=True):
+    nodes={n["id"]:n for n in g["nodes"]}
+    if len(nodes)!=len(g["nodes"]) or len(nodes)>200:raise ValueError("Mã khối trùng hoặc quá 200 khối.")
+    if sum(n["kind"] in ("start","schedule") for n in nodes.values())!=1:raise ValueError("Cần đúng một khối kích hoạt.")
+    seen=set()
+    result=[]
+    types={}
+    for i in range(len(nodes)):
+        n=next((n for key,n in nodes.items() if key not in seen and all(j in seen for j in n["inputs"].values())),None)
+        if n is None:raise ValueError("Có vòng lặp hoặc thiếu khối nguồn.")
+        k=n["kind"]
+        if k not in IO:raise ValueError("Khối không hỗ trợ · "+str(k))
+        seen.add(n["id"])
+        if k=="note":continue
+        available=set()
+        for p,j in n["inputs"].items():
+            if j not in types or p not in PORTS:raise ValueError("Dây nối không hợp lệ.")
+            if validate and p!="f" and not (p=="c" and nodes[j]["kind"]=="condition") and p not in types[j]:raise ValueError(NAMES[k]+" · Thiếu "+PORTS[p])
+            available.update(types[j])
+        types[n["id"]]=available.union(IO[k][1])
+        if k=="condition":
+            types[n["id"]].add("c")
+            if n["value"] in ("","srt","has_subtitles"):types[n["id"]].add("s")
+        result.append(n)
+        if not validate:continue
+        if not n["inputs"] and k not in ("start","schedule"):raise ValueError(NAMES[k]+" chưa nối.")
+        needs=IO[k][0].replace("c","")
+        if needs and "f" not in needs and not available.intersection(needs):raise ValueError(NAMES[k]+" · Thiếu đầu vào phù hợp.")
+        value=n["value"].strip()
+        if k=="youtube" and n["options"].get("PublishAt"):
+            if n["options"].get("Privacy","private")!="private" or datetime.fromisoformat(n["options"]["PublishAt"]).astimezone()<=datetime.now().astimezone():
+                raise ValueError("Hẹn đăng YouTube cần thời điểm tương lai và quyền riêng tư.")
+        if k=="library-last" and not any(a["kind"]=="library-save" for a in result):
+            raise ValueError("Lưu video vào Kho trước khi lấy kết quả.")
+        if k in FILES:
+            paths=value.splitlines()
+            if not paths or not all(Path(x).is_dir() if k=="folder" else Path(x).is_file() for x in paths):
+                raise ValueError(NAMES[k]+" · Chọn lại nguồn trên máy.")
+        if k in ("text","download-urls","download-episodes") and not value:raise ValueError(NAMES[k]+" · Chưa nhập nội dung.")
+    return result
+
+def next_time(o,now=None):
+    now=now or datetime.now()
+    mode=o.get("Mode","daily")
+    if mode=="interval":
+        unit=o.get("unit","minutes")
+        return now+timedelta(**{unit:max(1,int(o.get("Minutes",60)))})
+    if mode=="dates":
+        return min((datetime.fromisoformat(t) for t in o["runs"] if datetime.fromisoformat(t)>now),default=None)
+    if mode=="once":return datetime.strptime(o["At"],"%Y-%m-%d %H:%M")
+    t=now.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(minutes=o.get("MinuteOfDay",540))
+    for i in range(8):
+        if t>now and (mode=="daily" or o.get("Days",62)&(1<<((t.weekday()+1)%7))):return t
+        t+=timedelta(days=1)
+    raise ValueError("Chọn ngày chạy.")

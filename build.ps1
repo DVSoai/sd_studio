@@ -31,7 +31,7 @@ if($Configuration -eq 'Release'){
 if(Test-Path -LiteralPath $qtSource){
     $qtTarget=Join-Path $out 'qt_video'
     [IO.Directory]::CreateDirectory($qtTarget)|Out-Null
-    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','tts_page.py','stt_page.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
+    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','tts_page.py','stt_page.py','automation_page.py','auto_canvas.py','auto_dialogs.py','subtitle_page.py','subtitle_document.py','subtitle_canvas.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
     }
 }
@@ -65,6 +65,16 @@ $bridgeSource=Join-Path $PSScriptRoot 'src/Tools/HongguoBridge'
 $bridgeTarget=Join-Path $out 'HongguoBridge'
 if(Test-Path -LiteralPath $bridgeSource){
     [IO.Directory]::CreateDirectory($bridgeTarget)|Out-Null
+    $hgTools=Join-Path $PSScriptRoot 'tools/Hongguo'
+    $sdk=Join-Path $hgTools 'node_modules/openhongguo'
+    if (!(Test-Path "$sdk/dist/openhongguo.wasm") -or
+        (Get-Content "$sdk/package.json" -Raw | ConvertFrom-Json).version -ne (Get-Content "$hgTools/package.json" -Raw | ConvertFrom-Json).dependencies.openhongguo) {
+        npm.cmd ci --prefix $hgTools --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) {throw 'Missing Hongguo runtime'}
+    }
+    $hgModules=Join-Path $bridgeTarget 'node_modules'
+    [IO.Directory]::CreateDirectory($hgModules)|Out-Null
+    Copy-Item -LiteralPath $sdk -Destination $hgModules -Recurse -Force
     $animeTools=Join-Path $PSScriptRoot 'tools/Anime'
     if (!(Test-Path (Join-Path $animeTools 'node_modules/playwright-core/index.js'))) {
         npm.cmd ci --prefix $animeTools --ignore-scripts --no-audit --no-fund

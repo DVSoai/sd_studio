@@ -1,0 +1,397 @@
+"""One isolated Auto run. JSON events go to stdout, media tools run outside Qt."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from auto_graph import FILES, PUBLISH, NAMES, ordered, uid
+from studio_preferences import preference
+
+ROOT=Path(__file__).resolve().parents[1]
+AI=ROOT/"AI"
+
+def event(**data):
+    print("@AUTO "+json.dumps(data),flush=True)
+
+def command(*args):
+    result=subprocess.run(list(map(str,args)),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout).decode("utf8","replace")[-700:] or "Không chạy được "+str(args[0]))
+    return result.stdout
+
+def ff(*args):
+    command("ffmpeg","-v","error","-nostdin","-n",*args)
+
+def caption(media,folder,options):
+    alongside=Path(media).with_suffix(".srt")
+    if options.get("reuse") and alongside.is_file():return str(alongside)
+    target=folder/"speech.srt"
+    runtime=AI/"runtime/python/python.exe"
+    model=options.get("model") or preference("stt-model","base")
+    if model not in ("base","small","medium"):model="base"
+    os.environ["RINACHI_WHISPER_VARIANT"]=model
+    lang=options.get("language") or preference("stt-language")
+    command(runtime,"-X","utf8",ROOT/"editor/review_transcribe.py","--stt",AI,media,target,
+            "" if lang=="auto" else lang)
+    if not target.read_text("utf-8-sig").strip():raise ValueError("Không nhận dạng được lời thoại.")
+    return str(target)
+
+def translate(item,o,folder,local=False):
+    from auto_subtitles import translate_cues
+    from subtitle_tracks import parse_srt,write_cues
+    cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,1000,item["t"])]
+    rows=translate_cues(cues,o.get("Source","") or ("zh" if local else ""),o.get("Target") or "vi","local" if local else "online")
+    if item.get("s"):
+        path=folder/"translation.srt"
+        write_cues(path,rows)
+        item["s"]=str(path)
+    item["t"]="\n".join(line for _,_,line in rows)
+
+def speech(item,o,folder):
+    from timeline_review import render_voice
+    from subtitle_tracks import parse_srt
+    engine=o.get("engine") or preference("tts-engine") or "windows"
+    if engine=="local":engine=preference("tts-local-model") or "vieneu"
+    if engine=="capcut-web":engine="capcut"
+    voice=o.get("voice") or preference("voice-name" if engine=="windows" else "tts-voice-"+engine).split("\t")[0]
+    voice=voice or {"google":"vi","edge":"vi-VN-HoaiMyNeural","vieneu":"__vieneu_preset__:Adam bựa"}.get(engine,"")
+    opts=SimpleNamespace(engine=engine,voice=voice.removeprefix("google:"),voice_language="vi-VN",
+        capcut_url=preference("tts-capcut-url"),configured_pacing=True,voice_speed=100,
+        reference_audio=preference("tts-reference") if preference("tts-use-reference")=="1" else "")
+    cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,None,item["t"])]
+    if not cues:raise ValueError("Phụ đề không có lời đọc.")
+    if engine not in ("google","edge","windows","capcut","vieneu","chatterbox","kokoro","piper"):
+        raise ValueError("Chọn lại nguồn giọng đọc.")
+    import wave
+    target=folder/"voice.wav"
+    with wave.open(str(target),"wb") as wav:
+        wav.setparams((1,2,24000,0,"NONE",""))
+        for index,(start,end,words) in enumerate(cues):
+            part=folder/str(index)
+            part.mkdir()
+            sound=render_voice(words,opts,part)
+            length=float(command("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",sound))
+            rate=max(o.get("speed",100)/100,length*1000/max(1,end-start) if end else 0)
+            pcm=command("ffmpeg","-v","error","-i",sound,"-af","atempo="+str(min(100,rate)),
+                        "-ac",1,"-ar",24000,"-f","s16le","-")
+            if not pcm:raise ValueError("Tệp giọng trống.")
+            gap=start*24-wav.tell()
+            while gap>0:
+                wav.writeframesraw(bytes(2*min(gap,24000)))
+                gap-=24000
+            wav.writeframes(pcm)
+            shutil.rmtree(part)
+    item["a"]=str(target)
+
+def project(item,folder,dub=None,options=None):
+    from timeline_project import TimelineProject
+    from subtitle_tracks import parse_srt
+    p=TimelineProject("SD Studio Auto")
+    for port in ("v","a"):
+        if item.get(port):
+            clip=p.import_clip(Path(item[port]),p.add_track(),0)
+            if port=="v" and dub is not None:clip.base["volume"]=max(0,min(100,dub))/100
+    if item.get("s"):
+        track=p.add_track()
+        for start,end,text in parse_srt(Path(item["s"])):
+            p.add_text(text,"Arial","#ffffff",end-start,track,start)
+    if options:
+        p.width=int(options.get("width",1920))
+        p.height=int(options.get("height",1080))
+        if not (240<=p.width<=7680 and 240<=p.height<=7680):raise ValueError("Kích thước dự án không hợp lệ.")
+    path=folder/"Auto.rncclone"
+    p.save(path)
+    item["p"]=str(path)
+
+def review(item,o,folder):
+    from workflow_review import create
+    opts=dict(Writer="shared-review",Engine=preference("review-voice-engine") or "windows",
+        Voice=preference("review-voice-id"),Context=preference("review-context"),Style=preference("review-style") or "natural",
+        Tone="genre",Character="",Plot="",Genre=preference("review-genre"),Pace=preference("review-pace") or "normal",
+        Speed=int(preference("review-speed") or 100),Language=preference("review-online-language") or "vi-VN")
+    opts.update({k:v for k,v in o.items() if k in opts and v})
+    if opts["Engine"]=="capcut-web":opts["Engine"]="capcut-direct"
+    create(dict(video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder)))
+    item.update(p=str(folder/"Review-phim.rncclone"),s=str(folder/"Review-phim.srt"),t=(folder/"Loi-dan.txt").read_text("utf-8-sig"))
+
+def download(url,path,o,duration=0):
+    from auto_sources import transfer,site
+    if site(url) and url.startswith("https://"):
+        return transfer(url,path,o.get("quality","best"),duration)
+    if not url.startswith("https://"):raise ValueError("Cần URL HTTPS.")
+    from urllib.parse import urlsplit
+    if Path(urlsplit(url).path).suffix.lower() not in (".mp4",".webm",".mov",".mkv"):
+        from yt_dlp import YoutubeDL
+        quality=o.get("quality","best")
+        limit=f"[height<={int(quality)}]" if quality!="best" else ""
+        opts=dict(quiet=True,no_warnings=True,noplaylist=True,outtmpl=str(path.with_suffix(".%(ext)s")),
+                  merge_output_format="mp4",format=f"bv*{limit}+ba/b{limit}")
+        with YoutubeDL(opts) as client:client.download([url])
+        if not path.exists():
+            source=next((p for p in path.parent.glob("video.*") if p.suffix in (".mkv",".webm",".mov")),None)
+            if not source:raise ValueError("Nguồn chưa trả tệp video.")
+            ff("-i",source,"-c:v","libx264","-c:a","aac",path)
+        return
+    import requests
+    with requests.get(url,stream=True,timeout=(15,60)) as response:
+        response.raise_for_status()
+        with path.open("xb") as f:
+            for chunk in response.iter_content(262144):f.write(chunk)
+    if not command("ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=codec_name","-of","csv=p=0",path).strip():
+        raise ValueError("Liên kết không trả video trực tiếp. Dùng Tải qua link để quét bộ trước.")
+
+def execute(n,item,d,job):
+    k=n["kind"]
+    o=n["options"]
+    value=n["value"]
+    if k=="condition":
+        media=item.get("v") or item.get("a")
+        if value in ("","srt","has_subtitles"):
+            srt=Path(item["s"]) if item.get("s") else Path(media).with_suffix(".srt") if media else None
+            passed=bool(srt and srt.is_file())
+            if passed:item["s"]=str(srt)
+        elif value=="has_audio":
+            passed=any(command("ffprobe","-v","error","-select_streams","a","-show_entries","stream=codec_name","-of","csv=p=0",item[key]).strip() for key in ("v","a") if item.get(key))
+        elif value=="duration_gte":
+            passed=bool(media) and float(command("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",media))>=o.get("seconds",60)
+        elif value=="file_exists":
+            files=[item[key] for key in "vasp" if item.get(key)]
+            passed=bool(files) and all(Path(f).is_file() for f in files)
+        else:passed=bool(item.get(dict(video="v",audio="a",project="p",text="t").get(value,"v")))
+        item["_branch"]="y" if passed else "n"
+    elif k in FILES:
+        src=str(Path(item.pop("_src")).resolve())
+        if k=="srt" and src.lower().endswith(".txt"):item["t"]=Path(src).read_text("utf-8-sig")
+        else:item[FILES[k][0]]=src
+    elif k=="text":item["t"]=value
+    elif k.startswith("download-"):
+        path=d/"video.mp4"
+        download(item.pop("_src"),path,o,item.pop("_duration",0))
+        item["v"]=str(path)
+    elif k=="convert":
+        path=d/(Path(item["v"]).stem+".mp4")
+        args=["-i",item["v"]]
+        if item.get("a"):args+=["-i",item["a"],"-map","0:v:0","-map","1:a:0"]
+        if item.get("s"):
+            import tempfile
+            with tempfile.TemporaryDirectory(dir=ROOT/"bin") as scratch:
+                sub=Path(scratch)/"captions.srt"
+                shutil.copyfile(item["s"],sub)
+                escaped=sub.as_posix().replace(":","\\:")
+                ff(*args,"-vf",f"subtitles='{escaped}'","-c:v","libx264","-crf",str(o.get("crf",20)),"-c:a","aac",path)
+        else:ff(*args,"-c:v","libx264","-preset","veryfast","-crf",str(o.get("crf",20)),"-c:a","aac",path)
+        item["v"]=str(path)
+    elif k=="stt":item["s"]=caption(item.get("a") or item["v"],d,o)
+    elif k.startswith("translate"):
+        translate(item,o,d,k=="translate-local")
+    elif k=="tts":speech(item,o,d)
+    elif k in ("edit","open-edit"):
+        if k=="edit":project(item,d,o.get("original_volume",30),o or None)
+        elif not item.get("p"):project(item,d)
+    elif k in ("dub","review-ai"):
+        if not item.get("s"):item["s"]=caption(item["v"],d,{**o,"reuse":True})
+        if k=="review-ai":review(item,o,d)
+        else:
+            engine=preference("voiceover-engine")
+            o=dict(o)
+            if not o.get("engine") and engine:
+                o["engine"]=engine
+                key="local-voice" if engine in ("vieneu","chatterbox","piper","kokoro") else "online-voice-"+engine
+                o["voice"]=o.get("voice") or preference("voiceover-"+key)
+            if o.get("translate",True):
+                o.setdefault("Target",preference("voiceover-target-language") or "vi")
+                translate(item,o,d,o.get("local",False))
+            speech(item,o,d)
+            project(item,d,o.get("original_volume",30))
+    elif k=="render":
+        path=d/"render.mp4"
+        command(sys.executable,ROOT/"editor/workflow_project.py","--render",item["p"],path)
+        item["v"]=str(path)
+    elif k=="save":
+        from subtitle_tracks import parse_srt
+        dest=Path(value) if value else d
+        dest.mkdir(parents=True,exist_ok=True)
+        if item.get("s"):item["t"]="\n".join(line for _,_,line in parse_srt(Path(item["s"])))
+        for port in "vsap":
+            if item.get(port):
+                src=Path(item[port])
+                path=dest/src.name
+                if path.exists():path=dest/(uid()[:8]+"-"+src.name)
+                shutil.copy2(src,path)
+                item[port]=str(path)
+        if item.get("t"):
+            path=dest/("text-"+uid()[:8]+".txt")
+            path.write_text(item["t"],encoding="utf8")
+            item["txt"]=str(path)
+    elif k=="library-save":
+        lib=preference("media-library")
+        if not lib:raise ValueError("Chọn thư mục Kho trước khi lưu.")
+        path=Path(lib)/("Auto-"+uid()[:10]+Path(item["v"]).suffix)
+        shutil.copy2(item["v"],path)
+        item["v"]=item["stored"]=str(path)
+    elif k=="library-last":item["v"]=item["stored"]
+    elif k in PUBLISH:
+        if o.get("Live"):
+            if job.get("approved")!=n["id"]:raise ValueError("Cần xác nhận trước khi đăng.")
+            from auto_publish import upload
+            token=job.get("token","")
+            if k=="youtube" and o.get("channel"):
+                from auto_accounts import access
+                token=access(o["channel"])
+            upload(k,o,Path(item["v"]),token)
+        else:event(message="Chạy thử · Không đăng video")
+    return item
+
+def expand(n,rows):
+    k=n["kind"]
+    if k not in FILES and not k.startswith("download-"):return rows
+    paths=[s.strip() for s in n["value"].splitlines() if s.strip()]
+    if k=="download-episodes":
+        from auto_sources import scan,select
+        opts=n["options"]
+        if len(paths)==1:
+            episodes=scan(paths[0],opts.get("source","").replace("Tự nhận diện",""))
+        else:
+            episodes=[dict(number=i,url=url,duration=0) for i,url in enumerate(paths,1)]
+        batch=select(episodes,opts.get("range",""))
+        return [dict(row,_src=e["url"],_duration=e["duration"]) if row is not None else None for row in rows for e in batch]
+    if k=="folder":
+        paths=[str(p) for f in paths for p in sorted(Path(f).iterdir()) if p.suffix.lower() in (".mov",".mp4",".webm",".avi",".mkv",".m4v") and p.is_file()]
+    if not paths:raise ValueError("Không có tệp phù hợp.")
+    return [dict(r,_src=path) if r is not None else None for r in rows for path in paths]
+
+def join(n,results):
+    parents=list(dict.fromkeys(n["inputs"].values()))
+    if not parents:return [{}]
+    sets=[results[p] for p in parents]
+    if any(not r for r in sets):return []
+    size=max(map(len,sets))
+    if any(len(r) not in (1,size) for r in sets):raise ValueError("Số tệp giữa các nhánh không khớp.")
+    rows=[]
+    for i in range(size):
+        parts={p:r[i if len(r)>1 else 0] for p,r in zip(parents,sets)}
+        if any(v is None for v in parts.values()) or any(
+            "_branch" in parts[parent] and parts[parent]["_branch"]!=n.get("branches",{}).get(port,"y")
+            for port,parent in n["inputs"].items()):
+            rows.append(None)
+            continue
+        merged={}
+        for v in parts.values():merged.update(v)
+        for port,p in n["inputs"].items():
+            if port in parts[p]:merged[port]=parts[p][port]
+        merged.pop("_branch",None)
+        rows.append(merged)
+    return rows
+
+def fingerprint(n,row):
+    stamps={}
+    for k in ("v","a","s","p","_src"):
+        if row.get(k) and not row[k].startswith("https://"):
+            stat=Path(row[k]).stat()
+            stamps[k]=(stat.st_size,stat.st_mtime_ns)
+    if n["kind"] in ("stt","condition","review-ai","dub") and row.get("v"):
+        sibling=Path(row["v"]).with_suffix(".srt")
+        if sibling.is_file():stamps["sibling"]=sibling.stat().st_mtime_ns
+    step={key:value for key,value in n.items() if key not in ("x","y")}
+    return hashlib.sha256(json.dumps([step,row,stamps],sort_keys=True).encode()).hexdigest()
+
+def output_stamps(result):
+    stamps={}
+    for key in ("v","a","p","s","txt"):
+        if result.get(key):
+            info=Path(result[key]).stat()
+            stamps[key]=[info.st_size,info.st_mtime_ns]
+    return stamps
+
+def run(job):
+    folder=Path(job["output"])
+    folder.mkdir(parents=True,exist_ok=True)
+    cache=folder/"steps.json"
+    saved=json.loads(cache.read_text("utf8")) if cache.is_file() else {}
+    results={}
+    errors=0
+    for n in ordered(job["graph"]):
+        k=n["kind"]
+        rows=expand(n,join(n,results))
+        if k in PUBLISH and n["options"].get("Live") and len(rows)>1 and (not job.get("batch") or k=="tiktok"):
+            raise ValueError("Cần xác nhận đăng theo lô. TikTok chỉ đăng từng video.")
+        dest=results[n["id"]]=[]
+        for i,row in enumerate(rows):
+            if row is None:
+                event(key=f'{n["id"]}:{i}',step=NAMES[k],file="—",status="Bỏ qua")
+                dest.append(None)
+                continue
+            while (folder/".paused").exists():time.sleep(.2)
+            key=f'{n["id"]}:{i}'
+            label=Path(row.get("_src") or row.get("v") or row.get("s") or "—").name
+            info=dict(key=key,step=NAMES[k],file=label)
+            digest=fingerprint(n,row)
+            hit=saved.get(digest)
+            try:
+                stamps=output_stamps(hit) if hit is not None else {}
+                valid=hit is not None and stamps==saved.get("stamps:"+digest,stamps)
+            except OSError:valid=False
+            if valid and (job["skip"] or k in PUBLISH):
+                dest.append(hit)
+                event(**info,status="Đã xử lý",outputs=[hit[p] for p in ("v","s","a","p","txt") if hit.get(p) and hit[p]!=row.get(p) and k not in FILES])
+                continue
+            for attempt in range(1 if k in PUBLISH else 1+job["retry"]):
+                event(**info,status="Đang chạy" if not attempt else "Thử lại")
+                try:
+                    d=folder/(f"{len(results):02}-{k}-{i+1}-"+uid()[:5])
+                    d.mkdir()
+                    result=execute(n,row.copy(),d,job)
+                    outputs=[result[p] for p in ("v","s","a","p","txt") if result.get(p) and result.get(p)!=row.get(p) and k not in FILES]
+                    if any(not Path(path).stat().st_size for path in outputs):raise ValueError("Đầu ra trống.")
+                    saved[digest]=result
+                    saved["stamps:"+digest]=output_stamps(result)
+                    tmp=cache.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(saved),encoding="utf8")
+                    tmp.replace(cache)
+                    dest.append(result)
+                    try:
+                        if not any(d.iterdir()):d.rmdir()
+                    except OSError:pass
+                    event(**info,status="Hoàn tất",outputs=outputs)
+                    break
+                except Exception as exc:
+                    if attempt<job["retry"] and k not in PUBLISH:continue
+                    errors+=1
+                    event(**info,status="Lỗi",message=str(exc))
+                    if not job["keep"]:raise
+                    dest.append(None)
+    if errors:raise RuntimeError(f"{errors} bước lỗi.")
+
+def cli(source,target):
+    from tempfile import TemporaryDirectory
+    target.mkdir(exist_ok=True,parents=True)
+    video=target/(source.stem+"-auto.mp4")
+    words=target/(source.stem+"-auto.txt")
+    if video.exists() or words.exists():raise FileExistsError("Tệp đích đã tồn tại.")
+    with TemporaryDirectory(dir=target) as staging:
+        d=Path(staging)
+        ff("-i",source,"-c:v","libx264","-c:a","aac",d/video.name)
+        from subtitle_tracks import parse_srt
+        subs=caption(str(source),d,dict(model="base"))
+        (d/words.name).write_text("\n".join(line for _,_,line in parse_srt(Path(subs)))+"\n",encoding="utf8")
+        (d/video.name).rename(video)
+        try:(d/words.name).rename(words)
+        except OSError:
+            video.rename(d/video.name)
+            raise
+
+if __name__=="__main__" and len(sys.argv)==3:
+    cli(Path(sys.argv[1]),Path(sys.argv[2]))
+elif __name__=="__main__":
+    try:
+        run(json.loads(sys.stdin.buffer.read()))
+        event(done=True)
+    except Exception as error:
+        event(error=str(error))
+        sys.exit(1)

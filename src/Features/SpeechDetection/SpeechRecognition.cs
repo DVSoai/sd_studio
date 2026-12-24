@@ -12,7 +12,6 @@ internal sealed class SpeechRecognition {
     internal int Segments;
     internal string Detected;
     internal double Probability=-1;
-    internal int Width=54;
     internal static int LineWidth {
         get {
             int value;
@@ -44,10 +43,9 @@ internal sealed class SpeechRecognition {
                 AiTranslationRouting.Translate(rows,TranslationRoutes,LanguageTo,LanguageToName,token,TranslationStatus);
             string plain=translated?string.Join("\r\n",rows.Select((x,i)=>originals[i]+"\r\n    → "+x.Text)):SpeechCue.Format(rows,false);
             bool subtitle=Path.GetExtension(Target).Equals(".srt",StringComparison.OrdinalIgnoreCase);
-            if(subtitle)
-                foreach(var cue in rows)cue.Text=SubtitleProcessing.Wrap(cue.Text,Width);
+            // Standalone STT keeps native segments. Subtitle editing owns display wrapping.
             string result=Path.Combine(scratch,"publish"+Path.GetExtension(Target));
-            File.WriteAllText(result,subtitle?SpeechCue.Format(rows,true):plain,new UTF8Encoding(true));
+            File.WriteAllText(result,subtitle?SpeechCue.Format(rows,true)+"\r\n":plain,new UTF8Encoding(true));
             token.ThrowIfCancellationRequested();File.Move(result,Target);
             return plain;
         } finally {try{Directory.Delete(scratch,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

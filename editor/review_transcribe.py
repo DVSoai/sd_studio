@@ -127,7 +127,7 @@ def stamp(ms):
     return f"{hours:02}:{minutes:02}:{seconds:02},{ms:03}"
 
 
-def export_stt(ai, source, output, language):
+def export_stt(ai, source, output, language, precise=False):
     """STT uses Faster-Whisper's native segments and adaptive seek across windows."""
     import tempfile
     import types
@@ -145,7 +145,8 @@ def export_stt(ai, source, output, language):
 
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         raw = Path(scratch) / "audio.f32"
-        subprocess.run(["ffmpeg.exe", "-nostdin", "-v", "error", "-i", str(source),
+        filters = ["-af","aresample=16000:async=1:first_pts=0"] if precise else []
+        subprocess.run(["ffmpeg.exe", "-nostdin", "-v", "error", "-i", str(source), *filters,
                         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
                         "-f", "f32le", str(raw)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if raw.stat().st_size < 4:
@@ -156,8 +157,14 @@ def export_stt(ai, source, output, language):
             model.hf_tokenizer = model.hf_tokenizer.compile()
         audio = np.memmap(raw, dtype="<f4", mode="r")
         try:
-            segments, info = model.transcribe(audio, language=language or None,
-                                              beam_size=5, vad_filter=False)
+            if precise:
+                sys.path.insert(0,str(Path(__file__).resolve().parent))
+                sys.path.append(str(ai / "voice-runtime" / "Lib" / "site-packages"))
+                from subtitle_timing import captions
+                segments, info = captions(model, audio, language)
+            else:
+                segments, info = model.transcribe(audio, language=language or None,
+                                                  beam_size=5, vad_filter=False)
             print("language", info.language, info.language_probability, flush=True)
             count = 0
             with output.open("x", encoding="utf-8") as stream:
@@ -190,8 +197,8 @@ def export_speech(ai, source, output, language):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "--stt":
-            export_stt(*map(Path, sys.argv[2:5]), sys.argv[5])
+        if sys.argv[1] in ("--stt","--captions"):
+            export_stt(*map(Path, sys.argv[2:5]), sys.argv[5], sys.argv[1]=="--captions")
         elif sys.argv[1] == "--srt":
             ai, source, output = map(Path, sys.argv[2:5])
             export_speech(ai, source, output, sys.argv[5])

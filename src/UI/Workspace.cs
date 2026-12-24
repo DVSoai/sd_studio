@@ -57,15 +57,13 @@ partial class StudioClone {
         body=new Panel{BackColor=Canvas,Visible=false};
         Controls.Add(body);
         body.BringToFront();
+        Disposed+=delegate{if(captionWork!=null)captionWork.Cancel();};
+        commands["Phụ đề"]=()=>ShowPage(null,"Phụ đề");
         commands["STT"]=()=>ShowPage(null,"STT");
         sttQueue.Changed+=()=>PublishQueue(sttQueue);
         commands["TTS"]=()=>ShowPage(null,"TTS");
         ttsQueue.Changed+=()=>PublishQueue(ttsQueue);
-        var pages=new System.Collections.Generic.Dictionary<string,Control>{
-
-            {"Auto",AutomationStudio()},{"Phụ đề",SubtitleStudio()}
-        };
-        foreach(var pair in pages)commands[pair.Key]=()=>ShowPage(pair.Value,pair.Key);
+        commands["Auto"]=()=>ShowPage(null,"Auto");
         commands["Edit Video"]=ShowVideoPage;
         commands["Tải video"]=()=>ShowPage(null,"Tải video");
         commands["Kho"]=()=>ShowMediaStudio(commands["Tải video"]);
@@ -105,12 +103,13 @@ partial class StudioClone {
         body.SetBounds(sidebarWidth,top,Math.Max(1,ClientSize.Width-sidebarWidth),Math.Max(1,ClientSize.Height-top));
     }
     void PublishView(){
-        workspace.Publish(new{page=selectedPage,mangaRoot=DownloadPreferences.MangaFolder,editor=videoEditor!=null,maximized=WindowState==FormWindowState.Maximized,
+        workspace.Publish(new{page=selectedPage,projectPath=videoEditor==null?null:videoEditor.ProjectPath,mangaRoot=DownloadPreferences.MangaFolder,editor=videoEditor!=null,maximized=WindowState==FormWindowState.Maximized,
             assistant=AssistantSource.Enabled});
     }
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="PostMessageW")]
     static extern bool PostWorkspaceMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     void WorkspaceCommand(string command) {
+        if(command.StartsWith("caption ")){CaptionCommand(command.Substring(8));return;}
         if(command.StartsWith("recognize ")){RecognitionCommand(command.Substring(10));return;}
         if(command.StartsWith("speech ")){SpeechCommand(command.Substring(7));return;}
         if(command.StartsWith("chat ")){ChatCommand(command.Substring(5));return;}
