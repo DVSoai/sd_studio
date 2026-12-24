@@ -8,7 +8,7 @@ partial class StudioClone {
         Toolbar=Color.FromArgb(37,46,61), Ink=Color.FromArgb(225,232,248), Muted=Color.FromArgb(153,170,199),
         Accent=Color.FromArgb(159,179,225);
     Panel body;
-    Control voiceView, currentPage;
+    Control currentPage;
     string selectedPage="Edit Video";
     int sidebarWidth=190;
     QtVideoSession workspace;
@@ -57,10 +57,13 @@ partial class StudioClone {
         body=new Panel{BackColor=Canvas,Visible=false};
         Controls.Add(body);
         body.BringToFront();
-        voiceView=VoicePage();
+        commands["STT"]=()=>ShowPage(null,"STT");
+        sttQueue.Changed+=()=>PublishQueue(sttQueue);
+        commands["TTS"]=()=>ShowPage(null,"TTS");
+        ttsQueue.Changed+=()=>PublishQueue(ttsQueue);
         var pages=new System.Collections.Generic.Dictionary<string,Control>{
 
-            {"Auto",AutomationStudio()},{"STT",SpeechToTextPage()},{"Phụ đề",SubtitleStudio()},{"TTS",voiceView}
+            {"Auto",AutomationStudio()},{"Phụ đề",SubtitleStudio()}
         };
         foreach(var pair in pages)commands[pair.Key]=()=>ShowPage(pair.Value,pair.Key);
         commands["Edit Video"]=ShowVideoPage;
@@ -81,6 +84,7 @@ partial class StudioClone {
         commands["AI MCP"]=()=>ChatCommand("open");
         Disposed+=delegate{StopChat();};
         AddSystemControls(tools,system);
+        commands["Thiết lập chung"]=()=>ShowSettingsStudio();
         AddPreferences(title,tools);
         foreach(var group in new[]{title,tools,system})
             foreach(Control control in group.Controls) {
@@ -107,6 +111,8 @@ partial class StudioClone {
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="PostMessageW")]
     static extern bool PostWorkspaceMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     void WorkspaceCommand(string command) {
+        if(command.StartsWith("recognize ")){RecognitionCommand(command.Substring(10));return;}
+        if(command.StartsWith("speech ")){SpeechCommand(command.Substring(7));return;}
         if(command.StartsWith("chat ")){ChatCommand(command.Substring(5));return;}
         if(command.StartsWith("settings-probe ")){ProbeAi(command.Substring(15));return;}
         if(command.StartsWith("resources ")){ResourceCommand(command.Substring(10));return;}
@@ -155,7 +161,7 @@ partial class StudioClone {
         if(view==null){body.Hide();PublishView();return;}
         body.SuspendLayout();
         try {
-            body.Padding=editing?Padding.Empty:view==voiceView?new Padding(13,0,13,13):new Padding(13);
+            body.Padding=editing?Padding.Empty:new Padding(13);
             if(view.Parent!=body)body.Controls.Add(view);
             view.Dock=DockStyle.Fill;
             body.Show();body.BringToFront();

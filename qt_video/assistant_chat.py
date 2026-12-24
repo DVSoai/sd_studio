@@ -110,6 +110,10 @@ class Chat(QDialog):
         self.scroll.setWidget(self.messages.owner)
         del self.messages.owner
         root.addWidget(self.scroll,1)
+        self.follow_end=True
+        bar=self.scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _,end:bar.setValue(end) if self.follow_end else None)
+        bar.valueChanged.connect(lambda pos:setattr(self,"follow_end",pos>=bar.maximum()-2))
         feedback=box(root,"session",pad=9)
         self.feedback=feedback.parentWidget()
         self.activity=text(feedback,"SD Studio đang xử lý…")
@@ -190,6 +194,7 @@ class Chat(QDialog):
         return b
 
     def bubble(self,value,user=False,setup=False):
+        self.follow_end=True
         line=box(self.messages,horizontal=True)
         if user:line.addStretch()
         card=box(line,"userBubble" if user else "aiBubble",pad=13)
@@ -209,7 +214,7 @@ class Chat(QDialog):
         if not user:line.addStretch()
         if self.messages.count()>100:self.messages.takeAt(0).widget().deleteLater()
         bar=self.scroll.verticalScrollBar()
-        QTimer.singleShot(30,bar,lambda:bar.setValue(bar.maximum()))
+        QTimer.singleShot(0,bar,lambda:bar.setValue(bar.maximum()) if self.follow_end else None)
 
     def configure(self):
         self.shell.open_settings(7)
@@ -303,6 +308,14 @@ class Chat(QDialog):
 
     def closeEvent(self,e):
         e.ignore()
-        if QMessageBox.question(self,"Đóng trợ lý AI","Bạn có muốn đóng và dừng chức năng AI MCP không?\nCác tác vụ do AI khởi tạo sẽ được yêu cầu dừng.",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+        confirm=QMessageBox(QMessageBox.Question,"Đóng trợ lý AI",
+            "Bạn có muốn đóng và dừng chức năng AI MCP không?\nCác tác vụ do AI khởi tạo sẽ được yêu cầu dừng.",
+            QMessageBox.Yes|QMessageBox.No,self)
+        confirm.setDefaultButton(QMessageBox.No)
+        confirm.setStyleSheet("QMessageBox{background:#101622} QMessageBox QLabel{color:#e4ebfc} QMessageBox QPushButton{background:#222f45;color:white;border:1px solid #42526e;border-radius:7px;padding:7px 14px}")
+        confirm.button(QMessageBox.Yes).setText("Đóng")
+        confirm.button(QMessageBox.No).setText("Hủy")
+        if confirm.exec()==QMessageBox.Yes:
             self.send("chat close")
             self.shutdown()
+        confirm.deleteLater()

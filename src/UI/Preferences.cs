@@ -20,10 +20,6 @@ partial class StudioClone {
     void AddPreferences(FlowLayoutPanel title,FlowLayoutPanel strip) {
         var appearance = ToolbarAction("Giao diện","configure",96);
         appearance.Click += delegate { ShowPaletteStudio(); };
-        var settings = ToolbarAction("Thiết lập chung","configure",121,Color.FromArgb(104,84,156));
-        settings.Click += delegate { ShowSettingsStudio(); };
-        strip.Controls.Add(settings);
-        strip.Controls.SetChildIndex(settings,1);
         title.Controls.Add(appearance);
         title.Controls.SetChildIndex(appearance,0);
         if (ReadPreference("appearance") == "contrast") ApplyContrast(this, true);
@@ -64,45 +60,4 @@ partial class StudioClone {
         foreach (Control child in control.Controls) ApplyContrast(child, enabled);
     }
 
-    string DefaultVoiceOutput {
-        get {
-            string result = ReadPreference("voice-output");
-            return Directory.Exists(result) ? result : "";
-        }
-    }
-
-    void ShowGeneralSettings() {
-        using (var dialog = new Form { Text = "Thiết lập chung", Width = 700, Height = 175,
-            StartPosition = FormStartPosition.CenterParent }) {
-            var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14) };
-            var path = new TextBox { Text = DefaultVoiceOutput, Width = 495,
-                AccessibleName = "Thư mục xuất giọng đọc mặc định" };
-            var browse = new WorkspaceButton { Text = "Chọn thư mục", AutoSize = true };
-            var save = new WorkspaceButton { Text = "Lưu", AutoSize = true };
-            browse.Click += delegate {
-                using (var picker = new FolderBrowserDialog { SelectedPath = path.Text }) {
-                    if (picker.ShowDialog(dialog) == DialogResult.OK) path.Text = picker.SelectedPath;
-                }
-            };
-            save.Click += delegate {
-                string output = path.Text.Trim();
-                if (output.Length > 0 && !Directory.Exists(output)) {
-                    MessageBox.Show(dialog, "Thư mục không tồn tại.");
-                    return;
-                }
-                try {
-                    LibraryPage.SaveFolder(Preference("voice-output"), output);
-                    dialog.Close();
-                } catch (Exception err) { MessageBox.Show(dialog, err.Message); }
-            };
-            panel.Controls.Add(new Label { Text = "Thư mục xuất giọng đọc mặc định", Width = 600 });
-            panel.Controls.Add(path);
-            panel.Controls.Add(browse);
-            panel.Controls.Add(save);
-            dialog.Controls.Add(panel);
-            dialog.ShowDialog(this);
-        }
-    }
 }
-
-

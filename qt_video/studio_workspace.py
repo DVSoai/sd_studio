@@ -604,7 +604,62 @@ class Workspace(QWidget):
         self.settings_index=int(index)
         send("settings-get")
 
+    def video_command(self,action,query):
+        v=self.video
+        if action in ("status","cards","episodes"):
+            def answer(value):
+                if getattr(self,"chat",None):
+                    self.chat.update_chat(dict(busy=False,message=value,log="Tải video"))
+            if self.stack.currentWidget()!=v:
+                answer("Hãy mở Tải video hoặc chọn nguồn trước.")
+                return
+            if action=="status":
+                downloading=v.queue_dialog and v.queue_dialog.running
+                answer(f"{v.source} · {v.page_label.text()}\nHàng đợi · {v.queue_button.count} / 5 bộ · "+
+                       ("Đang xử lý" if downloading else "Đang tải danh mục" if v.catalog_pending else "Sẵn sàng"))
+                return
+            if v.catalog_pending:
+                answer("Đang tải danh mục, hãy thử lại sau khi tải xong.")
+                return
+            cards=[v.grid.itemAt(i).widget() for i in range(v.grid.count())]
+            items=[card.series for card in cards if hasattr(card,"series") and card.isVisible()]
+            if not items:
+                answer("Trang hiện tại chưa có video.")
+            elif action=="cards":
+                answer(v.source+" · "+v.page_label.text()+"\n"+"\n".join(
+                    f"{i}. {str(item.get('title') or item.get('original') or 'Video')[:90]}" for i,item in enumerate(items,1)))
+            elif v.source in ("Douyin","BiliBili","Xiaohongshu","Links"):
+                answer("Nguồn này không có danh sách tập theo bộ.")
+            elif not query.isdigit() or not 1<=int(query)<=len(items):
+                answer(f"Chọn số từ 1 đến {len(items)} trên trang hiện tại.")
+            else:
+                answer("Đang lấy danh sách tập của phim số "+query+".")
+                v.show_episodes(items[int(query)-1])
+            return
+        if action in v.sources:
+            v.select_source(action)
+            return
+        if action=="search" and query:
+            v.apply_search(query)
+            return
+        handlers={"queue":v.show_queue,"links":v.show_links,"log":v.show_log,
+                  "favorites":v.show_favorites,"quality":v.show_download_settings,
+                  "search":v.dy_search if v.source=="Douyin" else v.search_now}
+        if action in handlers:
+            handlers[action]()
+
     def receive_state(self,state):
+        if "recognition" in state and hasattr(self,"recognition"):
+            self.recognition.receive(state["recognition"])
+            return
+        if "resourceState" in state and hasattr(self,"recognition") and "entries" in state["resourceState"]:
+            self.recognition.request("models")
+        if "speech" in state and hasattr(self,"speech"):
+            self.speech.receive(state["speech"])
+            return
+        if "videoCommand" in state:
+            self.video_command(state["videoCommand"],state.get("query",""))
+            return
         if "chat" in state:
             data=state["chat"]
             if data.get("open") and not getattr(self,"chat",None):
@@ -669,7 +724,15 @@ class Workspace(QWidget):
                 self.clones=VoiceLibrary(self,lambda:self.open_settings(1),lambda:send("settings-resources"))
                 self.stack.addWidget(self.clones)
             if self.stack.currentWidget()!=self.clones:self.clones.reload()
-        self.stack.setCurrentWidget(self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
+        if page=="STT" and not hasattr(self,"recognition"):
+            from stt_page import RecognitionPage
+            self.recognition=RecognitionPage(self,send,type(self.video.queue_button))
+            self.stack.addWidget(self.recognition)
+        if page=="TTS" and not hasattr(self,"speech"):
+            from tts_page import SpeechPage
+            self.speech=SpeechPage(self,send,type(self.video.queue_button))
+            self.stack.addWidget(self.speech)
+        self.stack.setCurrentWidget(self.recognition if page=="STT" else self.speech if page=="TTS" else self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
             self.projects if page=="Edit Video" and not self.editor else self.placeholder)
 
     def closeEvent(self,event):

@@ -116,32 +116,6 @@ partial class StudioClone {
             .GroupBy(item=>item.Key,StringComparer.Ordinal).Select(group=>group.First()).ToArray();
     }
 
-    bool ConfirmTtsEdgeUse(Form owner) {
-        const string key="tts-edge-accepted-2026-05-20";
-        if(ReadPreference(key)=="1")return true;
-        using(var dialog=StudioDialog("Điều khoản Edge TTS",540,345)) {
-            var group=SettingsStack();group.Padding=new Padding(16);dialog.Controls.Add(group);
-            SettingsAdd(group,SettingsText("Trước khi dùng Edge TTS",15,true));
-            var details=SettingsText("Edge TTS cần internet. Văn bản bạn nhập sẽ được gửi tới dịch vụ Microsoft Edge TTS để tạo âm thanh. Chỉ gửi nội dung bạn có quyền sử dụng; không dùng dịch vụ để vi phạm bản quyền, quấy rối, đe dọa hoặc thực hiện hành vi trái pháp luật. Dịch vụ có thể thay đổi hoặc gián đoạn.",9,false,true);
-            details.MaximumSize=new Size(480,0);SettingsAdd(group,details);
-            var note=TtsLinkedNotice("Liên kết dưới đây là điều khoản của trang edge-tts.com. SD Studio kết nối trực tiếp tới Microsoft Edge TTS bằng thư viện edge-tts; đây không phải trang điều khoản chính thức của Microsoft. Đọc điều khoản Edge TTS.",
-                new[]{"Đọc điều khoản Edge TTS."},new[]{"https://edge-tts.com/vi/terms/"});
-            note.MaximumSize=new Size(480,0);SettingsAdd(group,note);
-            var check=new SettingsCheck{Text="Tôi đã đọc và đồng ý với điều khoản Edge TTS.",Height=33,ForeColor=Ink};
-            SettingsAdd(group,check);
-            var actions=SettingsLine();
-            actions.FlowDirection=FlowDirection.RightToLeft;
-            var accept=SettingsButton("Đồng ý và tiếp tục",159,true);accept.DialogResult=DialogResult.OK;accept.Enabled=false;
-            var cancel=SettingsButton("Hủy",70);cancel.DialogResult=DialogResult.Cancel;
-            check.CheckedChanged+=delegate{accept.Enabled=check.Checked;};
-            actions.Controls.AddRange(new Control[]{accept,cancel});SettingsAdd(group,actions);
-            dialog.CancelButton=cancel;
-            if(dialog.ShowDialog(owner)!=DialogResult.OK||!check.Checked)return false;
-        }
-        LibraryPage.SaveFolder(Preference(key),"1");
-        return true;
-    }
-
     static KeyValuePair<string,string>[] VieNeuDubbingVoices(string locale) {
         var defaults=new[]{VoiceChoice("","Giọng mặc định của VieNeu")};
         if(locale!="vi")return defaults.Concat(new[]{VoiceChoice("__vieneu_preset__:Adam","Adam")}).ToArray();

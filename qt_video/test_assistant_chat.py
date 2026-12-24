@@ -39,6 +39,55 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(d.clear.isEnabled())
         self.assertIn("Dừng",d.logs.toPlainText())
 
+    def test_video_commands(self):
+        from studio_workspace import Workspace
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QGridLayout,QLabel
+        v=QWidget()
+        v.setAttribute(Qt.WA_DontShowOnScreen)
+        v.grid=QGridLayout(v)
+        v.catalog_pending=False
+        v.page_label=QLabel("Trang 1")
+        v.source="Huolong"
+        v.queue_button=SimpleNamespace(count=3)
+        v.queue_dialog=None
+        v.sources={"WeTV":True}
+        picked=[]
+        v.show_episodes=picked.append
+        v.select_source=picked.append
+        v.apply_search=picked.append
+        page=SimpleNamespace(video=v,chat=self.d,stack=SimpleNamespace(currentWidget=lambda:v))
+        for i in range(3):
+            card=QWidget()
+            card.series={"title":str(i)}
+            v.grid.addWidget(card,0,i)
+        v.show()
+        self.app.processEvents()
+        def execute(action,q=""):
+            Workspace.video_command(page,action,q)
+        execute("status")
+        self.assertIn("3 / 5",self.d.messages.itemAt(1).widget().findChildren(QLabel)[-1].text())
+        execute("cards")
+        execute("episodes","4")
+        self.assertFalse(picked)
+        execute("episodes","2")
+        self.assertEqual(picked,[{"title":"1"}])
+        v.catalog_pending=True
+        execute("episodes","1")
+        self.assertEqual(len(picked),1)
+        execute("WeTV")
+        execute("search","hoa")
+        self.assertEqual(picked[1:],["WeTV","hoa"])
+        v.close()
+
+    def test_chat_scroll(self):
+        for i in range(12):
+            self.d.bubble("Xem trạng thái ứng dụng "+str(i),i%2==0)
+        QTest.qWait(90)
+        bar=self.d.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(),0)
+        self.assertEqual(bar.value(),bar.maximum())
+
     def test_confirmation(self):
         d=self.d
         d.update_chat(dict(model="LM Studio",automatic=False))

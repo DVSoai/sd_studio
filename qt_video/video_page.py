@@ -148,6 +148,7 @@ class Query(QThread):
 
 
 class QueueButton(QPushButton):
+    unit = "bộ"
     def __init__(self):
         super().__init__()
         self.setFixedSize(133, 40)
@@ -165,7 +166,7 @@ class QueueButton(QPushButton):
 
     def set_count(self, count):
         self.count = count
-        self.setAccessibleName(f"Hàng đợi · {count} / 5 bộ")
+        self.setAccessibleName(f"Hàng đợi · {count} / 5 {self.unit}")
         self.update()
 
     def paintEvent(self, event):
@@ -194,7 +195,7 @@ class QueueButton(QPushButton):
         painter.drawLine(18, 4, 28, 4)
         font = self.font()
         for y, size, color, label in [(17, 12, "#f1f5ff", "Hàng đợi"),
-                                      (33, 11, "#9bbcd6", f"{self.count} / 5 bộ")]:
+                                      (33, 11, "#9bbcd6", f"{self.count} / 5 {self.unit}")]:
             font.setPixelSize(size)
             font.setBold(size == 12)
             painter.setFont(font)
@@ -1321,7 +1322,7 @@ class VideoPage(QWidget):
         super().showEvent(event)
         if not self.loaded_once:
             self.loaded_once = True
-            QTimer.singleShot(0, self.load)
+            QTimer.singleShot(0, lambda: self.load() if not self.catalog_serial else None)
         elif self.catalog_pending:
             self.loading_dialog.show_centered("Đang lấy danh sách video…")
 
@@ -1819,22 +1820,29 @@ class VideoPage(QWidget):
         query = name.text().strip()
         dialog.deleteLater()
         if accepted:
-            if self.source=="BiliBili":
-                if re.match(r"^(?:BV[\w]{10}|av\d+)(?:\?p=\d+)?$|^https?://(?:(?:www\.|m\.)?bilibili\.com/video/|b23\.tv/)",query):
-                    self.bili_resolve(query)
-                else:
-                    self.bili_open(query,scan=bool(re.match(r"https?://space\.bilibili\.com/",query)))
-                return
-            if self.open_direct_search(query):
-                return
-            self.query = query
-            if self.source in ("Huolong", "Hongguo"):
-                self.rebuild_filters()
-            if self.source in ("MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình"):
-                self.category,self.topic,self.topics=0,"",[]
-                self.rebuild_filters()
-            self.page = 1
-            self.load()
+            self.apply_search(query)
+
+    def apply_search(self,query):
+        if self.source=="Douyin":
+            self.query,self.page=query,1
+            self.dy_filter_items()
+            return
+        if self.source=="BiliBili":
+            if re.match(r"^(?:BV[\w]{10}|av\d+)(?:\?p=\d+)?$|^https?://(?:(?:www\.|m\.)?bilibili\.com/video/|b23\.tv/)",query):
+                self.bili_resolve(query)
+            else:
+                self.bili_open(query,scan=bool(re.match(r"https?://space\.bilibili\.com/",query)))
+            return
+        if self.open_direct_search(query):
+            return
+        self.query = query
+        if self.source in ("Huolong", "Hongguo"):
+            self.rebuild_filters()
+        if self.source in ("MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình"):
+            self.category,self.topic,self.topics=0,"",[]
+            self.rebuild_filters()
+        self.page = 1
+        self.load()
 
     @staticmethod
     def manju_link(url):

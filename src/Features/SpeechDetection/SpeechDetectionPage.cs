@@ -26,7 +26,7 @@ internal static class SpeechDetectionPage {
         Subtitle(source,target,language,PreferredModel,System.Threading.CancellationToken.None);
     }
 
-    internal static void Subtitle(string source,string target,string language,string variant,System.Threading.CancellationToken token,bool wrap=true) {
+    internal static void Subtitle(string source,string target,string language,string variant,System.Threading.CancellationToken token,bool wrap=true,Action<string> report=null) {
         if(language=="auto")language="";
         if(Array.IndexOf(LanguageCodes,language)<0)throw new ArgumentException("Ngôn ngữ STT chưa được hỗ trợ.");
         string root=SpeechProcess.ProjectRoot;
@@ -37,7 +37,7 @@ internal static class SpeechDetectionPage {
             throw new FileNotFoundException("Chưa có model Whisper "+variant+". Kiểm tra mục Tài nguyên.");
         SpeechProcess.Execute(Path.Combine(ai,@"runtime\python\python.exe"),
             new[]{"-I","-B","-X","utf8",worker,"--srt",ai,source,target,language},token,
-            info=>{info.EnvironmentVariables["RINACHI_WHISPER_DIR"]=directory;info.EnvironmentVariables["RINACHI_WHISPER_VARIANT"]=variant;});
+            info=>{info.EnvironmentVariables["RINACHI_WHISPER_DIR"]=directory;info.EnvironmentVariables["RINACHI_WHISPER_VARIANT"]=variant;if(report!=null)info.EnvironmentVariables["SD_STT_PROGRESS"]="1";},outputLine:report);
         if(wrap) {
             var rows=SpeechCue.Parse(File.ReadAllText(target));
             int width=SpeechRecognition.LineWidth;
@@ -46,15 +46,16 @@ internal static class SpeechDetectionPage {
             File.WriteAllText(target,SpeechCue.Format(rows,true),new UTF8Encoding(false));
         }
     }
-    internal static void Run(string source,string target,bool whisper=false) {
+    internal static void Run(string source,string target,bool whisper=false,System.Threading.CancellationToken token=default(System.Threading.CancellationToken)) {
         string ai=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"..\..\AI"));
         string python=Path.Combine(ai,@"runtime\python\python.exe");
         var info=new ProcessStartInfo(python,"-I -B \""+Path.Combine(ai,whisper?"whisper_transcribe.py":"detect_speech.py")+"\" \""+source+"\" \""+target+"\"") {
             UseShellExecute=false, CreateNoWindow=true, RedirectStandardError=true
         };
         if(whisper)info.EnvironmentVariables["RINACHI_WHISPER_DIR"]=ModelDirectory("base");
-        using(var process=Process.Start(info)) {
-            string error=process.StandardError.ReadToEnd();process.WaitForExit();
+        using(var process=Process.Start(info))
+        using(token.Register(()=>{try{process.Kill();}catch(InvalidOperationException){} })) {
+            string error=process.StandardError.ReadToEnd();process.WaitForExit();token.ThrowIfCancellationRequested();
             if(process.ExitCode!=0)throw new IOException(error.Trim());
         }
     }

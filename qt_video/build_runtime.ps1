@@ -11,6 +11,7 @@ $work=Join-Path $project 'bin/QtRuntimeBuild'
     --add-data ((Join-Path $project 'editor/vieneu_voice_catalog.json')+';.') `
     --add-data ((Join-Path $project 'editor/review_context_catalog.json')+';.') `
     --icon (Join-Path $project 'assets/app-icon.ico') `
+    --add-data ((Join-Path $project 'assets/studio/desktop/features/tts/assets/audio-ready.png')+';action-icons') `
     --add-data ((Join-Path $project 'assets/app-icon.ico')+';.') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/download/assets/platforms')+';platform-icons') `
     --add-data ((Join-Path $project 'assets/platform-icons')+';platform-icons') `

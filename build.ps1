@@ -31,7 +31,7 @@ if($Configuration -eq 'Release'){
 if(Test-Path -LiteralPath $qtSource){
     $qtTarget=Join-Path $out 'qt_video'
     [IO.Directory]::CreateDirectory($qtTarget)|Out-Null
-    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
+    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','tts_page.py','stt_page.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
     }
 }
@@ -55,6 +55,7 @@ $originalActionIcons=Join-Path $PSScriptRoot 'assets/studio/desktop/assets/icons
 if(Test-Path -LiteralPath $originalActionIcons){
     $actionTarget=Join-Path $out 'action-icons'
     [IO.Directory]::CreateDirectory($actionTarget)|Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'assets/studio/desktop/features/tts/assets/audio-ready.png') $actionTarget -Force
     Copy-Item "$originalActionIcons/*" -Destination $actionTarget -Recurse -Force
 }
 $plugin=Join-Path $out 'VideoPlugins/WeTV/yt_dlp_plugins/extractor'

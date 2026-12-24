@@ -68,7 +68,12 @@ def transcribe(ai, job):
             mel = np.ascontiguousarray(extractor(padded)[None, :, :3000], dtype=np.float32)
             features = model.encode(ctranslate2.StorageView.from_array(mel))
             language = job["language"]
-            language_token = f"<|{language}|>" if language else model.detect_language(features)[0][0][0]
+            if language:
+                language_token = f"<|{language}|>"
+            else:
+                language_token, probability = model.detect_language(features)[0][0]
+                if job.get("report"):
+                    print("language", language_token[2:-2], float(probability), flush=True)
             tokens = ["<|startoftranscript|>", language_token, "<|transcribe|>"]
             if not timestamps:
                 tokens.append("<|notimestamps|>")
@@ -84,6 +89,8 @@ def transcribe(ai, job):
                     last = min(clip["start"] + clip["duration"], start + round(end / clip["speed"]))
                     if last > first:
                         rows.append((first, last, text))
+                        if job.get("report"):
+                            print(f"[{stamp(first)} – {stamp(last)}] {text}".replace(",", ".", 2), flush=True)
             else:
                 words = tokenizer.decode(ids, skip_special_tokens=True).strip()
                 if words:
@@ -126,7 +133,7 @@ def export_speech(ai, source, output, language):
                            "default=noprint_wrappers=1:nokey=1", str(source)], stdin=subprocess.DEVNULL,
                           capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
     duration = round(float(info.stdout.strip()) * 1000)
-    job = {"ffmpeg": ffmpeg, "language": language, "timestamps": True,
+    job = {"ffmpeg": ffmpeg, "language": language, "timestamps": True, "report": os.getenv("SD_STT_PROGRESS") == "1",
            "clips": [{"path": str(source), "trim": 0, "start": 0, "duration": duration, "speed": 1}]}
     rows = transcribe(ai, job)
     text = "\n\n".join(f"{i}\n{stamp(begin)} --> {stamp(end)}\n{line}" for i, (begin, end, line) in enumerate(rows, 1))

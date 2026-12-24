@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -221,7 +222,27 @@ internal sealed class AssistantSource {
 
 internal sealed class AssistantReply {
     internal string Text, Action;
-    internal static readonly string[] Actions={"open-auto","open-download","open-library","open-editor"};
+    internal static readonly Dictionary<string,string> Pages=new Dictionary<string,string>{
+        {"open-auto","Auto"},{"open-download","Tải video"},{"open-editor","Edit Video"},
+        {"open-tts","TTS"},{"open-stt","STT"},{"open-subtitles","Phụ đề"},{"open-comic","Dịch truyện"},
+        {"open-manga","Tải manga"},{"open-manga-library","Kho manga"},{"open-voices","Giọng clone"}
+    };
+    internal static readonly string[] Settings={"Cấu hình AI","Lồng tiếng","Dịch truyện","Review phim","Giọng đọc","Phụ đề","Tải xuống","AI MCP"};
+    internal static readonly string[] Sources={"Hongguo","Huolong","MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình","Douyin","BiliBili","Xiaohongshu"};
+    internal static readonly Dictionary<string,string> Labels=BuildLabels();
+    static Dictionary<string,string> BuildLabels() {
+        var items=new Dictionary<string,string>(Pages){
+            {"open-library","Kho video"},{"audio-library","Kho âm thanh"},{"image-library","Kho ảnh"},
+            {"subtitle-library","Kho phụ đề"},{"settings","Thiết lập chung"},{"resources","Trung tâm tài nguyên"},
+            {"video-queue","Hàng đợi"},{"video-links","Tải qua link"},{"video-log","Nhật ký tải video"},
+            {"video-favorites","Theo dõi phim"},{"video-search","Tìm kiếm video"},{"video-quality","Cấu hình tải video"},
+            {"video-status","Trạng thái tải video"},{"video-cards","Danh sách phim"},
+            {"app-state","Trạng thái ứng dụng"},{"project-info","Thông tin dự án"},{"library-list","Danh sách video trong kho"}
+        };
+        for(int i=0;i<Settings.Length;i++)items.Add("settings-"+i,"Thiết lập "+Settings[i]);
+        foreach(string name in Sources)items.Add("source-"+name.Replace(" ","-"),name);
+        return items;
+    }
     internal static AssistantReply Parse(string raw) {
         string text=raw.Trim();
         if(text.StartsWith("```",StringComparison.Ordinal) && text.EndsWith("```",StringComparison.Ordinal)) {
@@ -235,7 +256,7 @@ internal sealed class AssistantReply {
             decoded.TryGetValue("reply",out answer);
             decoded.TryGetValue("action",out action);
             string id=action as string;
-            if(!Actions.Contains(id))id=null;
+            if(id==null||!Labels.ContainsKey(id))id=null;
             string message=answer as string;
             if(string.IsNullOrWhiteSpace(message))
                 message=id==null?raw:"Đã nhận yêu cầu.";
@@ -246,8 +267,8 @@ internal sealed class AssistantReply {
     internal static string BuildPrompt(IEnumerable<string> history,string prompt,bool allowActions) {
         return "Bạn là trợ lý chỉnh video SD Studio. Trả lời bằng tiếng Việt, hỏi khi thiếu thông tin. "+
             "Chỉ trả một đối tượng JSON với hai khóa chuỗi reply, action. "+
-            (allowActions?"action có thể trống hoặc là open-auto (mở Auto), open-download (mở Tải video), "+
-            "open-library (mở Kho video), open-editor (mở Edit Video). ":"Đặt action là chuỗi trống. ")+
+            (allowActions?"Chỉ đặt action khi người dùng yêu cầu trực tiếp. Chọn mã trong danh sách sau hoặc để trống. "+
+            string.Join(", ",Labels.Select(pair=>pair.Key+" ("+pair.Value+")"))+". ":"Đặt action là chuỗi trống. ")+
             "Không khẳng định đã tải, chỉnh hay xuất tệp. Các thao tác đó thực hiện trong cửa sổ tương ứng.\n"+
             "Hội thoại gần đây:\n"+string.Join("\n",history)+"\nYêu cầu mới:\n"+prompt;
     }
