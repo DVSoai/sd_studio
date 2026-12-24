@@ -91,6 +91,17 @@ async def read_page(image, runtime, detector_model, ocr_model, size=1536, direct
 
 if __name__ == "__main__":
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TORCH_FORCE_WEIGHTS_ONLY_LOAD="1")
+    if len(sys.argv)==8:
+        import json
+        image,runtime,detector,ocr=(Path(arg).resolve() for arg in sys.argv[1:5])
+        configure_runtime(runtime)
+        rows,_=asyncio.run(detect_text(read_image(image),detector,ocr,int(sys.argv[5]),sys.argv[6]))
+        lines=[]
+        for r in rows:
+            x,y,right,bottom=map(int,r.xyxy)
+            lines.append(dict(text=r.text.strip(),words=[dict(x=x,y=y,w=right-x,h=bottom-y)]))
+        Path(sys.argv[7]).write_text(json.dumps(lines,ensure_ascii=False),"utf8")
+        sys.exit(0)
     print(asyncio.run(read_page(*(Path(arg).resolve() for arg in sys.argv[1:5]),
                                 int(sys.argv[5]) if len(sys.argv)>5 else 1536,
                                 sys.argv[6] if len(sys.argv)>6 else "rtl")))

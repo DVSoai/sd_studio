@@ -59,19 +59,27 @@ partial class StudioClone {
         body.BringToFront();
         voiceView=VoicePage();
         var pages=new System.Collections.Generic.Dictionary<string,Control>{
-            {"Dịch truyện",BuildProjectsView(true)},{"Tải manga",BuildMangaWorkspace()},
+
             {"Auto",AutomationStudio()},{"STT",SpeechToTextPage()},{"Phụ đề",SubtitleStudio()},{"TTS",voiceView}
         };
         foreach(var pair in pages)commands[pair.Key]=()=>ShowPage(pair.Value,pair.Key);
         commands["Edit Video"]=ShowVideoPage;
         commands["Tải video"]=()=>ShowPage(null,"Tải video");
         commands["Kho"]=()=>ShowMediaStudio(commands["Tải video"]);
-        commands["Kho manga"]=()=>{commands["Tải manga"]();ShowMangaLibrary();};
+        for(int i=0;i<LibraryLabels.Length;i++){
+            int kind=i;
+            commands["Kho "+LibraryLabels[i].ToLowerInvariant()]=()=>ShowMediaStudio(commands["Tải video"],kind);
+        }
+        commands["Dịch truyện"]=()=>ShowPage(null,"Dịch truyện");
+        commands["Giọng clone"]=()=>ShowPage(null,"Giọng clone");
+        commands["Tải manga"]=()=>ShowPage(null,"Tải manga");
+        commands["Kho manga"]=()=>ShowPage(null,"Kho manga");
         // Retain the existing command handlers for the tools outside the Qt workspace.
         var title=new FlowLayoutPanel();
         var tools=new FlowLayoutPanel();
         var system=new FlowLayoutPanel();
-        ConfigureAssistant(title,label=>commands[label](),commands["Kho"]);
+        commands["AI MCP"]=()=>ChatCommand("open");
+        Disposed+=delegate{StopChat();};
         AddSystemControls(tools,system);
         AddPreferences(title,tools);
         foreach(var group in new[]{title,tools,system})
@@ -93,13 +101,31 @@ partial class StudioClone {
         body.SetBounds(sidebarWidth,top,Math.Max(1,ClientSize.Width-sidebarWidth),Math.Max(1,ClientSize.Height-top));
     }
     void PublishView(){
-        workspace.Publish(new{page=selectedPage,editor=videoEditor!=null,maximized=WindowState==FormWindowState.Maximized,
-            assistant=assistantButton!=null && assistantButton.Enabled});
+        workspace.Publish(new{page=selectedPage,mangaRoot=DownloadPreferences.MangaFolder,editor=videoEditor!=null,maximized=WindowState==FormWindowState.Maximized,
+            assistant=AssistantSource.Enabled});
     }
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="PostMessageW")]
     static extern bool PostWorkspaceMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     void WorkspaceCommand(string command) {
+        if(command.StartsWith("chat ")){ChatCommand(command.Substring(5));return;}
+        if(command.StartsWith("settings-probe ")){ProbeAi(command.Substring(15));return;}
+        if(command.StartsWith("resources ")){ResourceCommand(command.Substring(10));return;}
+        if(command=="settings-resources"||command=="settings-comic-resources"){
+            ShowResourceStudio(this,false,command=="settings-comic-resources"?1:-1);
+            return;
+        }
+        if(command=="settings-get" || command.StartsWith("settings-save ") || command.StartsWith("settings-web ")){
+            QtPreferencesCommand(command);return;
+        }
         try{
+            if(command.StartsWith("manga-edit ")||command.StartsWith("manga-resume ")){
+                var path=System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(command.Substring(command.IndexOf(' ')+1)));
+                var chapter=Array.Find(OfflineChapter.Scan(DownloadPreferences.MangaFolder),c=>String.Equals(c.DirectoryPath,path,StringComparison.OrdinalIgnoreCase));
+                if(chapter==null)throw new IOException("Không tìm thấy chương trong thư viện.");
+                if(command.StartsWith("manga-edit "))ImportChapter(chapter);
+                else ResumeChapter(chapter);
+                return;
+            }
             Action action;
             if(commands.TryGetValue(command,out action)){action();PublishView();return;}
             switch(command){

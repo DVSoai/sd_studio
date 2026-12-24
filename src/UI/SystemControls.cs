@@ -60,34 +60,4 @@ partial class StudioClone {
             command.AutoSize=false;command.Size=new Size(169,36);command.TextAlign=ContentAlignment.MiddleLeft;
         }
     }
-
-    void ShowResources() {
-        string models = ModelsDirectory;
-        string whisper = Path.Combine(models, "whisper-base", "model.bin");
-        using (var dialog = new Form { Text = "Trung tâm tài nguyên", Size = new Size(760, 290),
-            StartPosition = FormStartPosition.CenterParent }) {
-            var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-                Padding = new Padding(18), BackColor = PanelColor, WrapContents = false };
-            foreach (var item in new[] {
-                new { Name = "Silero VAD v6", Path = Path.Combine(models, "silero_vad_v6.onnx") },
-                new { Name = "Whisper Base", Path = whisper }
-            }) {
-                long bytes = 0;
-                try { using (var file = File.OpenRead(item.Path)) bytes = file.Length; }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-                string state = bytes > 0
-                    ? string.Format("Sẵn có · {0:0.00} MiB", bytes / 1048576.0) : "Chưa có model đọc được";
-                layout.Controls.Add(Caption(item.Name + " · " + state, 11, true));
-                layout.Controls.Add(Caption(item.Path, 8, false));
-            }
-            dialog.Controls.Add(layout);
-            dialog.ShowDialog(this);
-        }
-    }
 }
-
-
-
-
-

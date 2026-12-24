@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -31,13 +31,12 @@ internal sealed class AssistantSource {
     internal static AssistantSource Current {
         get{
             var saved=Find(StudioClone.ReadPreference("assistant-source"));
-            return saved??FirstConfigured(StudioClone.ActiveOnlineAiOrder().Select(Find),source=>source.ChatReady);
+            if(saved!=null && !saved.Web && saved.ChatReady)return saved;
+            return StudioClone.ActiveOnlineAiOrder().Concat(StudioClone.ActiveLocalAiOrder())
+                .Select(Find).Concat(Options).FirstOrDefault(source=>source!=null && !source.Web && source.ChatReady);
         }
     }
     internal static AssistantSource Find(string id) {return Options.FirstOrDefault(source=>source.Id==id);}
-    internal static AssistantSource FirstConfigured(IEnumerable<AssistantSource> order,Func<AssistantSource,bool> configured) {
-        return order.FirstOrDefault(source=>source!=null&&configured(source))??Options.First(configured);
-    }
     internal static AssistantSource Gemini {get{return Options.Single(source=>source.Id=="gemini");}}
     internal bool Web {get{return Protocol=="web";}}
     internal bool Local {get{return Id=="lmstudio" || Id=="ollama";}}
@@ -97,8 +96,8 @@ internal sealed class AssistantSource {
     }
 
     internal string ReplyToAssistant(string prompt,CancellationToken cancellation) {
-        if(!ChatReady)throw new InvalidOperationException("Mở Cấu hình AI để kiểm tra kết nối và chọn model chat cho "+Name+".");
-        return Web?AiWebSession.Reply(this,prompt,cancellation):Reply(prompt,cancellation);
+        if(Web||!ChatReady)throw new InvalidOperationException("Mở Cấu hình AI để kiểm tra kết nối và chọn model chat cho "+Name+".");
+        return Reply(prompt,cancellation);
     }
 
     internal static string[] ListModels(string protocol,string url,string key,CancellationToken cancellation) {
@@ -149,20 +148,23 @@ internal sealed class AssistantSource {
         } else if(key.Length>0)request.Headers[HttpRequestHeader.Authorization]="Bearer "+key;
     }
 
-    internal static string Request(string protocol,string url,string model,string key,string prompt,CancellationToken cancellation) {
+    internal static string Request(string protocol,string url,string model,string key,string prompt,CancellationToken cancellation,string instruction=null) {
         var serializer=new JavaScriptSerializer{MaxJsonLength=1024*1024};
         string target=url.TrimEnd('/');
         object payload;
         if(protocol=="gemini") {
+            if(instruction!=null)prompt=instruction+"\n"+prompt;
             if(model.StartsWith("models/",StringComparison.Ordinal))model=model.Substring(7);
             target+="/"+Uri.EscapeDataString(model)+":generateContent";
             payload=new {contents=new[]{new{role="user",parts=new[]{new{text=prompt}}}},
                 generationConfig=new{responseMimeType="application/json"}};
         } else if(protocol=="claude") {
+            if(instruction!=null)prompt=instruction+"\n"+prompt;
             payload=new{model=model,max_tokens=1536,messages=new[]{new{role="user",content=prompt}}};
         } else {
             if(!target.EndsWith("/chat/completions",StringComparison.Ordinal))target+="/chat/completions";
-            payload=new{model=model,messages=new[]{new{role="user",content=prompt}},stream=false};
+            if(instruction==null)payload=new{model=model,messages=new[]{new{role="user",content=prompt}},stream=false};
+            else payload=new{model=model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}};
         }
         var request=(HttpWebRequest)WebRequest.Create(ValidateUrl(target));
         request.AllowAutoRedirect=false;
@@ -229,16 +231,20 @@ internal sealed class AssistantReply {
         try {
             var decoded=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(text);
             object answer,action;
-            if(decoded==null || !decoded.TryGetValue("reply",out answer) || !(answer is string))
-                return new AssistantReply{Text=raw};
+            if(decoded==null)return new AssistantReply{Text=raw};
+            decoded.TryGetValue("reply",out answer);
             decoded.TryGetValue("action",out action);
             string id=action as string;
-            return new AssistantReply{Text=(string)answer,Action=Actions.Contains(id)?id:null};
+            if(!Actions.Contains(id))id=null;
+            string message=answer as string;
+            if(string.IsNullOrWhiteSpace(message))
+                message=id==null?raw:"Đã nhận yêu cầu.";
+            return new AssistantReply{Text=message,Action=id};
         } catch(ArgumentException) {return new AssistantReply{Text=raw};}
           catch(InvalidOperationException) {return new AssistantReply{Text=raw};}
     }
     internal static string BuildPrompt(IEnumerable<string> history,string prompt,bool allowActions) {
-        return "Bạn là trợ lý chỉnh video Rinachi. Trả lời bằng tiếng Việt, hỏi khi thiếu thông tin. "+
+        return "Bạn là trợ lý chỉnh video SD Studio. Trả lời bằng tiếng Việt, hỏi khi thiếu thông tin. "+
             "Chỉ trả một đối tượng JSON với hai khóa chuỗi reply, action. "+
             (allowActions?"action có thể trống hoặc là open-auto (mở Auto), open-download (mở Tải video), "+
             "open-library (mở Kho video), open-editor (mở Edit Video). ":"Đặt action là chuỗi trống. ")+

@@ -56,7 +56,7 @@ async function scan(t,tag,limit,skip){
       const j=await r.json().catch(()=>null);
       if(!j)return;
       for(const a of j.aweme_list||[j.aweme_detail]){
-        if(type==='user'&&a?.author?.sec_uid&&a.author.sec_uid!==t.uid)continue;
+        if(type==='user'&&(a?.author?.sec_uid||u.searchParams.get('sec_user_id'))!==t.uid)continue;
         if(!a?.video||!(a.duration||a.video.duration)||a.is_ads||a.images?.length||!/^\d{10,22}$/.test(a.aweme_id)||t.id&&t.id!==a.aweme_id)continue;
         if(!list.has(a.aweme_id))changed=Date.now();
         list.set(a.aweme_id,a);
@@ -96,13 +96,14 @@ async function scan(t,tag,limit,skip){
       }
     }
     const end=Date.now()+26000;
-    let scroll=0, retried=false;
+    let scroll=0, retried=false,visible=false;
     let lastCheck=0,usedShare=false;
     while(Date.now()<end){
       await p.waitForTimeout(200);
       if(t.type==='user'&&Date.now()-lastCheck>900){
         lastCheck=Date.now();
         for(const post of await visiblePosts(p,t.uid)){
+          visible=true;
           if(!list.has(post.aweme_id)){list.set(post.aweme_id,post);changed=Date.now()}
         }
         if(!list.size&&!usedShare&&Date.now()>end-14500){
@@ -124,7 +125,7 @@ async function scan(t,tag,limit,skip){
       }
       if(list.size>=skip+limit||list.size&&t.type==='video')break;
       if(list.size&&Date.now()-changed>1300){
-        if(!more||scroll++>=5)break;
+        if((!more&&(!visible||scroll>=1))||scroll++>=5)break;
         await p.mouse.move(720,660);
         await p.mouse.wheel(0,2200);
         changed=Date.now();

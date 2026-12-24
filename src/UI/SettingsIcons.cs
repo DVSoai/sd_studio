@@ -186,45 +186,9 @@ internal sealed class SettingsCheck : CheckBox {
     }
 }
 
-internal sealed class SettingsNavButton : Button {
-    internal int IconIndex;
-    internal string Description;
-    internal Color Badge;
-    internal bool Active;
-    bool hover;
-    readonly Font titleFont=new Font("Segoe UI",9,FontStyle.Bold);
-    readonly Font detailFont=new Font("Segoe UI",8);
-
-    internal SettingsNavButton() {
-        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-        Cursor=Cursors.Hand;
-    }
-
-    protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
-    protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
-    protected override void OnGotFocus(EventArgs e){Invalidate();base.OnGotFocus(e);}
-    protected override void OnLostFocus(EventArgs e){Invalidate();base.OnLostFocus(e);}
-    protected override void OnPaint(PaintEventArgs e) {
-        e.Graphics.Clear(Parent.BackColor);
-        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        if(Active || hover || Focused) {
-            using(var path=StudioShapes.Round(new Rectangle(1,1,Width-3,Height-3),10))
-            using(var fill=new SolidBrush(Active?Color.FromArgb(39,53,76):Color.FromArgb(30,39,53)))
-            using(var pen=new Pen(Active||Focused?Color.FromArgb(91,121,170):Color.FromArgb(58,70,90))) {
-                e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);
-            }
-        }
-        SettingsIcons.Draw(e.Graphics,new Rectangle(11,(Height-28)/2,28,28),IconIndex,Badge);
-        var flags=TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
-        TextRenderer.DrawText(e.Graphics,Text,titleFont,new Rectangle(49,10,Width-53,23),Color.FromArgb(230,236,251),flags);
-        TextRenderer.DrawText(e.Graphics,Description,detailFont,new Rectangle(49,33,Width-53,18),Color.FromArgb(150,167,192),flags);
-    }
-    protected override void Dispose(bool disposing){if(disposing){titleFont.Dispose();detailFont.Dispose();}base.Dispose(disposing);}
-}
-
 internal sealed class SettingsDropDown : ComboBox {
     internal string Placeholder="";
-    internal Func<int,bool> ItemAvailable;
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern IntPtr GetWindowDC(IntPtr window);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -276,17 +240,6 @@ internal sealed class SettingsDropDown : ComboBox {
             using(var arrow=new Pen(color,1.2f))graphics.DrawLines(arrow,new[]{new Point(x-3,y-2),new Point(x,y+1),new Point(x+3,y-2)});
         }} finally {if(own)ReleaseDC(Handle,dc);}
     }
-    protected override void OnKeyDown(KeyEventArgs e) {
-        if(ItemAvailable!=null&&!DroppedDown&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)) {
-            int step=e.KeyCode==Keys.Up?-1:1;
-            int first=SelectedIndex<0&&step<0?Items.Count-1:SelectedIndex+step;
-            for(int index=first;index>=0&&index<Items.Count;index+=step)
-                if(ItemAvailable(index)){SelectedIndex=index;break;}
-            e.SuppressKeyPress=true;
-            return;
-        }
-        base.OnKeyDown(e);
-    }
 }
 
 internal sealed class SettingsTextBox : TextBox {
@@ -334,27 +287,3 @@ internal sealed class SettingsEditSurface : Panel {
     }
 }
 
-internal sealed class SettingsStatus : Control {
-    bool changed;
-
-    internal SettingsStatus() {
-        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-        Font=new Font("Segoe UI",8.5f,FontStyle.Bold);AccessibleRole=AccessibleRole.StatusBar;
-    }
-
-    internal void SetChanged(bool value) {
-        changed=value;Text=value?"Có thay đổi chưa lưu":"Đã lưu thiết lập";
-        Size=new Size(TextRenderer.MeasureText(Text,Font).Width+19,25);Invalidate();
-    }
-
-    protected override void OnPaint(PaintEventArgs e) {
-        e.Graphics.Clear(Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var shape=StudioShapes.Round(new Rectangle(1,1,Width-3,Height-3),7))
-        using(var fill=new SolidBrush(changed?Color.FromArgb(53,43,33):Color.FromArgb(26,49,45)))
-        using(var pen=new Pen(changed?Color.FromArgb(127,95,52):Color.FromArgb(51,94,82))) {
-            e.Graphics.FillPath(fill,shape);e.Graphics.DrawPath(pen,shape);
-        }
-        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,changed?Color.FromArgb(229,185,126):Color.FromArgb(130,216,189),
-            TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
-    }
-}

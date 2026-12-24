@@ -1,0 +1,32 @@
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import threading,subprocess,os
+subprocess.run([os.environ['WINDIR']+r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo',r'/out:bin\WebSim.exe',r'tools\AIWeb\WebSim.cs'],check=True)
+events=[]
+profiles=[]
+class Handler(BaseHTTPRequestHandler):
+ def log_message(self,*args):pass
+ def do_GET(self):
+  if self.path.startswith('/report'):
+   events.append(self.path.split('?')[1]);body=b'ok'
+  elif self.path=='/id':
+   profiles.append(1);body=str(len(profiles)).encode()
+  elif self.path=='/':
+   body=b'''<html><body><button data-testid="accounts-profile-button">Account</button>
+   <div contenteditable="true" id="prompt-textarea"></div>
+   <button data-testid="send-button">send</button>
+   <script>
+   let r=new XMLHttpRequest();if(!localStorage.id){r.open('GET','/id',false);r.send();localStorage.id=r.responseText}
+   if(localStorage.id==1)document.querySelector('button').dataset.testid='login-button';
+   document.querySelector('[data-testid=send-button]').onclick=()=>{
+   const p=document.querySelector('div').innerText.trim(),id=Number(localStorage.id)-1;
+   r.open('GET','/report?'+id+'-'+p,false);r.send();
+   if((id==1 && p=='two')||(id==2&&p=='three'))document.body.innerHTML+='<div role="alert">You have reached the message limit</div>';
+   else document.body.innerHTML+='<div data-message-author-role="assistant">'+p+'</div>';
+   }</script></body></html>'''
+  else:body=b''
+  self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers();self.wfile.write(body)
+server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+try:subprocess.run(['bin/WebSim.exe','http://127.0.0.1:'+str(server.server_port)+'/'],check=True,timeout=120)
+finally:print(events)
+assert events==['1-one','1-two','2-two','2-three','3-three','3-four']

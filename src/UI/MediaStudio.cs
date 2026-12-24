@@ -100,8 +100,9 @@ partial class StudioClone {
         return result.Values.ToList();
     }
 
-    void ShowMediaStudio(Action browseDownloads){
-        using(var dialog=new ShelfWindow()){
+    void ShowMediaStudio(Action browseDownloads,int initialKind=0,Action opened=null){
+        using(var dialog=new ShelfWindow(initialKind)){
+            if(opened!=null)dialog.Shown+=delegate{if(dialog.Visible)opened();};
             dialog.Icon=Icon;dialog.ShowDialog(this);
             if(dialog.Download){browseDownloads();return;}
             if(dialog.ProjectSource==null)return;
@@ -147,7 +148,7 @@ partial class StudioClone {
             var l=SettingsText(text,size,bold,!bold);l.AutoSize=false;l.Size=new Size(width,height);l.TextAlign=ContentAlignment.MiddleLeft;
             l.AutoEllipsis=true;l.UseMnemonic=false;l.Margin=new Padding(6,2,4,2);l.BackColor=Color.Transparent;return l;
         }
-        internal ShelfWindow(){
+        internal ShelfWindow(int initialKind=0){
             Text="Kho · SD Studio";Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterParent;
             Size=new Size(1320,810);MinimumSize=new Size(1000,640);BackColor=Color.FromArgb(23,29,39);ForeColor=Ink;
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12,8,12,8)};
@@ -217,7 +218,7 @@ partial class StudioClone {
             debounce.Tick+=delegate{debounce.Stop();ResetView();};
             search.TextChanged+=delegate{if(!loading){debounce.Stop();debounce.Start();}};
             order.SelectedIndexChanged+=delegate{page=0;Render();};
-            Shown+=delegate{Switch(0);};
+            Shown+=delegate{Switch(initialKind);};
             FormClosed+=delegate{revision++;debounce.Dispose();if(scan!=null)scan.Cancel();SetImage(art,null);};
         }
 

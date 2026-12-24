@@ -240,7 +240,7 @@ partial class StudioClone {
             cloneLanguage=ReadPreference("tts-clone-language");
             if(!TtsCloneLanguages(cloneModel).Contains(cloneLanguage))cloneLanguage=cloneModel=="chatterbox"?
                 "en":"vi";
-            activeProfile=ReadTtsVoiceProfiles().FirstOrDefault(profile=>profile.Id==profileId&&
+            activeProfile=ReadTtsVoiceProfiles().Concat(SharedVoiceProfiles(cloneModel,cloneLanguage)).FirstOrDefault(profile=>profile.Id==profileId&&
                 profile.Model==cloneModel&&profile.Language==cloneLanguage);
             cloneAudio=activeProfile==null?(profileId.Length==0?legacyAudio:""):activeProfile.Audio;
             foreach(string online in new[]{"capcut","edge"}) {

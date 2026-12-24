@@ -73,8 +73,9 @@ def synthesize_local(words, options, directory):
                 reference = preference("voiceover-reference")
         if reference and not Path(reference).is_file():
             raise FileNotFoundError("Không tìm thấy tệp giọng mẫu đã chọn.")
-        args = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("studio_tts.py"))]
-        payload = json.dumps(dict(engine=engine, text=words, target=str(target), voice=options.voice,
+        runtime = Path(__file__).resolve().parents[1]/"AI/voice-runtime/Scripts/python.exe"
+        args = [str(runtime) if engine=="vieneu" and runtime.exists() else sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("studio_tts.py"))]
+        payload = json.dumps(dict(engine=engine, text=words, target=str(target), voice="" if reference and engine=="vieneu" else options.voice,
                                   service=str(models), reference=reference), ensure_ascii=False)
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                HF_HOME=str(models / ".hf"), HF_HUB_CACHE=str(models / "hub"),

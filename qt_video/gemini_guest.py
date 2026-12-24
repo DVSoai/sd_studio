@@ -1,0 +1,123 @@
+"""Isolated Qt WebEngine guest for Gemini. Input is plain text, never a URL or script."""
+import json
+import sys
+import time
+from pathlib import Path
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtWidgets import QApplication
+from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
+from PySide6.QtWebEngineWidgets import QWebEngineView
+
+HOME="https://gemini.google.com/app"
+STATE=r"""(()=>{
+ if(location.origin!=='https://gemini.google.com')return {state:'wait'};
+ const visible=n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
+ const find=q=>[...document.querySelectorAll(q)].find(visible);
+ const error=[...document.querySelectorAll('[role=alert],[role=dialog],.error-message,.response-error,.mat-mdc-snack-bar-label,.session-expired,.conversation-limit')]
+   .filter(n=>visible(n)&&!n.closest('.user-query,model-response')&&!n.querySelector('.user-query,model-response')).map(n=>n.innerText).join(' ');
+ if(!navigator.onLine||/network error|connection lost|mất kết nối|lỗi mạng/i.test(error))return {state:'network'};
+ if(/verify you are human|security check|xác minh bạn là người/i.test(error))return {state:'verify'};
+ const busy=!!find('button.stop-button,button[aria-label="Stop response"],button[aria-label="Dừng câu trả lời"]');
+ const replies=document.querySelectorAll('model-response .markdown,model-response .response-content,.response-container message-content,.response-container .markdown');
+ const reply=replies.length?replies[replies.length-1].innerText.trim():'';
+ if(/quota (exceeded|exhausted)|rate limit|usage limit|daily limit|hết hạn mức/i.test(error))return {state:'quota'};
+ if(busy)return {state:'wait'};
+ if(reply)return {state:'answer',reply};
+ if(/maximum length.{0,40}(conversation|chat)|(conversation|chat|cuộc trò chuyện|hội thoại).{0,45}(full|too long|length limit|đã đầy|quá dài)/i.test(error))return {state:'full'};
+ if(/reached.{0,50}limit|đã đạt.{0,40}giới hạn/i.test(error))return {state:'quota'};
+ if(/session (has |is )?expired|phiên.{0,25}hết hạn/i.test(error))return {state:'expired'};
+ return {state:find('.ql-editor[contenteditable=true]')?'ready':'wait'};
+})()"""
+INSERT="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
+const n=document.querySelector('.ql-editor[contenteditable=true]');if(!n||n.innerText.trim())return false;
+n.focus();return document.activeElement===n&&document.execCommand('insertText',false,%s)})()"""
+SEND="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
+const b=document.querySelector('button.send-button,button[aria-label="Send message"]');
+if(!b||b.disabled||!b.getClientRects().length)return false;b.click();return true})()"""
+
+class Page(QWebEnginePage):
+    def javaScriptConsoleMessage(self,*args):
+        pass
+
+class Task:
+    def __init__(self,index,prompt):
+        self.index=index
+        self.prompt=prompt
+        self.start(False)
+
+    def start(self,retry):
+        self.retry=retry
+        self.view=QWebEngineView()
+        self.view.setPage(Page(profile,self.view))
+        self.view.resize(1280,900)
+        self.view.load(QUrl(HOME))
+        self.view.page().setVisible(True)
+        self.phase="input"
+        self.deadline=time.monotonic()+45
+        self.last=""
+        self.poll()
+
+    def poll(self):
+        if time.monotonic()>self.deadline:
+            self.finish("timeout")
+            return
+        self.view.page().runJavaScript("JSON.stringify("+STATE+")",self.received)
+
+    def received(self,result):
+        info=json.loads(result) if result else {}
+        state=info.get("state")
+        if state in ("full","expired"):
+            if self.retry:
+                self.finish(state)
+            else:
+                self.view.deleteLater()
+                self.start(True)
+            return
+        if state in ("verify","network","quota"):
+            self.finish(state)
+            return
+        if state=="ready" and self.phase=="input":
+            self.view.page().runJavaScript(INSERT%json.dumps(self.prompt),self.inserted)
+            return
+        if state=="ready" and self.phase=="send":
+            self.view.page().runJavaScript(SEND,self.sent)
+            return
+        if state=="answer" and self.phase=="reply":
+            if info["reply"]!=self.last:
+                self.last=info["reply"]
+                self.since=time.monotonic()
+            elif time.monotonic()-self.since>=2:
+                self.finish("ok",self.last)
+                return
+        QTimer.singleShot(300,self.poll)
+
+    def inserted(self,ok):
+        if ok:self.phase="send"
+        QTimer.singleShot(300,self.poll)
+
+    def sent(self,ok):
+        if ok:
+            self.phase="reply"
+            self.deadline=time.monotonic()+100
+        QTimer.singleShot(300,self.poll)
+
+    def finish(self,status,text=""):
+        self.view.deleteLater()
+        results[self.index]=dict(status=status,text=text)
+        if all(results):
+            print(json.dumps(results,ensure_ascii=True),flush=True)
+            QTimer.singleShot(0,app.quit)
+
+if __name__=="__main__":
+    prompts=json.loads(sys.stdin.buffer.readline())
+    if not isinstance(prompts,list) or not 1<=len(prompts)<=4 or not all(isinstance(p,str) and p.strip() for p in prompts):
+        sys.exit(2)
+    app=QApplication([sys.argv[0]])
+    app.setQuitOnLastWindowClosed(False)
+    folder=Path(sys.argv[1]).resolve()
+    profile=QWebEngineProfile("SDGeminiGuest",app)
+    profile.setPersistentStoragePath(str(folder/"data"))
+    profile.setCachePath(str(folder/"cache"))
+    results=[None]*len(prompts)
+    tasks=[Task(i,prompt) for i,prompt in enumerate(prompts)]
+    app.exec()

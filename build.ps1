@@ -21,11 +21,31 @@ if(Test-Path -LiteralPath $platformIcons){
     Get-ChildItem -LiteralPath $platformIcons -File -Filter *.png | ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination $iconOut -Force}
 }
 $qtSource=Join-Path $PSScriptRoot 'qt_video'
+if($Configuration -eq 'Release'){
+    $guest=Join-Path $out 'SDGeminiQt/SDGeminiQt.exe'
+    $inputs=Get-Item "$qtSource/gemini_guest.py","$qtSource/build_guest.ps1"
+    if(!(Test-Path -LiteralPath $guest) -or ($inputs | Where-Object LastWriteTimeUtc -gt (Get-Item $guest).LastWriteTimeUtc)){
+        & "$qtSource/build_guest.ps1" -Configuration $Configuration
+    }
+}
 if(Test-Path -LiteralPath $qtSource){
     $qtTarget=Join-Path $out 'qt_video'
     [IO.Directory]::CreateDirectory($qtTarget)|Out-Null
-    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','gpu_monitor.py')){
+    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
+    }
+}
+Copy-Item "$PSScriptRoot/AI/comic_ocr.ps1" $qtTarget -Force
+$comic=Join-Path $out 'ComicOCR'
+[IO.Directory]::CreateDirectory($comic)|Out-Null
+Copy-Item "$qtSource/comic_rapid.py" $comic -Force
+Copy-Item "$qtSource/comic_clean.py","$PSScriptRoot/editor/manga_ocr_worker.py" $comic -Force
+if(!(Test-Path "$comic/ocrdeps/rapidocr_onnxruntime")){
+    if(Test-Path "$PSScriptRoot/bin/ocrdeps/rapidocr_onnxruntime"){
+        Copy-Item "$PSScriptRoot/bin/ocrdeps" $comic -Recurse
+    }else{
+        & python -m pip install --only-binary=:all: --target "$comic/ocrdeps" -r "$qtSource/requirements-comic.txt"
+        if($LASTEXITCODE){throw "RapidOCR setup failed"}
     }
 }
 $categoryMark='assets/studio/desktop/features/download/assets/platforms/hongguo.webp'

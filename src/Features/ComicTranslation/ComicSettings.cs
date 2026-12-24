@@ -29,7 +29,43 @@ internal sealed class ComicSettings {
             Math.Max(min,Math.Min(max,value)):defaultValue;
     }
 
-    internal string[] Order {get{return AiTranslationRouting.PreferredOrder(Local,Provider);}}
+    internal string[] Order {
+        get {
+            var order=AiTranslationRouting.PreferredOrder(Local,Provider);
+            if(!string.IsNullOrEmpty(Provider)&&Provider!=AiTranslationRouting.SharedId&&!order.Contains(Provider))
+                throw new InvalidOperationException("Nguồn dịch truyện không thuộc chế độ đang chọn.");
+            return Local?order.Take(1).ToArray():order;
+        }
+    }
+
+    sealed class PageRequest {
+        public string Mode {get;set;}
+        public string Source {get;set;}
+        public string Target {get;set;}
+        public string[] Lines {get;set;}
+    }
+
+    internal static void TranslateFile(string input,string output) {
+        var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+        var request=json.Deserialize<PageRequest>(System.IO.File.ReadAllText(input));
+        var settings=new ComicSettings();
+        if(request.Mode!=(settings.Local?"local":"online"))
+            throw new InvalidOperationException("Chế độ dịch đã thay đổi. Vui lòng bắt đầu lại.");
+        string source=request.Source=="zh-CN"?"zh":request.Source;
+        string target=request.Target=="zh-CN"?"zh":request.Target;
+        if(source=="auto" && settings.Local && settings.Order.Contains("m2m100")) {
+            string text=string.Join(" ",request.Lines);
+            source=Regex.IsMatch(text,@"[ぁ-ヿ]")?"ja":Regex.IsMatch(text,@"[가-힣]")?"ko":
+                Regex.IsMatch(text,@"[一-鿿]")?"zh":Regex.IsMatch(text,@"[ăâđêôơưạ-ỹ]",RegexOptions.IgnoreCase)?"vi":"en";
+        }
+        var result=settings.Translate(request.Lines,source,target,()=>{
+            if(AutoAiOptions.ModelDirectory()==null)
+                throw new InvalidOperationException("Chưa cài M2M100. Mở Tài nguyên hoặc chọn nguồn cục bộ khác.");
+            return new AiTranslationRoute{Name="M2M100",Translate=(rows,lang,name,token)=>
+                new AutoAiOptions{Source=source,Target=target}.Translate(rows,token)};
+        });
+        System.IO.File.WriteAllText(output,json.Serialize(result));
+    }
     internal bool NeedsM2m {
         get {
             var order=Order;

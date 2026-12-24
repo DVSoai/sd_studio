@@ -4,6 +4,35 @@
 
 Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
 
+## Dịch truyện Qt · DESIRES
+
+- Giao diện chính và đường vào từ Kho manga dùng qt_video/comic_page.py. Dự án .rcomic của SD Studio cần thư mục .assets cạnh tệp. Định dạng riêng, chưa đọc dự án của Rinachi. Có thể chuyển dự án .rcomicclone cũ có danh sách .pages.json.
+- Chạy build.ps1 trước qt_video/build_runtime.ps1. RapidOCR chạy ngoài tiến trình bằng Python 3.14 trên máy này, gói riêng ở bin/Release/ComicOCR. Windows OCR có thể chọn trong Nguồn dịch. Google Dịch nhận văn bản qua mạng khi người dùng xác nhận dịch.
+- Thử trực tuyến bằng python qt_video/test_comic_live.py với tham số là thư mục 24 ảnh DESIRES. Bài thử gửi chữ tới Google Dịch. Đã kiểm tra 24/24 trang, trang 23 trống, mở lại sau lưu và giải mã ảnh CBZ. Bản mẫu trong %LOCALAPPDATA%/SD Studio/StoryTranslation/Projects đã chỉnh thủ công một số câu và giữ hiệu ứng âm thanh gốc.
+- Đã cài tài nguyên của Rinachi 210 và chạy đủ 24 trang DESIRES trên cả hai ứng dụng. So sánh cục bộ tại bin/DESIRES-compare/index.html. Bản tự động SD trong bin/manga-frame-g6xwhw21, bản hiệu đính xuất 2× tại bin/DESIRES-HQ.cbz. Không xóa thư mục thử này hoặc dự án Rinachi khi còn dùng bảng so sánh.
+- Qt dùng Timeline ba hàng. Lớp cọ, nền sạch và bản .autosave nằm cạnh dự án hoặc trong .assets. Kiểm tra bằng python qt_video/test_comic_brush.py và python qt_video/test_comic_layers.py. Mặc định dùng OpenCV. LaMa cần runtime và models/inpainting trong %LOCALAPPDATA%/{SD Studio hoặc Rinachi Studio}/StoryTranslation/Manga. SD đọc trực tiếp bộ đã cài ở máy này. Không đóng gói bộ LaMa với EXE.
+- OCR tiếng Anh dùng thêm Windows để dò khoảng trắng khi ký tự trùng. Google Dịch còn sai ngữ cảnh. Có thể chọn bản .rcomic đã duyệt trong Nguồn dịch để dùng lại câu trùng. Rinachi chạy Gemini Web trong phép thử. Chưa đồng nhất nguồn dịch, OCR, chế độ sản xuất video nhiều lớp. Xuất MP4 hiện là trình chiếu ảnh.
+
+## Tải manga Qt · 23/12/2026
+
+Mở `bin/Release/SD Studio.exe` → Tải manga hoặc Kho manga. Mã nằm trong `qt_video/manga_page.py`, `manga_sources.py`, `manga_library.py`. Dùng thư mục manga cấu hình trong SD Studio. Giữ trình sửa chương cũ để tương thích với Dịch truyện.
+
+- Đã đối chiếu 5 tab với Rinachi 210. Bản đóng gói mở được Khám phá với 32 truyện ở Nguồn 1.
+- Thử thực tế Weeb Central, MangaDex, MANGA Plus Creators, MangaTown và MangaKatana bằng `python qt_video/test_manga_live.py --release`. Đã kiểm tra giữ trang cũ khi tải tiếp. Thử thêm MangaTown Tales of Demons and Gods 542.5 được 9/9 trang.
+- `qt_video/test_manga_qt_live.py` kiểm tra chọn chương, tải, đọc tiếp và xuất CBZ. DESIRES chương 1 trùng 24/24 ảnh theo thứ tự với Rinachi 210.
+- Tìm Bocchi trên Rinachi 210 và Qt lần lượt có 10, 20, 1, 20, 40 truyện. Đã so thứ tự 67 tên hiển thị. Nguồn 5 bổ sung truyện phổ biến sau phần khớp từ khóa. Trang 2 của SD có thêm 3 kết quả.
+- Kho cũ hỗ trợ cả thư mục ảnh và page_files. Chạy python qt_video/test_manga_legacy.py. Đã dùng bản sao DESIRES trong Kho manga → Dựng / dịch chương trên EXE, kiểm tra trang 1, 2, 24 và 24/24 ảnh đúng thứ tự. Đã dọn dữ liệu thử khỏi kho. Sau mốc này, nút Dựng / dịch chương chuyển trực tiếp vào Qt.
+- Khi build từ mã nguồn, cài thêm `python -m pip install -r qt_video/requirements-manga.txt` rồi chạy `./build.ps1` và `./qt_video/build_runtime.ps1`.
+
+## Quét trang cá nhân · 23/12/2026
+
+Chạy `python qt_video/test_public_profiles_live.py` để thử 5 trang mỗi nguồn bằng EXE Release, tách dữ liệu khỏi hàng đợi chính. Kết quả thay đổi theo lượt truy cập công khai. Các lần thử nằm trong `bin/profiles-before.log`, `bin/dy-after.log` và `bin/profiles-final.log`.
+
+- Douyin trước sửa đọc được 1/5 trang, lượt trung gian 3/5, lượt cuối 5/5 (19, 20, 18, 20, 21 video). Đọc thêm liên kết trong mục bài đăng của đúng chủ trang, chuẩn hóa link chia sẻ và kiểm tra tác giả. Tải thử video 7719113593517606330 được 3840 × 2160, HEVC + AAC, 30 giây.
+- Đối chiếu thủ công Rinachi 1.0.0.210 bằng Tải qua link → Quét kênh / bộ, lần lượt đúng 5 URL Xiaohongshu trong `qt_video/test_public_profiles_live.py`. Cả 5 lượt đều kết thúc với 0 video. Nhật ký hiển thị “Chưa có lượt tải.” nên chưa xác định được nguyên nhân bên Rinachi. SD Studio Release thử lại cùng bộ URL cũng 0/5, xem `bin/xhs-compare210.log`.
+- Xiaohongshu vẫn 0/5 với khách. Chỉ ghép liên kết công khai với bài video đúng tác giả và tiêu đề duy nhất. Nếu trang ẩn mã bài, dùng danh sách URL bài riêng. Đã thử 2 URL, thêm/bỏ hàng đợi, tải qua Qt video 6ab69e86000000001a020843 được 1566 × 720, H.264 + AAC, 10,07 giây. Lần đầu trang khám phá chỉ trả 13 video, lần sau đủ 16. Cần thử tiếp với trang công khai có liên kết bài đầy đủ để xác minh cách ghép mới trên dữ liệu thật.
+- Tham khảo vietsub_video về chuẩn hóa URL. Không dùng phiên đăng nhập hoặc cookie trình duyệt cá nhân. Thay đổi nằm trong hai tệp CJS của HongguoBridge, build bằng `./build.ps1`.
+
 ## Kiểm thử 12 nguồn · 23/12/2026
 
 Xem [đối chiếu 12 nguồn với Rinachi 210](LINKS-210.md) để biết link thử, kết quả quét kênh, bộ phim và chất lượng video. Đã sửa tải trực tiếp Hongguo để dùng bản đầy đủ và thêm trình đọc danh sách Facebook công khai trong HongguoBridge. Quét trang cá nhân Douyin và Xiaohongshu vẫn phụ thuộc nội dung hiển thị với khách. Các số đo bên dưới về lần thử đầu chỉ áp dụng cho lần đó.

@@ -103,7 +103,7 @@ class ReviewDialog(QDialog):
             self.provider.addItem("Cục bộ · Theo Cấu hình AI", "local")
         self.provider.addItem("Trực tuyến · Gemini API", True)
         if dubbing:
-            self.provider.setCurrentIndex(max(0, self.provider.findData(preference("voiceover-translation"))))
+            self.provider.setCurrentIndex(max(0, self.provider.findData(preference("voiceover-translation") or "online")))
         if not dubbing:
             mode, _ = review_defaults()
             self.provider.insertItem(0, "Theo Thiết lập chung · "+("Trực tuyến" if mode=="online" else "Cục bộ"), "configured")
@@ -228,7 +228,7 @@ class ReviewDialog(QDialog):
             cast_source = preference("voiceover-cast-engine", "capcut")
             if cast_source != "capcut" or configured_service:
                 default_engine = cast_source
-        initial_engine = (default_engine or "capcut") if dubbing else (preference("review-voice-engine") or "capcut-web")
+        initial_engine = (default_engine or "capcut") if dubbing else (preference("review-voice-engine") or "capcut-direct")
         if initial_engine == "capcut-direct" or (dubbing and preference("voiceover-capcut-private") == "0"):
             configured_service = ""
         if initial_engine == "capcut-direct":
@@ -248,7 +248,7 @@ class ReviewDialog(QDialog):
         service = QHBoxLayout(self.capcut_setup)
         service.setContentsMargins(0, 0, 0, 0)
         self.capcut_url = QLineEdit(configured_service)
-        if dubbing and configured_service:
+        if configured_service:
             self.capcut_catalog = [tag_capcut_voice(item) for item in self.saved_dubbing_voices("capcut")]
         saved_voice = preference("review-voice-id").split("\t", 1)
         if configured_service and not self.capcut_catalog and len(saved_voice) == 2 and self.capcut_url.text() == preference("review-capcut-url"):
@@ -394,12 +394,14 @@ class ReviewDialog(QDialog):
                 if self.items.item(index).checkState() == Qt.CheckState.Checked}
 
     def saved_dubbing_voices(self, source):
-        if source == "capcut" and (preference("voiceover-capcut-catalog-url") != self.capcut_url.text().strip().rstrip("/")):
+        prefix = "voiceover-" if self.dubbing else "review-"
+        if source == "capcut" and (preference(prefix+"capcut-catalog-url") != self.capcut_url.text().strip().rstrip("/")):
             return []
         try:
-            metadata = json.loads(preference("voiceover-online-records-" + source) or "[]")
+            metadata = json.loads(preference(prefix+"online-records-" + source) or "[]")
             if isinstance(metadata, list) and metadata:
                 return metadata
+            if not self.dubbing:return []
             records = json.loads(preference("voiceover-online-catalog-" + source) or "{}")
             genders = {"vi-VN-NamMinhNeural": "male", "vi-VN-HoaiMyNeural": "female"} if source == "edge" else {}
             return [{"id": key, "name": title, "language": locale, "gender": genders.get(key, "")}
@@ -412,10 +414,9 @@ class ReviewDialog(QDialog):
         if engine in LOCAL_ENGINES:
             return local_voice_choices(engine)
         if engine == "edge":
-            if self.dubbing:
-                loaded = self.saved_dubbing_voices("edge")
-                if loaded:
-                    return loaded
+            loaded = self.saved_dubbing_voices("edge")
+            if loaded:
+                return loaded
             defaults = [{"name": "Nữ · Hoài My", "id": "vi-VN-HoaiMyNeural", "language": "vi-VN", "gender": "female"},
                         {"name": "Nam · Nam Minh", "id": "vi-VN-NamMinhNeural", "language": "vi-VN", "gender": "male"}]
             saved = preference("review-voice-id").split("\t", 1)[0]
@@ -637,13 +638,13 @@ class ReviewDialog(QDialog):
                                 Path(self.directory.text().strip()).expanduser(), self.model.currentText().strip() if remote else "",
                                 self.key.text().strip() if remote else "", self.capcut_url.text().strip(),
                                 preference("review-pace") or "normal", preference("review-style") or "natural",
-                                preference("review-genre"))
+                                preference("review-genre"), tone=preference("review-tone"))
         if self.dubbing:
             options = replace(options, voice_speed=self.dub_speed.value(), dubbing_gap_ms=self.dub_gap.value(),
                               dubbing_translation=source if source in ("online", "local") else "",
                               dubbing_male=self.cast_male.currentData() if self.cast.isChecked() else "",
                               dubbing_female=self.cast_female.currentData() if self.cast.isChecked() else "",
-                              dubbing_target=preference("voiceover-target-language"))
+                              dubbing_target=preference("voiceover-target-language") or "vi")
         else:
             mode, preferred = review_defaults()
             if source is False:

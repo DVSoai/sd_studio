@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -37,13 +36,21 @@ def transcribe(ai, job):
     sys.path.insert(0, str(ai / "lib"))
     import ctranslate2
     import numpy as np
-    from faster_whisper.feature_extractor import FeatureExtractor
+    # Only the NumPy feature extractor is needed. Avoid importing optional AV/ONNX backends.
+    extractor_file = ai / "lib" / "faster_whisper" / "feature_extractor.py"
+    if extractor_file.is_file():
+        import runpy
+        FeatureExtractor = runpy.run_path(str(extractor_file))["FeatureExtractor"]
+    else:
+        from faster_whisper.feature_extractor import FeatureExtractor
     from tokenizers import Tokenizer
 
     timestamps = job.get("timestamps", False)
     directory = model_directory(ai)
     model = ctranslate2.models.Whisper(str(directory), device="cpu", compute_type="int8")
     tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
+    if not hasattr(tokenizer, "token_to_id"):
+        tokenizer = tokenizer.compile()  # tokenizers 1.x
     extractor = FeatureExtractor()
     rows = []
     for clip in job["clips"]:
@@ -86,12 +93,15 @@ def transcribe(ai, job):
 
 def timed_rows(tokenizer, ids, offset, duration):
     rows, words, begin = [], [], 0
+    # Systran tokenizers can omit timestamps that are present in vocabulary.txt.
+    # Whisper reserves 1501 consecutive 20 ms ticks after <|notimestamps|>.
+    first = tokenizer.token_to_id("<|notimestamps|>") + 1
     for token in ids:
-        timestamp = re.fullmatch(r"<\|(\d+\.\d+)\|>", tokenizer.id_to_token(token) or "")
-        if not timestamp:
+        if first <= token <= first + 1500:
+            end = min(duration, (token - first) * 20)
+        else:
             words.append(token)
             continue
-        end = min(duration, round(float(timestamp[1]) * 1000))
         text = tokenizer.decode(words, skip_special_tokens=True).strip()
         if text and end > begin:
             rows.append((offset + begin, offset + end, text))

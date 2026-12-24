@@ -48,7 +48,7 @@ partial class StudioClone {
             .Count(position=>position<CapCutReferenceVoices.Length);
         return "Đã nạp "+voices.Length+" giọng từ dịch vụ · khớp "+matched+"/"+CapCutReferenceVoices.Length+" giọng bản gốc.";
     }
-    static int TtsSpeed() {
+    internal static int TtsSpeed() {
         int value;
         if(int.TryParse(ReadPreference("tts-speed"),out value))return Math.Min(150,Math.Max(50,value));
         return int.TryParse(ReadPreference("voice-rate"),out value)?Math.Min(150,Math.Max(50,100+8*value)):100;
@@ -78,7 +78,7 @@ partial class StudioClone {
     static string SerializeTtsCatalog(IEnumerable<KeyValuePair<string,string>> entries) {
         return new JavaScriptSerializer().Serialize(entries.Select(item=>new[]{item.Key,item.Value}).ToArray());
     }
-    static string TtsModelDirectory(string model) {
+    internal static string TtsModelDirectory(string model) {
         return Path.Combine(ModelsDirectory,model=="piper"?"piper-vi":model);
     }
     static bool TtsModelPresent(string model) {
@@ -98,7 +98,7 @@ partial class StudioClone {
     static KeyValuePair<string,string>[] TtsChoices(string engine,string[] windows) {
         switch(engine) {
             case "capcut-web":return CapCutReferenceVoices;
-            case "edge":return new KeyValuePair<string,string>[0];
+            case "edge":return new[]{VoiceChoice("vi-VN-HoaiMyNeural","Hoài My · vi-VN"),VoiceChoice("vi-VN-NamMinhNeural","Nam Minh · vi-VN")};
             case "google":return new[]{VoiceChoice("google:vi","Google · Tiếng Việt"),VoiceChoice("google:en","Google · Tiếng Anh"),VoiceChoice("google:zh","Google · Tiếng Trung")};
             case "vieneu":return new[]{"Trúc Ly","Ái Hân","Mỹ Duyên","Mai Anh","Xuân Tiên","Adam","Đức Trí","Hữu Quân","Anh Khôi","Minh Quân","Mạnh Dũng"}
                 .Select(name=>VoiceChoice(name,name)).ToArray();

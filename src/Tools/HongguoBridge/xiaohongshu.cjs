@@ -100,16 +100,48 @@ async function run([action,text,category,limit,skip]){
     await p.waitForSelector('.note-item',{timeout:11000}).catch(()=>{});
     if(feed&&channel&&await p.locator('.channel-container .active').getAttribute('id',{timeout:3500}).catch(()=>null)!=='homefeed.'+channel+'_v3')
       throw Error('Nguồn chưa trả đúng thể loại. Hãy thử lại.');
+    const owner=current.pathname.match(profilePath)?.[1];
+    if(!feed&&profilePath.test(u.pathname)&&owner!==u.pathname.match(profilePath)[1])
+      throw Error('Xiaohongshu chuyển sang trang của người dùng khác.');
     const rows=new Map();
     for(let i=0;i<10;i++){
-      const batch=await p.evaluate(isFeed=>{
+      const batch=await p.evaluate(owner=>{
         const state=window.__INITIAL_STATE__;
-        const source=isFeed?state?.feed?.feeds:state?.user?.notes;
+        const source=owner?state?.user?.notes:state?.feed?.feeds;
         const list=source?.value||source?._value||source;
-        return Array.isArray(list)?list.flat().map(x=>({id:x.noteCard?.noteId||x.id||x.noteId,n:x.noteCard})).filter(x=>x.n?.type==='video'):[];
-      },feed);
-      if(!feed&&batch.length&&batch.every(x=>!x.id)&&!rows.size)
+        if(!Array.isArray(list))return [];
+        const videos=list.flat().map(x=>({id:x.noteCard?.noteId||x.id||x.noteId,n:x.noteCard}))
+          .filter(x=>x.n?.type==='video'&&(!owner||!x.n.user?.userId||x.n.user.userId===owner));
+        if(!owner||videos.every(x=>x.id))return videos;
+        // Hydrated cards may expose a permalink even when the initial state lacks noteId.
+        // Never use the profile link itself, a position in the grid or a duplicate title.
+        const links=new Map();
+        for(const item of document.querySelectorAll('.note-item')){
+          const title=item.querySelector('.title')?.innerText.trim();
+          if(!title)continue;
+          for(const a of item.querySelectorAll('a[href]')){
+            if(a.origin!==location.origin)continue;
+            const path=a.pathname;
+            const id=path.match(/^\/(?:explore|discovery\/item|search_result)\/([0-9a-f]{24})\/?$/)?.[1]
+              ||(path.startsWith('/user/profile/'+owner+'/')&&path.split('/')[4]);
+            if(!id||id===owner||!/^[0-9a-f]{24}$/.test(id))continue;
+            if(!links.has(title))links.set(title,new Set());
+            links.get(title).add(id);
+          }
+        }
+        for(const x of videos){
+          const title=(x.n.displayTitle||x.n.title||'').trim();
+          const matches=links.get(title);
+          if(!x.id&&x.n.user?.userId===owner&&matches?.size===1&&
+             videos.filter(v=>(v.n.displayTitle||v.n.title||'').trim()===title).length===1)
+            x.id=[...matches][0];
+        }
+        return videos;
+      },feed?null:owner);
+      if(!feed&&batch.length&&batch.every(x=>!x.id)&&!rows.size){
+        if(i===0){await p.waitForTimeout(1000);continue}
         throw Error('Trang cá nhân ẩn mã bài đăng với khách. Hãy dán danh sách link video công khai để quét.');
+      }
       for(const {id,n} of batch){const c=card(id,n);if(c)rows.set(id,c)}
       if(rows.size>+skip + +limit)break;
       if(await p.locator('.login-container,.login-modal').first().isVisible())break;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -35,7 +35,17 @@ internal static class AiTranslationRouting {
     internal static AiTranslationRoute Route(string id,bool detectSpeaker,string translationContext=null,bool revise=false) {
         if(id==GoogleId) {
             string key=Environment.GetEnvironmentVariable("GOOGLE_TRANSLATE_API_KEY");
-            if(string.IsNullOrWhiteSpace(key))return null;
+            if(string.IsNullOrWhiteSpace(key))return new AiTranslationRoute{Name=GoogleName,Translate=(rows,language,name,token)=>{
+                var result=new List<string>();
+                for(int i=0;i<rows.Length;) {
+                    token.ThrowIfCancellationRequested();
+                    int start=i,length=0;
+                    do {length+=Uri.EscapeDataString(rows[i++]).Length+3;}
+                    while(i<rows.Length && i-start<20 && length+Uri.EscapeDataString(rows[i]).Length<5000);
+                    result.AddRange(VideoTitleTranslator.Request(rows.Skip(start).Take(i-start).ToArray(),language,token));
+                }
+                return result.ToArray();
+            }};
             return new AiTranslationRoute{Name=GoogleName,Translate=(rows,language,name,token)=>
                 GoogleTranslate(GoogleEndpoint,key,rows,language,token)};
         }
@@ -134,6 +144,11 @@ internal static class AiTranslationRouting {
         string text=reply.Trim();
         if(text.StartsWith("```",StringComparison.Ordinal)&&text.EndsWith("```",StringComparison.Ordinal)) {
             int line=text.IndexOf('\n');if(line>=0)text=text.Substring(line+1,text.Length-line-4).Trim();
+        }
+        // Gemini Web renders a language label above its JSON code block.
+        if(text.StartsWith("JSON",StringComparison.OrdinalIgnoreCase)&&text.Length>4&&char.IsWhiteSpace(text[4])){
+            string block=text.Substring(4).TrimStart();
+            if(block.StartsWith("{",StringComparison.Ordinal))text=block;
         }
         var parsed=new JavaScriptSerializer().Deserialize<Dictionary<string,string[]>>(text);
         string[] values;

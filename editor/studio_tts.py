@@ -202,7 +202,7 @@ def synthesize(config):
             except edge_tts.exceptions.NoAudioReceived:
                 target.unlink(missing_ok=True)
                 if attempt:
-                    raise
+                    raise RuntimeError("Edge TTS không trả về âm thanh. Hãy thử lại sau hoặc chọn nguồn giọng khác.") from None
                 import time
                 time.sleep(0.35)
         return

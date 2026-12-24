@@ -64,7 +64,8 @@ partial class StudioClone {
                 };
                 dialog.ShowDialog(this);
             }
-            refreshShelf();
+            if(refreshShelf!=null)refreshShelf();
+            else if(workspace!=null)workspace.Publish(new{refreshManga=true});
         }catch(Exception e){MessageBox.Show(this,e.Message,"Tải tiếp chương");}
     }
 

@@ -100,7 +100,8 @@ internal static class VoiceWorkbench {
         } else {
             string data=new JavaScriptSerializer().Serialize(new{engine=job.Engine,voice=job.Voice,text=text,target=raw,
                 service=job.Service,reference=job.ReferenceAudio,randomVoice=job.RandomVoice});
-            SpeechProcess.Execute(SpeechProcess.StudioPython,new[]{"-X","utf8",Path.Combine(SpeechProcess.ProjectRoot,"editor","studio_tts.py")},token,input:data,progress:job.Engine=="capcut"?job.Progress:null);
+            string runtime=Path.Combine(SpeechProcess.ProjectRoot,"AI","voice-runtime","Scripts","python.exe");
+            SpeechProcess.Execute(job.Engine=="vieneu"&&File.Exists(runtime)?runtime:SpeechProcess.StudioPython,new[]{"-X","utf8",Path.Combine(SpeechProcess.ProjectRoot,"editor","studio_tts.py")},token,input:data,progress:job.Engine=="capcut"?job.Progress:null);
         }
         if(!File.Exists(raw) || new FileInfo(raw).Length<45)throw new IOException("Nguồn giọng không tạo ra âm thanh.");
         return raw;

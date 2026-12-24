@@ -6,3 +6,8 @@ __pycache__/
 .vs/
 *.user
 tools/Anime/node_modules/
+
+/AI/runtime/
+/AI/lib/
+/AI/voice-runtime/
+/AI/models/

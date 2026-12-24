@@ -40,6 +40,11 @@ internal static class Program {
     }
 
     static int Run(string[] args) {
+        if(args.Length==3 && args[0]=="--comic-translate") {
+            Console.SetError(new StreamWriter(Console.OpenStandardError(),new System.Text.UTF8Encoding(false)){AutoFlush=true});
+            ComicSettings.TranslateFile(args[1],args[2]);
+            return 0;
+        }
         if(args.Length==1 && args[0]=="--qt-video-embed-test") {
             Application.EnableVisualStyles();
             using(var session=new QtVideoSession())
@@ -99,10 +104,13 @@ internal static class Program {
             VoiceExport.Speak(new VoiceJob{Text=text,Path=Path.GetFullPath(args[2]),Voice=args[3],Rate=rate});
             return 0;
         }
-        if(args.Length==5 && args[0]=="--tts-export-check") {
+        if((args.Length==5||args.Length==6) && args[0]=="--tts-export-check") {
             var text=File.ReadAllText(args[1],System.Text.Encoding.UTF8).Trim();
             if(text.Length==0)throw new ArgumentException("Chưa có văn bản để tạo giọng.");
+            bool local=args[3]=="vieneu" || args[3]=="chatterbox" || args[3]=="kokoro" || args[3]=="piper";
             VoiceWorkbench.Export(new VoiceJob{Engine=args[3],Text=text,
+                Service=local?StudioClone.TtsModelDirectory(args[3]):"",
+                Tuning=new VoiceTuning{Speed=args.Length==6?Math.Max(50,Math.Min(150,int.Parse(args[5]))):StudioClone.TtsSpeed()},
                 Path=Path.GetFullPath(args[2]),Voice=args[4]},System.Threading.CancellationToken.None);
             return 0;
         }

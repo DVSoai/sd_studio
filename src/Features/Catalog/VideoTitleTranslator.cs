@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -32,12 +32,13 @@ internal static class VideoTitleTranslator {
             }finally{if(File.Exists(temp))File.Delete(temp);}
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
-    static string[] Request(string[] values,string target="vi"){
+    internal static string[] Request(string[] values,string target="vi",System.Threading.CancellationToken cancel=default(System.Threading.CancellationToken)){
         var query=new StringBuilder("?client=dict-chrome-ex&sl=auto&tl=").Append(Uri.EscapeDataString(target));
         foreach(string value in values)query.Append("&q=").Append(Uri.EscapeDataString(value));
         var request=(HttpWebRequest)WebRequest.Create("https://translate.googleapis.com/translate_a/t"+query);
         request.Method="GET";request.Accept="application/json";request.UserAgent="SDStudio/Translation";
         request.Timeout=request.ReadWriteTimeout=6000;request.AllowAutoRedirect=false;
+        using(cancel.Register(request.Abort))
         using(var response=(HttpWebResponse)request.GetResponse())
         using(var input=response.GetResponseStream()){
             var bytes=new byte[262145];int total=0,read;

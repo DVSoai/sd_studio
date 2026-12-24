@@ -79,7 +79,7 @@ internal sealed partial class ResourcePackage {
 
     internal void Remove(string models) {
         string directory=Path.Combine(Path.GetFullPath(models),Folder);
-        if(!ManagedInstall(models))throw new IOException("Chỉ có thể gỡ model do Rinachi Clone cài.");
+        if(!ManagedInstall(models))throw new IOException("Chỉ có thể gỡ model do SD Studio cài.");
         var files=PackageFiles.ToArray();
         string manifest=Path.Combine(directory,ArchiveManifest);
         if(WritesFileList&&File.Exists(manifest)) {
@@ -219,7 +219,7 @@ internal sealed partial class ResourcePackage {
         token.ThrowIfCancellationRequested();
         long bytes;
         var request=(HttpWebRequest)WebRequest.Create(address);
-        request.Timeout=30000;request.ReadWriteTimeout=30000;request.UserAgent="Rinachi-Studio-clone";
+        request.Timeout=30000;request.ReadWriteTimeout=30000;request.UserAgent="SD-Studio";
         using(token.Register(request.Abort))
         using(var response=request.GetResponse())
         using(var input=response.GetResponseStream())bytes=Copy(input,output,Path.GetFileName(output),token,progress,maximum);

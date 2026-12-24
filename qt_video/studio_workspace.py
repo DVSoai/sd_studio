@@ -377,6 +377,13 @@ class Workspace(QWidget):
         self.projects = Projects(self,exe)
         self.stack.addWidget(self.projects)
         self.stack.addWidget(video)
+        from manga_page import MangaPage
+        self.manga=MangaPage(self,send)
+        self.stack.addWidget(self.manga)
+        from comic_page import ComicPage
+        self.comic=ComicPage(self,exe)
+        self.stack.addWidget(self.comic)
+        QApplication.instance().aboutToQuit.connect(self.comic.save)
         self.placeholder = QFrame()
         self.heading = label("","brand")
         self.heading.setFixedHeight(38)
@@ -455,7 +462,7 @@ class Workspace(QWidget):
             row.addWidget(b)
         row.addStretch()
         for text,icon,width in [("Tài nguyên","toolbar-resources",113),("Thiết lập chung","toolbar-configuration",138)]:
-            b = self.button(text,icon,width,36,lambda s=text:send(s))
+            b = self.button(text,icon,width,36,self.open_settings if icon=="toolbar-configuration" else self.open_resources)
             b.setIconSize(QSize(22,22))
             row.addWidget(b)
         local = label("●  Chế độ cục bộ")
@@ -499,7 +506,7 @@ class Workspace(QWidget):
             ("STT","sidebar/outline/stt-ear","#83d6fc"),("Phụ đề","sidebar/outline/subs","#c8a9ff"),
             ("Auto","sidebar/outline/auto","#dab6ff"),("Giọng clone","sidebar/outline/voice-face","#eea3c6")]:
             add(*entry)
-        self.nav["Giọng clone"].setEnabled(False)
+        self.clones=None
         layout.addStretch()
         self.usage = QWidget()
         layout.addWidget(self.usage)
@@ -533,6 +540,7 @@ class Workspace(QWidget):
             add(*entry,False)
 
     def resizeEvent(self,event):
+        if getattr(self,"chat",None):self.chat.place_launcher()
         # Keep telemetry visible at the restored window size.
         height = max(26,min(40,(self.height()-316)//14))
         for button in self.nav.values():
@@ -572,7 +580,69 @@ class Workspace(QWidget):
         bar.setToolTip("GPU · Mức sử dụng cao nhất trong các bộ xử lý đồ họa")
         value.setToolTip(bar.toolTip())
 
+    def open_resources(self,focus=-1):
+        center=getattr(self,"resource_center",None)
+        if center:
+            center.raise_()
+            center.activateWindow()
+            return
+        from resource_center import ResourceCenter
+        center=self.resource_center=ResourceCenter(getattr(self,"prefs",None) or self,self,send,focus)
+        self.resource_center.finished.connect(lambda *_:setattr(self,"resource_center",None))
+        self.resource_center.finished.connect(center.deleteLater)
+        if getattr(self,"resource_snapshot",None):
+            center.update_catalog(self.resource_snapshot)
+        center.open()
+        center.request("list")
+
+    def open_settings(self,index=0):
+        if getattr(self,"prefs",None):
+            self.prefs.nav.setCurrentRow(index)
+            self.prefs.raise_()
+            self.prefs.activateWindow()
+            return
+        self.settings_index=int(index)
+        send("settings-get")
+
     def receive_state(self,state):
+        if "chat" in state:
+            data=state["chat"]
+            if data.get("open") and not getattr(self,"chat",None):
+                from assistant_chat import Chat
+                self.chat=Chat(self,send)
+            if getattr(self,"chat",None):self.chat.update_chat(data)
+        if state.get("settingsAssistant") is False and getattr(self,"chat",None):self.chat.shutdown()
+        if "openSettings" in state:self.open_settings(state["openSettings"])
+        if "assistantAutomatic" in state and getattr(self,"prefs",None):
+            d=self.prefs
+            key="assistant-auto"
+            if key not in d.diff():d.mcp_auto.setChecked(state["assistantAutomatic"])
+            d.fields[key]=(*d.fields[key][:4],str(int(state["assistantAutomatic"])))
+            d.changed()
+        if "sessionState" in state and getattr(self,"prefs",None):
+            self.prefs.session_status(state["provider"],state["slot"],state["sessionState"])
+        if "probe" in state and getattr(getattr(self,"prefs",None),"probe",None):self.prefs.probe(state)
+        if "settings" in state and not getattr(self,"prefs",None):
+            from general_settings import Settings
+            self.prefs=Settings(self,state,send,getattr(self,"settings_index",0))
+            self.prefs.finished.connect(lambda *_:setattr(self,"prefs",None))
+            self.prefs.open()
+        if "openResources" in state:self.open_resources(state["openResources"])
+        center=getattr(self,"resource_center",None)
+        if "resourceState" in state:
+            result=state["resourceState"]
+            if "entries" in result and not result.get("checking"):
+                self.resource_snapshot=dict(result,message="")
+            if center and (not result.get("checking") or not hasattr(center,"entries")):
+                center.update_catalog(result)
+        if center and "resourceProgress" in state:center.message.setText(state["resourceProgress"])
+        if "settingsSaved" in state:
+            self.ai.setEnabled(state["settingsAssistant"])
+            self.comic.root=Path(state["settingsManga"])
+        if "settingsSaved" in state or "settingsError" in state:
+            if getattr(self,"prefs",None):self.prefs.finish(state.get("settingsError",""))
+            elif "settingsError" in state:QMessageBox.warning(self,"SD Studio",state["settingsError"])
+        if state.get("refreshManga") and not self.manga.busy:self.manga.library()
         if "projects" in state:self.projects.set_projects(state["projects"])
         if "error" in state:QMessageBox.warning(self,"SD Studio",state["error"])
         for key,(bar,value) in self.stats.items():
@@ -584,12 +654,26 @@ class Workspace(QWidget):
         self.editor = state["editor"]
         self.ai.setEnabled(state["assistant"])
         self.zoom.setIcon(self.icon("window/restore" if state["maximized"] else "window/maximize","#85e3cc"))
+        if page=="Dịch truyện":
+            self.comic.root=Path(state["mangaRoot"])
+            if not self.comic.path:self.comic.catalog.refresh()
+        if page in ("Tải manga","Kho manga"):
+            self.stack.setCurrentWidget(self.manga)
+            self.manga.activate(state["mangaRoot"],page=="Kho manga")
+            page="Tải manga"
         for name,b in self.nav.items():b.setChecked(page==name)
         self.heading.setText(page)
-        self.stack.setCurrentWidget(self.video if page=="Tải video" else
+        if page=="Giọng clone":
+            if self.clones is None:
+                from voice_profiles import VoiceLibrary
+                self.clones=VoiceLibrary(self,lambda:self.open_settings(1),lambda:send("settings-resources"))
+                self.stack.addWidget(self.clones)
+            if self.stack.currentWidget()!=self.clones:self.clones.reload()
+        self.stack.setCurrentWidget(self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
             self.projects if page=="Edit Video" and not self.editor else self.placeholder)
 
     def closeEvent(self,event):
+        self.manga.shutdown()
         self.projects.stop()
         self.video.close()
         super().closeEvent(event)

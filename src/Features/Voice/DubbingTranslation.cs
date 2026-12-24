@@ -19,7 +19,14 @@ internal static class DubbingTranslation {
         bool local=mode=="local";
         string preferred=StudioClone.ReadPreference(local?"voiceover-local-source":"voiceover-online-source");
         string context=Context(original);
-        return AiTranslationRouting.PreferredOrder(local,preferred).Select(id=>{
+        var order=AiTranslationRouting.PreferredOrder(local,preferred);
+        if(!local && preferred!=AiTranslationRouting.GoogleId) {
+            bool fallback=StudioClone.ReadPreference("voiceover-google-fallback")=="1";
+            var other=order.Where(id=>id!=AiTranslationRouting.GoogleId).ToArray();
+            if(fallback)order=other.Concat(new[]{AiTranslationRouting.GoogleId}).ToArray();
+            else if(other.Length>0)order=other;
+        }
+        return order.Select(id=>{
             if(revise&&(id=="m2m100"||id==AiTranslationRouting.GoogleId))return null;
             if(id!="m2m100")return AiTranslationRouting.Route(id,detectSpeaker,context,revise);
             if(source.Length==0||AutoAiOptions.ModelDirectory()==null)return null;
@@ -30,6 +37,7 @@ internal static class DubbingTranslation {
 
     static string Context(string[] original) {
         string notes=StudioClone.ReadPreference("voiceover-context");
+        if(string.IsNullOrWhiteSpace(notes))notes="Dịch sát lời gốc sang ngôn ngữ đích, tự nhiên và dễ đọc. Dùng câu trước và sau để hiểu nghĩa. Giữ đúng người nói, tên riêng, quan hệ, xưng hô và sắc thái. Không thêm lời dẫn, bình luận hoặc tình tiết. Giữ mã câu, thứ tự và mốc thời gian; chỉ trả lời thoại đã dịch.";
         string glossary=StudioClone.ReadPreference("voiceover-glossary");
         string instructions=StudioClone.ReadPreference("voiceover-custom-prompt");
         string profile=StudioClone.ReadPreference("voiceover-context-name"),profileNotes="";
@@ -67,7 +75,7 @@ internal static class DubbingTranslation {
             cues.Where(cue=>!cue.Text.TrimStart().StartsWith("♪",StringComparison.Ordinal)&&
                 !cue.Text.TrimStart().StartsWith("♫",StringComparison.Ordinal)).ToArray();
         string[] originals=active.Select(cue=>cue.Text).ToArray();
-        int webSize=BatchSize("voiceover-web-batch-size",100),apiSize=BatchSize("voiceover-api-batch-size",70);
+        int webSize=BatchSize("voiceover-web-batch-size",30),apiSize=BatchSize("voiceover-api-batch-size",50);
         if(source!=target&&active.Length>0) {
             var routes=Routes(job.Mode,source,target,job.Cast,false,originals);
             if(routes.Length==0&&job.Mode=="local")
