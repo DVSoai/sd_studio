@@ -12,10 +12,11 @@ internal sealed class VoiceTuning {
     internal bool Normalize;
     internal VoiceTuning Copy(){return (VoiceTuning)MemberwiseClone();}
     static string Number(double value){return value.ToString("0.######",CultureInfo.InvariantCulture);}
-    internal string Filters() {
-        var filters=new List<string>{"aresample=24000","aformat=channel_layouts=mono"};
+    internal string Filters(bool timed=false) {
+        int rate=timed?44100:24000;
+        var filters=new List<string>{"aresample="+rate,timed?"aformat=sample_fmts=fltp:channel_layouts=stereo":"aformat=channel_layouts=mono"};
         double pitch=Math.Pow(2,Pitch/12.0);
-        if(Pitch!=0){filters.Add("asetrate="+Math.Round(24000*pitch));filters.Add("aresample=24000");}
+        if(Pitch!=0){filters.Add("asetrate="+Math.Round(rate*pitch));filters.Add("aresample="+rate);}
         double speed=Speed/100.0/pitch;
         while(speed<.5){filters.Add("atempo=0.5");speed*=2;}
         while(speed>2){filters.Add("atempo=2");speed/=2;}
@@ -31,43 +32,130 @@ internal sealed class VoiceTuning {
 }
 
 internal static class VoiceWorkbench {
+    const int Channels=2, SampleRate=44100;
+    static long Frames(long milliseconds) {
+        return (long)Math.Round(milliseconds*(double)SampleRate/1000);
+    }
     internal static void Export(VoiceJob job,CancellationToken token) {
         if(!string.IsNullOrWhiteSpace(job.ReferenceAudio)&&!File.Exists(job.ReferenceAudio))
             throw new FileNotFoundException("Chọn một tệp giọng mẫu có trên máy.");
-        if(job.Cues!=null && (job.Cues.Length==0 || job.Cues.Length>120 || job.Cues.Max(cue=>cue.End)>7200000))
-            throw new ArgumentException("SRT cần có 1–120 đoạn và kết thúc trong 2 giờ. Có thể chia tệp SRT dài thành nhiều phần.");
+        if(job.Cues!=null && (job.Cues.Length==0 || job.Cues.Max(cue=>cue.End)>7200000))
+            throw new ArgumentException("SRT cần có ít nhất 1 đoạn và kết thúc trong 2 giờ. Có thể chia tệp SRT dài thành nhiều phần.");
         string folder=SpeechProcess.StageDirectory(Path.GetDirectoryName(job.Path));
         try {
             string result=Path.Combine(folder,"result"+Path.GetExtension(job.Path));
             var inputs=new List<string>{"-nostdin","-v","error","-n"};
-            string filter=(job.Tuning??new VoiceTuning()).Filters();
+            string filter=(job.Tuning??new VoiceTuning()).Filters(job.Cues!=null);
             if(job.Cues==null) {
                 string take=Synthesize(job,job.Text,folder,0,token);
                 inputs.AddRange(new[]{"-i",take,"-af",filter});
             } else {
-                var mixes=new List<string>();
-                var streams=new List<string>();
-                for(int i=0;i<job.Cues.Length;i++) {
-                    var cue=job.Cues[i];
-                    inputs.AddRange(new[]{"-i",Synthesize(job,cue.Text,folder,i,token)});
-                    string label="[a"+i+"]";
-                    mixes.Add("["+i+":a]"+filter+",atrim=end_sample="+((cue.End-cue.Start)*24)+",adelay="+cue.Start+label);
-                    streams.Add(label);
+                string timeline=Path.Combine(folder,"timeline.f32");
+                using(var mix=new FileStream(timeline,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
+                    mix.SetLength(Frames(job.Cues.Max(cue=>cue.End))*Channels*sizeof(float));
+                    for(int i=0;i<job.Cues.Length;i++) {
+                        var cue=job.Cues[i];
+                        if(job.Progress!=null)job.Progress.Report("Đang tạo giọng từ SRT · câu "+(i+1)+"/"+job.Cues.Length);
+                        string take=CreateCue(job,cue,folder,i,token);
+                        MixCue(mix,take,cue,filter,folder,token);
+                        File.Delete(take);
+                    }
                 }
-                long duration=job.Cues.Max(cue=>cue.End);
-                mixes.Add(string.Concat(streams)+"amix=inputs="+streams.Count+":normalize=0,alimiter=limit=0.98:level=0:latency=1,apad=whole_len="+(duration*24)+"[out]");
-                string graph=Path.Combine(folder,"filters.txt");File.WriteAllText(graph,string.Join(";",mixes));
-                inputs.AddRange(new[]{"-filter_complex_script",graph,"-map","[out]"});
+                inputs.AddRange(new[]{"-f","f32le","-ar","44100","-ac","2","-i",timeline,
+                    "-af","alimiter=limit=0.98:level=0:latency=1"});
             }
-            inputs.AddRange(new[]{"-ar","24000","-ac","1","-c:a",
-                Path.GetExtension(job.Path).Equals(".mp3",StringComparison.OrdinalIgnoreCase)?"libmp3lame":"pcm_s16le",result});
+            bool mp3=Path.GetExtension(job.Path).Equals(".mp3",StringComparison.OrdinalIgnoreCase);
+            if(job.Cues==null)inputs.AddRange(new[]{"-ar","24000","-ac","1"});
+            inputs.AddRange(new[]{"-c:a",mp3?"libmp3lame":"pcm_s16le"});
+            if(mp3&&job.Cues!=null)inputs.AddRange(new[]{"-b:a","192k"});
+            inputs.Add(result);
             SpeechProcess.Execute("ffmpeg.exe",inputs,token);
-            if(job.Engine=="capcut")
+            if(job.Cues!=null||job.Engine=="capcut")
                 SpeechProcess.Execute("ffmpeg.exe",new[]{"-nostdin","-v","error","-xerror","-i",result,"-map","0:a:0","-f","null","-"},token);
             token.ThrowIfCancellationRequested();
             if(job.ReplaceConfirmed&&File.Exists(job.Path))File.Replace(result,job.Path,null);
             else File.Move(result,job.Path);
         } finally {try{Directory.Delete(folder,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
+
+    static string CreateCue(VoiceJob job,SpeechCue cue,string folder,int index,CancellationToken token) {
+        for(int attempt=0;;attempt++) {
+            try { return Synthesize(job,cue.Text,folder,index,token); }
+            catch(IOException e) {
+                // An empty online response is transient. Keep the mixed timeline
+                // and retry this cue only, without changing voice or provider.
+                if(job.Engine!="edge" || attempt>=2 ||
+                    !e.Message.Contains("Edge TTS không trả về âm thanh"))throw;
+                int delay=10<<attempt;
+                if(job.Progress!=null)job.Progress.Report("Edge TTS chưa trả âm thanh · thử lại câu "+(index+1)+" sau "+delay+" giây.");
+                if(token.WaitHandle.WaitOne(delay*1000))token.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    // Mix one cue at a time so long subtitle files do not require one open
+    // FFmpeg input per line. Use the actual length after tuning (including echo).
+    internal static void MixCue(FileStream mix,string take,SpeechCue cue,string filter,string folder,CancellationToken token) {
+        long offset=Frames(cue.Start);
+        long capacity=Math.Min(Frames(cue.End-cue.Start),mix.Length/(Channels*sizeof(float))-offset);
+        if(capacity<=0)throw new IOException("Khoảng thời gian SRT không hợp lệ.");
+        // Measure the tuned take before fitting. Leave default takes in their
+        // original format to preserve their duration and avoid a second resample.
+        string layout=new VoiceTuning().Filters(true);
+        if(filter!=layout){
+            string tuned=Path.Combine(folder,"tuned.wav");
+            SpeechProcess.Execute("ffmpeg.exe",new[]{"-nostdin","-v","error","-y","-i",take,"-af",filter,
+                "-ar","44100","-ac","2","-c:a","pcm_f32le",tuned},token);
+            take=tuned;
+        }
+        string length=SpeechProcess.Execute("ffprobe.exe",new[]{"-v","error","-show_entries","format=duration",
+            "-of","default=noprint_wrappers=1:nokey=1",take},token);
+        double actual;
+        if(!double.TryParse(length.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out actual) ||
+           !(actual>0) || double.IsInfinity(actual))throw new IOException("Không đo được thời lượng câu SRT.");
+        double slot=(cue.End-cue.Start)/1000.0;
+        double speed=Math.Max(1,actual/slot);
+        var effects=new List<string>{layout};
+        while(speed>2){effects.Add("atempo=2");speed/=2;}
+        // Even a 1x pass changes the attack slightly. Use the same path for all slots.
+        effects.Add("atempo="+speed.ToString("F9",CultureInfo.InvariantCulture));
+        effects.Add("apad=whole_len="+capacity);
+        effects.Add("atrim=end_sample="+capacity);
+        effects.Add("asetpts=PTS-STARTPTS");
+        string pcm=Path.Combine(folder,"cue.s16");
+        SpeechProcess.Execute("ffmpeg.exe",new[]{"-nostdin","-v","error","-xerror","-y","-ss","0","-t",
+            Math.Max(slot,actual).ToString("F9",CultureInfo.InvariantCulture),"-i",take,"-map","0:a:0","-vn",
+            "-ar","44100","-ac","2","-af",string.Join(",",effects),"-f","s16le",pcm},token);
+        using(var voice=File.OpenRead(pcm)) {
+            if(voice.Length!=capacity*Channels*sizeof(short))throw new IOException("Khoảng thời gian SRT quá ngắn để tạo giọng.");
+            mix.Position=offset*Channels*sizeof(float);
+            long left=capacity*Channels*sizeof(float);
+            var buffer=new byte[65536];
+            var added=new short[buffer.Length/sizeof(float)];
+            var current=new float[added.Length];
+            while(left>0) {
+                token.ThrowIfCancellationRequested();
+                int size=(int)Math.Min(left,buffer.Length);
+                ReadBlock(voice,buffer,size/2);
+                Buffer.BlockCopy(buffer,0,added,0,size/2);
+                ReadBlock(mix,buffer,size);
+                Buffer.BlockCopy(buffer,0,current,0,size);
+                for(int j=0;j<size/sizeof(float);j++)current[j]+=added[j]/32768f;
+                Buffer.BlockCopy(current,0,buffer,0,size);
+                mix.Position-=size;
+                mix.Write(buffer,0,size);
+                left-=size;
+            }
+        }
+    }
+
+    static void ReadBlock(Stream input,byte[] buffer,int size) {
+        int offset=0;
+        while(offset<size){
+            int n=input.Read(buffer,offset,size-offset);
+            if(n==0)throw new EndOfStreamException();
+            offset+=n;
+        }
     }
 
     static string Synthesize(VoiceJob job,string text,string folder,int index,CancellationToken token) {

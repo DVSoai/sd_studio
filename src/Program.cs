@@ -109,6 +109,7 @@ internal static class Program {
             if(text.Length==0)throw new ArgumentException("Chưa có văn bản để tạo giọng.");
             bool local=args[3]=="vieneu" || args[3]=="chatterbox" || args[3]=="kokoro" || args[3]=="piper";
             VoiceWorkbench.Export(new VoiceJob{Engine=args[3],Text=text,
+                Cues=Path.GetExtension(args[1]).Equals(".srt",StringComparison.OrdinalIgnoreCase)?SpeechCue.ParseForVoice(text):null,
                 Service=local?StudioClone.TtsModelDirectory(args[3]):"",
                 Tuning=new VoiceTuning{Speed=args.Length==6?Math.Max(50,Math.Min(150,int.Parse(args[5]))):StudioClone.TtsSpeed()},
                 Path=Path.GetFullPath(args[2]),Voice=args[4]},System.Threading.CancellationToken.None);

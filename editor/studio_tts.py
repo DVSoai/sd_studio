@@ -1,6 +1,7 @@
 """Synthesize a raw audio file for the desktop TTS workbench."""
 import asyncio
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,7 +98,18 @@ def local_speech(engine, body, target, voice, config):
             if graph is None:
                 raise ValueError("Chưa có tài nguyên ONNX VieNeu-TTS v3 Turbo.")
             tts = Vieneu(mode="v3turbo", backbone_repo=str(directory), onnx_dir=str(graph), backend="onnx", device="cpu")
-            synthesize_vieneu_voice(tts, body, target, voice, config.get("reference"))
+            import numpy as np
+            # Stabilize the sampling for a given voice and sentence without
+            # affecting other jobs or the random preset selector.
+            reference = config.get("reference")
+            identity = reference or voice or ""
+            seed = hashlib.sha256(f"vieneu-v3-turbo\0{identity}\0{body}".encode("utf-8")).digest()
+            state = np.random.get_state()
+            try:
+                np.random.seed(int.from_bytes(seed[:4], "little"))
+                synthesize_vieneu_voice(tts, body, target, voice, reference)
+            finally:
+                np.random.set_state(state)
         elif engine == "chatterbox":
             from chatterbox.mtl_tts import ChatterboxMultilingualTTS
             import torchaudio

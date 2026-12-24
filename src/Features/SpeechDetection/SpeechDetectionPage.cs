@@ -23,10 +23,10 @@ internal static class SpeechDetectionPage {
     }
 
     internal static void Subtitle(string source,string target,string language){
-        Subtitle(source,target,language,PreferredModel,System.Threading.CancellationToken.None);
+        Subtitle(source,target,language,PreferredModel,System.Threading.CancellationToken.None,stt:true);
     }
 
-    internal static void Subtitle(string source,string target,string language,string variant,System.Threading.CancellationToken token,bool wrap=true,Action<string> report=null) {
+    internal static void Subtitle(string source,string target,string language,string variant,System.Threading.CancellationToken token,bool wrap=true,Action<string> report=null,bool stt=false) {
         if(language=="auto")language="";
         if(Array.IndexOf(LanguageCodes,language)<0)throw new ArgumentException("Ngôn ngữ STT chưa được hỗ trợ.");
         string root=SpeechProcess.ProjectRoot;
@@ -36,8 +36,8 @@ internal static class SpeechDetectionPage {
         if(!StudioClone.HasWhisperFiles(directory))
             throw new FileNotFoundException("Chưa có model Whisper "+variant+". Kiểm tra mục Tài nguyên.");
         SpeechProcess.Execute(Path.Combine(ai,@"runtime\python\python.exe"),
-            new[]{"-I","-B","-X","utf8",worker,"--srt",ai,source,target,language},token,
-            info=>{info.EnvironmentVariables["RINACHI_WHISPER_DIR"]=directory;info.EnvironmentVariables["RINACHI_WHISPER_VARIANT"]=variant;if(report!=null)info.EnvironmentVariables["SD_STT_PROGRESS"]="1";},outputLine:report);
+            new[]{"-I","-B","-X","utf8",worker,stt?"--stt":"--srt",ai,source,target,language},token,
+            info=>{info.EnvironmentVariables["RINACHI_WHISPER_DIR"]=directory;info.EnvironmentVariables["RINACHI_WHISPER_VARIANT"]=variant;},outputLine:report);
         if(wrap) {
             var rows=SpeechCue.Parse(File.ReadAllText(target));
             int width=SpeechRecognition.LineWidth;

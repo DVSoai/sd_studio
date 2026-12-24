@@ -100,7 +100,7 @@ partial class StudioClone {
                         throw new IOException("Chọn tệp SRT tối đa 450.000 byte.");
                     string body=srt?File.ReadAllText(request.path):request.text;
                     if(body.Length>120000)throw new IOException("Nội dung vượt quá 120.000 ký tự.");
-                    var cues=SpeechCue.Parse(body);
+                    var cues=SpeechCue.ParseForVoice(body);
                     if(cues.Length==0)throw new FormatException("Không tìm thấy lời đọc trong phụ đề.");
                     SpeechEvent(new{srt,text=srt?body:string.Join("\n",cues.Select(x=>x.Text)),
                         message=srt?"Đã nhập "+cues.Length+" đoạn SRT.":"Đã chuyển sang văn bản thường."});
@@ -155,7 +155,7 @@ partial class StudioClone {
                 Progress=new Progress<string>(note=>SpeechEvent(new{message=note}))
             };
             if(string.IsNullOrWhiteSpace(job.Text)||job.Text.Length>120000)throw new ArgumentException("Nội dung phải có từ 1 đến 120.000 ký tự.");
-            if(!preview&&request.srt)job.Cues=SpeechCue.Parse(job.Text);
+            if(!preview&&request.srt)job.Cues=SpeechCue.ParseForVoice(job.Text);
             job.Path=preview?Path.Combine(Path.GetTempPath(),"sd-preview-"+Guid.NewGuid().ToString("N")+".wav"):SpeechOutput(request);
             var item=new SpeechQueue.Item{Output=job.Path,Name=Path.GetFileName(job.Path),Work=token=>{
                 try{

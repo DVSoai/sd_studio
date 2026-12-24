@@ -34,7 +34,7 @@ internal sealed class SpeechRecognition {
                         Detected=fields[1];Probability=prob;
                     }
                 }else if(line.StartsWith("[")&&Partial!=null)Partial(line);
-            });
+            },stt:true);
             var rows=SpeechCue.Parse(File.ReadAllText(intermediate));
             Segments=rows.Length;
             if(Segments==0)throw new IOException("Không phát hiện lời thoại trong tệp.");

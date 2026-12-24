@@ -29,6 +29,14 @@ internal sealed class SpeechCue {
         }
         return rows.ToArray();
     }
+    internal static SpeechCue[] ParseForVoice(string input) {
+        var cues=Parse(input);
+        foreach(var cue in cues) {
+            cue.Text=System.Net.WebUtility.HtmlDecode(Regex.Replace(cue.Text,@"<[^>]+>|\{\\[^}]*\}","")).Trim();
+            if(cue.Text.Length==0)throw new FormatException("Đoạn SRT thiếu lời thoại.");
+        }
+        return cues.OrderBy(c=>c.Start).ThenBy(c=>c.End).ToArray();
+    }
     static long ReadTime(string value) {
         var parts=value.Split(':',',','.');
         int minute=int.Parse(parts[1]),second=int.Parse(parts[2]);

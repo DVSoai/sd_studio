@@ -127,6 +127,53 @@ def stamp(ms):
     return f"{hours:02}:{minutes:02}:{seconds:02},{ms:03}"
 
 
+def export_stt(ai, source, output, language):
+    """STT uses Faster-Whisper's native segments and adaptive seek across windows."""
+    import tempfile
+    import types
+    sys.path.insert(0, str(ai / "lib"))
+    import numpy as np
+    # The lightweight installation only decodes with FFmpeg. PyAV is never
+    # called when transcribe receives an array instead of a file name.
+    try:
+        import av
+    except ModuleNotFoundError as exc:
+        if exc.name != "av":
+            raise
+        sys.modules["av"] = types.ModuleType("av")
+    from faster_whisper import WhisperModel
+
+    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+        raw = Path(scratch) / "audio.f32"
+        subprocess.run(["ffmpeg.exe", "-nostdin", "-v", "error", "-i", str(source),
+                        "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                        "-f", "f32le", str(raw)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if raw.stat().st_size < 4:
+            raise ValueError("Không tìm thấy âm thanh trong tệp.")
+        model = WhisperModel(str(model_directory(ai)), device="cpu", compute_type="int8",
+                             local_files_only=True)
+        if not hasattr(model.hf_tokenizer, "token_to_id"):
+            model.hf_tokenizer = model.hf_tokenizer.compile()
+        audio = np.memmap(raw, dtype="<f4", mode="r")
+        try:
+            segments, info = model.transcribe(audio, language=language or None,
+                                              beam_size=5, vad_filter=False)
+            print("language", info.language, info.language_probability, flush=True)
+            count = 0
+            with output.open("x", encoding="utf-8") as stream:
+                for segment in segments:
+                    line = segment.text.strip()
+                    start, end = round(segment.start * 1000), round(segment.end * 1000)
+                    if not line or end <= start:
+                        continue
+                    count += 1
+                    a, b = stamp(start), stamp(end)
+                    stream.write(f"{count}\n{a} --> {b}\n{line}\n\n")
+                    print(f"[{a} – {b}] {line}".replace(",", ".", 2), flush=True)
+        finally:
+            del audio
+
+
 def export_speech(ai, source, output, language):
     ffmpeg = "ffmpeg.exe"
     info = subprocess.run(["ffprobe.exe", "-v", "error", "-show_entries", "format=duration", "-of",
@@ -143,7 +190,9 @@ def export_speech(ai, source, output, language):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "--srt":
+        if sys.argv[1] == "--stt":
+            export_stt(*map(Path, sys.argv[2:5]), sys.argv[5])
+        elif sys.argv[1] == "--srt":
             ai, source, output = map(Path, sys.argv[2:5])
             export_speech(ai, source, output, sys.argv[5])
         else:
