@@ -92,14 +92,18 @@ class SpeechTests(unittest.TestCase):
     def test_snapshot(self):
         w=self.w
         w.editor.setPlainText("Văn bản một")
-        w.tuning[0]=110
+        preset=[110,80,2,3,-2,20,30]
+        w.tuning=preset.copy()
+        w.normalize=True
         w.open_export()
         w.fmt.setCurrentText("MP3")
         w.enqueue.click()
         w.editor.setPlainText("Văn bản hai")
-        w.tuning[0]=120
+        w.tuning[:]=[90,75,-2,-3,2,10,40]
+        w.normalize=False
         self.assertEqual(self.last()["text"],"Văn bản một")
-        self.assertEqual(self.last()["tuning"][0],110)
+        self.assertEqual(self.last()["tuning"],preset)
+        self.assertTrue(self.last()["normalize"])
         self.assertEqual(self.last()["format"],"MP3")
         w.receive(dict(finished=False,message="Lỗi"))
         self.assertTrue(w.enqueue.isEnabled())

@@ -205,9 +205,12 @@ def synthesize(config):
             import edge_tts
         except ImportError:
             raise RuntimeError("Thiếu thư viện edge-tts trong Python.") from None
+        rate = int(config.get("rate", 100)) - 100
+        volume = int(config.get("volume", 100)) - 100
         for attempt in range(2):
             try:
-                edge_tts.Communicate(body, voice, connect_timeout=15, receive_timeout=30).save_sync(str(target))
+                edge_tts.Communicate(body, voice, rate=f"{rate:+d}%", volume=f"{volume:+d}%",
+                                     connect_timeout=15, receive_timeout=30).save_sync(str(target))
                 if not target.is_file() or target.stat().st_size == 0:
                     raise edge_tts.exceptions.NoAudioReceived("No audio was received")
                 break

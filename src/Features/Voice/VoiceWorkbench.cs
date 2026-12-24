@@ -12,26 +12,21 @@ internal sealed class VoiceTuning {
     internal bool Normalize;
     internal VoiceTuning Copy(){return (VoiceTuning)MemberwiseClone();}
     static string Number(double value){return value.ToString("0.######",CultureInfo.InvariantCulture);}
-    internal string Filters(bool timed=false) {
-        int rate=timed?44100:24000;
-        var filters=new List<string>{"aresample="+rate,timed?"aformat=sample_fmts=fltp:channel_layouts=stereo":"aformat=channel_layouts=mono"};
-        double pitch=Math.Pow(2,Pitch/12.0);
-        if(Pitch!=0){filters.Add("asetrate="+Math.Round(rate*pitch));filters.Add("aresample="+rate);}
-        double speed=Speed/100.0/pitch;
-        while(speed<.5){filters.Add("atempo=0.5");speed*=2;}
-        while(speed>2){filters.Add("atempo=2");speed/=2;}
-        if(Math.Abs(speed-1)>.00001)filters.Add("atempo="+Number(speed));
-        if(Bass!=0)filters.Add("bass=g="+Bass);
-        if(Treble!=0)filters.Add("treble=g="+Treble);
-        if(Compression>0)filters.Add("acompressor=threshold=0.125:ratio="+Number(1+Compression*.3));
-        if(Echo>0)filters.Add("aecho=0.8:0.9:85:"+Number(Echo*.006));
-        if(Normalize)filters.Add("loudnorm=I=-18:TP=-1.5:LRA=11");
-        if(Gain!=100)filters.Add("volume="+Number(Gain/100.0));
+    internal string Effects() {
+        var filters=new List<string>();
+        if(Bass!=0)filters.Add("equalizer=f=120:t=q:w=1:g="+Bass);
+        if(Treble!=0)filters.Add("equalizer=f=5000:t=q:w=1:g="+Treble);
+        if(Echo>0)filters.Add("aecho=0.8:0.88:65:"+Number(Echo*.004));
+        if(Compression>0)filters.Add("acompressor=threshold=-20dB:ratio="+Number(1+Compression*.05)+":attack=15:release=220");
+        if(Normalize)filters.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+        else if(Bass>0||Treble>0||Echo>0)filters.Add("alimiter=limit=0.96");
         return string.Join(",",filters);
     }
+
 }
 
 internal static class VoiceWorkbench {
+    const string Layout="aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
     const int Channels=2, SampleRate=44100;
     static long Frames(long milliseconds) {
         return (long)Math.Round(milliseconds*(double)SampleRate/1000);
@@ -45,10 +40,9 @@ internal static class VoiceWorkbench {
         try {
             string result=Path.Combine(folder,"result"+Path.GetExtension(job.Path));
             var inputs=new List<string>{"-nostdin","-v","error","-n"};
-            string filter=(job.Tuning??new VoiceTuning()).Filters(job.Cues!=null);
             if(job.Cues==null) {
                 string take=Synthesize(job,job.Text,folder,0,token);
-                inputs.AddRange(new[]{"-i",take,"-af",filter});
+                inputs.AddRange(new[]{"-i",take});
             } else {
                 string timeline=Path.Combine(folder,"timeline.f32");
                 using(var mix=new FileStream(timeline,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
@@ -57,7 +51,7 @@ internal static class VoiceWorkbench {
                         var cue=job.Cues[i];
                         if(job.Progress!=null)job.Progress.Report("Đang tạo giọng từ SRT · câu "+(i+1)+"/"+job.Cues.Length);
                         string take=CreateCue(job,cue,folder,i,token);
-                        MixCue(mix,take,cue,filter,folder,token);
+                        MixCue(mix,take,cue,Layout,folder,token);
                         File.Delete(take);
                     }
                 }
@@ -99,15 +93,6 @@ internal static class VoiceWorkbench {
         long offset=Frames(cue.Start);
         long capacity=Math.Min(Frames(cue.End-cue.Start),mix.Length/(Channels*sizeof(float))-offset);
         if(capacity<=0)throw new IOException("Khoảng thời gian SRT không hợp lệ.");
-        // Measure the tuned take before fitting. Leave default takes in their
-        // original format to preserve their duration and avoid a second resample.
-        string layout=new VoiceTuning().Filters(true);
-        if(filter!=layout){
-            string tuned=Path.Combine(folder,"tuned.wav");
-            SpeechProcess.Execute("ffmpeg.exe",new[]{"-nostdin","-v","error","-y","-i",take,"-af",filter,
-                "-ar","44100","-ac","2","-c:a","pcm_f32le",tuned},token);
-            take=tuned;
-        }
         string length=SpeechProcess.Execute("ffprobe.exe",new[]{"-v","error","-show_entries","format=duration",
             "-of","default=noprint_wrappers=1:nokey=1",take},token);
         double actual;
@@ -115,7 +100,7 @@ internal static class VoiceWorkbench {
            !(actual>0) || double.IsInfinity(actual))throw new IOException("Không đo được thời lượng câu SRT.");
         double slot=(cue.End-cue.Start)/1000.0;
         double speed=Math.Max(1,actual/slot);
-        var effects=new List<string>{layout};
+        var effects=new List<string>{filter};
         while(speed>2){effects.Add("atempo=2");speed/=2;}
         // Even a 1x pass changes the attack slightly. Use the same path for all slots.
         effects.Add("atempo="+speed.ToString("F9",CultureInfo.InvariantCulture));
@@ -187,11 +172,49 @@ internal static class VoiceWorkbench {
             SpeechProcess.Execute("piper.exe",new[]{"--model",path,"--output_file",raw},token,input:text+Environment.NewLine);
         } else {
             string data=new JavaScriptSerializer().Serialize(new{engine=job.Engine,voice=job.Voice,text=text,target=raw,
+                rate=job.Tuning==null?100:job.Tuning.Speed,volume=job.Tuning==null?100:job.Tuning.Gain,
                 service=job.Service,reference=job.ReferenceAudio,randomVoice=job.RandomVoice});
             string runtime=Path.Combine(SpeechProcess.ProjectRoot,"AI","voice-runtime","Scripts","python.exe");
             SpeechProcess.Execute(job.Engine=="vieneu"&&File.Exists(runtime)?runtime:SpeechProcess.StudioPython,new[]{"-X","utf8",Path.Combine(SpeechProcess.ProjectRoot,"editor","studio_tts.py")},token,input:data,progress:job.Engine=="capcut"?job.Progress:null);
         }
         if(!File.Exists(raw) || new FileInfo(raw).Length<45)throw new IOException("Nguồn giọng không tạo ra âm thanh.");
-        return raw;
+        return Tune(raw,job.Engine,job.Tuning??new VoiceTuning(),folder,token);
+    }
+
+    // Separate native-rate processing from the final stereo timeline. Each
+    // stage can change duration, so fit the resulting WAV to its slot last.
+    internal static string Tune(string source,string engine,VoiceTuning t,string folder,CancellationToken token) {
+        bool edge=engine=="edge", mono=engine=="google"||engine=="capcut";
+        string ext=edge?".mp3":".wav";
+        var culture=CultureInfo.InvariantCulture;
+        Action<string,string,bool> apply=(stage,filters,encodeMp3)=>{
+            string output=Path.Combine(folder,stage+(encodeMp3?ext:".wav"));
+            var cmd=new List<string>{"-nostdin","-v","error","-y","-i",source,"-map","0:a:0","-vn"};
+            if(filters.Length>0)cmd.AddRange(new[]{"-af",filters});
+            if(mono)cmd.AddRange(new[]{"-ar","24000","-ac","1"});
+            cmd.AddRange(new[]{"-c:a",encodeMp3?"libmp3lame":"pcm_s16le"});
+            if(encodeMp3&&stage=="effects")cmd.AddRange(new[]{"-q:a","2"});
+            cmd.Add(output);
+            SpeechProcess.Execute("ffmpeg.exe",cmd,token);
+            source=output;
+        };
+        // Edge applies speed and gain during synthesis.
+        if(!edge){
+            var pre=new List<string>();
+            if(t.Speed!=100)pre.Add("atempo="+(t.Speed/100.0).ToString(culture));
+            if(t.Gain!=100)pre.Add("volume="+(t.Gain/100.0).ToString(culture));
+            if(pre.Count>0||engine=="google")apply("adjusted",string.Join(",",pre),false);
+        }
+        if(t.Pitch!=0){
+            string rate=edge?"44100":SpeechProcess.Execute("ffprobe.exe",new[]{"-v","error","-select_streams","a:0",
+                "-show_entries","stream=sample_rate","-of","csv=p=0",source},token).Trim();
+            double factor=Math.Pow(2,t.Pitch/12.0);
+            apply("pitch","asetrate="+rate+"*"+factor.ToString("F8",culture)+",aresample="+rate+
+                ",atempo="+(1/factor).ToString("F8",culture),edge);
+        }
+        string effects=t.Effects();
+        if(effects.Length>0)apply("effects",effects,edge);
+        if(edge)apply("decoded","",false);
+        return source;
     }
 }
