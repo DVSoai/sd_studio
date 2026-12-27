@@ -120,7 +120,7 @@ class Timeline(QWidget):
         self.starts=[a for a,_,_ in self.cues]
         self.texts={row["id"]:row for row in text_rows(c)}
         self.marks={row["id"]:row for row in c.get("marks",[])}
-        self.rows=[*(list(self.texts) or ["placeholder"]),"sub","video","voice"]+[key for key in ("logo","watermark","music") if c.get(key) or (key=="logo" and c.get("brand"))]+list(self.marks)
+        self.rows=[*self.texts,"sub","video","voice"]+[key for key in ("logo","watermark","music") if c.get(key) or (key=="logo" and c.get("brand"))]+list(self.marks)
         self.setFixedHeight(22+36*len(self.rows))
         self.selected.intersection_update(self.rows)
         sig=(source,self.folder,self.start,self.length,self.speed,c.get("music"))
@@ -220,6 +220,7 @@ class Timeline(QWidget):
             active={"sub":c.get("subtitles",True),"video":bool(self.page.record()) and c.get("showVideo",True),"voice":bool(self.folder) and c.get("voice",True)}.get(k,True)
             p.setBrush(QColor(("#583d7b" if k=="sub" else "#203a51") if active else "#182233"))
             p.setPen(QPen(QColor("#dfcbff" if selected else "#35465c"),2 if selected else 1))
+            if not active:p.setPen(QPen(QColor("#364660"),1,Qt.DashLine))
             p.drawRoundedRect(rect,6,6)
             p.save()
             p.setClipRect(rect.adjusted(2,2,-2,-2))
@@ -230,12 +231,23 @@ class Timeline(QWidget):
                 p.fillRect(rect,QColor("#543b59"))
                 p.setPen(QColor("#f6edff"))
                 p.drawText(100,y+20,"T    "+self.texts[k]["text"].replace("\n"," ")[:85])
-            elif k=="placeholder" or (k=="sub" and not self.cues and active):
-                p.fillRect(rect,QColor("#543b59" if k=="placeholder" else "#493466"))
+            elif k=="sub" and not self.cues and active:
+                p.setPen(QColor("#a78ac5"))
+                p.setBrush(QColor("#674d82"))
+                p.drawRoundedRect(QRectF(99,y+6,22,20),5,5)
+                badge=QRectF(rect.right()-69,y+6,60,18)
+                p.drawRoundedRect(badge,5,5)
                 p.setPen(QColor("#f6edff"))
-                p.drawText(100,y+14,"T    Text" if k=="placeholder" else "CC    Mẫu phụ đề")
-                p.drawText(126,y+27,"Chọn để chỉnh kiểu chữ")
-                p.drawText(int(rect.right()-48),y+20,"Mẫu")
+                font=p.font()
+                font.setPixelSize(10)
+                p.setFont(font)
+                p.drawText(QRectF(99,y+6,22,20),Qt.AlignCenter,"CC")
+                p.drawText(129,y+26,"Chọn để chỉnh kiểu chữ")
+                font.setPixelSize(12)
+                font.setBold(True)
+                p.setFont(font)
+                p.drawText(129,y+15,"Mẫu phụ đề")
+                p.drawText(badge,Qt.AlignCenter,"Mẫu")
             elif not active:
                 p.setPen(QColor("#9caac1"))
                 p.drawText(rect,Qt.AlignCenter,"Chưa có" if k!="sub" else "Đã tắt")
@@ -261,6 +273,8 @@ class Timeline(QWidget):
         x=92+round(w*clamp((self.page.seek.value()-self.start)/max(1,self.length)))
         p.setPen(QPen(QColor("#bf9ef4"),2))
         p.drawLine(x,20,x,self.height())
+        p.setBrush(QColor("#bf9ef4"))
+        p.drawPolygon([QPointF(x-4,20),QPointF(x+4,20),QPointF(x,25)])
         p.end()
 
 
@@ -334,6 +348,9 @@ class Preview(QWidget):
                 clip.text=self.page.strip.words()
                 if not clip.text:continue
                 caption(clip,c)
+                if not self.page.record() and not self.page.strip.cues:
+                    if "size" not in c:clip.base["font_size"]=45
+                    if "weight" not in c:clip.base["font_weight"]=600
             elif k in titles:
                 clip.text=titles[k]["text"]
                 if not clip.text.strip():continue

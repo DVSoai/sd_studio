@@ -130,6 +130,9 @@ def speech(item,o,folder):
             pcm=command("ffmpeg","-v","error","-i",sound,"-af","atempo="+str(min(100,rate)),
                         "-ac",1,"-ar",24000,"-f","s16le","-")
             if not pcm:raise ValueError("Tệp giọng trống.")
+            if o.get("fast"):
+                from speech_master import master_pcm
+                pcm=master_pcm(pcm)
             gap=start*24-wav.tell()
             while gap>0:
                 wav.writeframesraw(bytes(2*min(gap,24000)))

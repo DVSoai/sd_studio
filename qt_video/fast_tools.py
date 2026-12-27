@@ -279,7 +279,10 @@ class Tools:
             dlg.accept()
             from PySide6.QtWidgets import QApplication
             path=choices.currentItem().data(Qt.UserRole) if choices.currentItem() else ""
-            QApplication.instance().desktop_command("Kho video "+path if path else "Kho video")
+            command=getattr(QApplication.instance(),"desktop_command",None)
+            if command:command("Kho video "+path if path else "Kho video")
+            elif path:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+            else:self.warn("Hãy mở Kho từ cửa sổ chính.")
         def play():
             path=choices.currentItem().data(Qt.UserRole)
             if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):self.warn("Không mở được video.")

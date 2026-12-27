@@ -313,3 +313,9 @@ Phạm vi thực hiện trước khi tiếp tục backlog
    từ bản decompile 212 + tên module 219 (các module film_review.* đổi bytecode ở 216/219 nên chi tiết hành
   vi 219 có thể khác); tôi chưa chạy app/ffmpeg thực tế để đo các lỗi phụ thuộc runtime (480 px, dòng lệnh
   dài, filter ffmpeg thiếu, shortcut Qt).
+
+## Fast Edit 219 · Kiểm nội dung sau review 27/12/2026
+- Đã thêm kiểm tra câu lỗi, quảng bá đăng nhập, lời dẫn trùng, khoảng thiếu phụ đề, ghi lại câu bị lỗi, cân âm giọng từng đoạn. Kiểm tra tệp thật bằng tools/verify_fast_export.py với đường dẫn MP4 và thư mục dự án. Kiểm tra tự động vẫn cần người duyệt cốt truyện, nhất là tên riêng từ Whisper.
+- RNCX được bảo vệ vẫn chưa hỗ trợ. Chỉ hỗ trợ nhập .rnc JSON rõ, cần kiểm tra thêm tệp thực có nhiều lớp chữ, hiệu ứng và watermark.
+- Chỉ thử phiên khách thật. Chờ người dùng cho phép thử hồ sơ đăng nhập riêng để kiểm tra hết phiên, đăng nhập lại và tự tiếp tục. Chưa có bản Rinachi 219 cùng phim cho Lồng tiếng và Review đầy đủ.
+- Chờ duyệt Fast Edit trước khi chuyển module.

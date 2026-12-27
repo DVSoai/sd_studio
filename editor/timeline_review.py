@@ -179,6 +179,14 @@ def configured_narration(lines, options, budget):
               "add unrelated content, or invent events. Return only spoken prose. Separate independent passages "
               "with one blank line. Omit headings, captions, hooks outside the narration, timestamps and stage directions.\n"
               + data)
+    if options.voice_language.lower().startswith("vi") and "film-review-fast-v3" in options.context:
+        if options.review_mode=="summary":
+            direction=f"Tóm tắt bằng {round(budget*.67)} đến {budget} tiếng Việt, chỉ giữ bước ngoặt và hệ quả."
+        else:
+            direction=f"Kể lại đầy đủ, theo thứ tự diễn biến, cố gắng đạt {round(budget*.7)} đến {budget} tiếng Việt khi đủ dữ kiện."
+        prompt=(direction+" Đếm theo khoảng trắng. Đi thẳng vào câu chuyện, không giới thiệu đoạn phim hoặc phân tích lời thoại. "
+                "Tôn trọng cách viết tên nhân vật trong ghi chú. Không thêm tình tiết, nhắc tài khoản hoặc hướng dẫn người dùng. "
+                "Chỉ trả về lời kể.\n"+prompt)
     with TemporaryDirectory(prefix="rinachi-review-writer-") as temporary:
         request, response = Path(temporary) / "request.json", Path(temporary) / "narration.txt"
         request.write_text(json.dumps(dict(mode=options.writer_mode, provider=options.writer_provider, prompt=prompt),
@@ -281,6 +289,11 @@ def write_review(lines,options,budget,part_done=None,windows=None):
         return local_narration(lines,options,budget)
     count=min(8,max(1,(len(lines)+79)//80),max(1,budget//40))
     if windows:count=len(windows)
+    from review_guard import validate_part,clean_web_reply
+    from threading import Lock
+    lock=Lock()
+    observed=_global_pace(options) if windows else None
+    accepted=set()
     def part(i):
         start,end=windows[i][2:] if windows else (i*len(lines)//count,(i+1)*len(lines)//count)
         context=dict(version="film-review-fast-v3",review_mode=options.review_mode,
@@ -289,20 +302,49 @@ def write_review(lines,options,budget,part_done=None,windows=None):
         guide=("Summarize only decisive turns and consequences." if summary else
                "Tell the chronological story with motives and consequences.")
         guide+=" Narrate only the current part, without headings or repeated introductions. "
+        guide+="Preserve character names in the target language consistently. Never replace names with generic labels. Never add interface tips. "
+        if options.voice_language.lower().startswith("vi"):
+            guide+=" Write directly in natural Vietnamese. Use Hán Việt spellings for all Chinese names. No Chinese characters. Start with the events themselves, never with 'Trong phân đoạn này' or 'Đoạn đối thoại'. "
         guide+=f"Limit sentences to {28 if summary else 34} words. "
         opts=replace(options,context=guide+json.dumps(context,ensure_ascii=False))
         fn=configured_narration if opts.writer_mode else gemini_narration
         cache=getattr(part_done,"cache",None)
-        fragment=cache("part",i,[context,budget,lines[start:end]],"txt") if cache else None
+        limit=budget//count+int(i<budget%count)
+        if windows and options.voice_language.lower().startswith("vi"):
+            # Long films need a per-scene budget, not a fixed total for the entire film.
+            seconds=(windows[i][1]-windows[i][0])/1000
+            pace=(observed or (.0046 if options.engine=="capcut" else .0034))*1000
+            coverage=(.27 if summary else .81)*options.review_density/100
+            coverage*=dict(brief=.8,detail=1.08).get(options.pace,1)
+            limit=max(12,min(580,round(seconds*pace*coverage*options.voice_speed/100)))
+            opts=replace(opts,context=f"Aim for {round(limit*.85)} to {limit} Vietnamese words if supported by the scene. No invented details, filler, or repetition. "+opts.context)
+        fragment=cache("part",i,[context,limit,lines[start:end],"scene-pace-v2"],"txt") if cache else None
+        minimum=10 if windows and end-start>=5 and windows[i][1]-windows[i][0]>=60000 and options.voice_language.lower().startswith("vi") else 1
+        def accept(text):
+            if windows:text=" ".join(text.split())
+            key=validate_part(text,options.voice_language,minimum)
+            if windows and options.voice_language.lower().startswith("vi") and len(text.split())>max(24,round(limit*1.1)):
+                raise ValueError(f"Lời dẫn vượt giới hạn {limit} tiếng.")
+            with lock:
+                if key in accepted:raise ValueError("Lời dẫn trùng phần khác.")
+                accepted.add(key)
+            return text
         if fragment and fragment.is_file():
-            text=fragment.read_text("utf8").strip()
-            if text:return text
-        result=clean_narration(fn(lines[start:end],opts,budget//count+int(i<budget%count)))
-        if result and fragment:
+            try:return accept(fragment.read_text("utf8").strip())
+            except ValueError:fragment.unlink(missing_ok=True)
+        for attempt in range(3):
+            try:
+                reply=fn(lines[start:end],opts,limit)
+                result=accept(clean_narration(clean_web_reply(reply)))
+                break
+            except (ValueError,RuntimeError) as exc:
+                if isinstance(exc,RuntimeError) and not any(msg in str(exc).lower() for msg in ("phản hồi ai không hợp lệ","chưa trả lời dẫn hợp lệ")):raise
+                if attempt==2:raise ValueError(f"Phần {i+1} chưa đạt sau 3 lần viết. {exc}") from exc
+                opts=replace(opts,context=f"Rewrite only part {i+1} in {options.voice_language}, {minimum} to {limit} words. No error messages, commentary or tips. "+opts.context)
+        if fragment:
             temp=fragment.with_suffix(".tmp")
             temp.write_text(result,"utf8")
             temp.replace(fragment)
-        if not result:raise ValueError(f"Phần {i+1} thiếu lời dẫn.")
         return result
     from concurrent.futures import as_completed
     output=[""]*count
@@ -449,17 +491,26 @@ def render_review_passages(script, options, workspace, output,part_done=None):
         if len(passages)!=len(script.windows):raise ValueError("Số đoạn lời dẫn không khớp với mốc cảnh.")
     if not passages:
         raise ValueError("Không có lời dẫn để tạo âm thanh.")
+    from review_guard import validate_script
+    validate_script(script,options.voice_language if options.writer_provider!="extract" else "")
     pause = options.review_pause
     pcm_paths = []
     for index, text in enumerate(passages):
         take = workspace / f"part-{index}"
         take.mkdir()
         cache=getattr(part_done,"cache",None)
-        pcm=cache("review",index,[text,options.voice_speed]) if cache else take/"converted.wav"
+        pcm=cache("review",index,[text,options.voice_speed,"master-v1"]) if cache else take/"converted.wav"
         if not pcm.is_file():
             speech=render_voice(text,options,take)
             tmp=take/"voice-fitted.wav"
             fit_review_take(speech,tmp,options.voice_speed/100,pcm=True)
+            if part_done:
+                from speech_master import master_pcm
+                with wave.open(str(tmp),"rb") as src:
+                    audio=master_pcm(src.readframes(src.getnframes()))
+                with wave.open(str(tmp),"wb") as dest:
+                    dest.setparams((1,2,24000,0,"NONE",""))
+                    dest.writeframes(audio)
             tmp.replace(pcm)
         pcm_paths.append(pcm)
         if part_done:part_done("speech",index+1,len(passages))

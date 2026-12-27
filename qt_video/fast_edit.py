@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt,QUrl,QSize,QProcess,QProcessEnvironment,QTimer,QSa
 from PySide6.QtWidgets import (QWidget,QFrame,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QPushButton,QToolButton,
     QCheckBox,QComboBox,QLineEdit,QListWidget,QListWidgetItem,QFileDialog,QMessageBox,QColorDialog,QDialog,
     QScrollArea,QStackedWidget,QSlider,QDoubleSpinBox,QAbstractItemView,QButtonGroup,QMenu,QInputDialog,QSizePolicy)
-from PySide6.QtGui import QPixmap,QPainter,QColor,QFont,QIcon,QDesktopServices,QImage,QShortcut
+from PySide6.QtGui import QTransform,QPixmap,QPainter,QColor,QFont,QIcon,QDesktopServices,QImage,QShortcut
 # QVideoSink is read back into QImage. Use software decode on Windows for this
 # preview path, keeping the separate render process's GPU encoder untouched.
 if os.name=="nt":os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES",",")
@@ -38,8 +38,14 @@ QListWidget::item{padding:8px;border-radius:6px}
 QListWidget::item:selected{background:#2b345c;color:white}
 QScrollArea{background:transparent;border:none}
 QSlider::groove:horizontal{height:4px;background:#2a3850;border-radius:2px}
-QSlider::handle:horizontal{width:12px;background:#eef6ff;border-radius:6px;margin:-4px 0}
+QSlider::handle:horizontal{width:11px;background:#fafaff;border:2px solid #565dff;border-radius:6px;margin:-4px 0}
 QSlider::sub-page:horizontal{background:#5c6cec}
+QPushButton#go:disabled{background:#1e2b40;border-color:#334563;color:#869ab6}
+QScrollBar:vertical{width:4px;background:transparent}
+QScrollBar::handle:vertical{background:#34435a;min-height:16px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent}
+QComboBox::drop-down{width:20px;border-left:1px solid #2a394e}
 QCheckBox::indicator{width:15px;height:15px;border:1px solid #55698c;border-radius:4px;background:#0b1121}
 QCheckBox::indicator:checked{background:#605bef;border-color:#a2aaff}
 """
@@ -114,7 +120,8 @@ class FastEdit(QStackedWidget,Tools):
         self.history=self.data/"recent.json"
         self.setObjectName("fast")
         check=(self.assets/"studio/desktop/assets/icons/check.svg").as_posix()
-        self.setStyleSheet(STYLE+f'QCheckBox::indicator:checked,QListWidget::indicator:checked{{image:url("{check}");background:#5859de;border-radius:4px}} QDoubleSpinBox{{padding:3px}} QDoubleSpinBox::up-button,QDoubleSpinBox::down-button{{width:0}}')
+        arrow=(self.assets/"studio/desktop/assets/icons/chevron-down.svg").as_posix()
+        self.setStyleSheet(STYLE+f'QComboBox::down-arrow{{image:url("{arrow}");width:11px;height:11px}} QCheckBox::indicator:checked,QListWidget::indicator:checked{{image:url("{check}");background:#5859de;border-radius:4px}} QDoubleSpinBox{{padding:3px}} QDoubleSpinBox::up-button,QDoubleSpinBox::down-button{{width:0}}')
         self.options=DEFAULT.copy()
         self.new_options=DEFAULT.copy()
         self.records=[]
@@ -144,15 +151,19 @@ class FastEdit(QStackedWidget,Tools):
     def btn(self,text,slot,icon="",primary=False):
         b=QPushButton(text)
         if icon:
-            path=self.assets/"studio/desktop/assets/icons"/(icon+".svg")
+            path=self.assets/"studio/desktop/assets/icons"/(icon.removesuffix("-orange")+".svg")
             if not path.is_file():path=self.assets/"editor-icons"/(icon+".svg")
             if path.is_file():
                 pix=QPixmap()
                 import re
-                tint={"film":"#8dc7fa","text":"#c39def","captions":"#c79cff","overlay":"#ee94c4","shield":"#75d7c9","mask-sub":"#7ddbcf","audio":"#63dfd1","save":"#71e8b9","mic":"#6ce1d1","review":"#d3c6ff","import-dark":"#ffdb91","export-dark":"#68dfb3","editor-filters":"#dad8ff","settings":"#c0ceee","folder":"#93caff"}.get(icon,"#bac7dc")
+                tint={"captions-orange":"#ffb16d","open-dark":"#ffda87","sidebar/outline/folder-video":"#8acfff","film":"#8dc7fa","text":"#c39def","captions":"#c79cff","overlay":"#ee94c4","shield":"#75d7c9","mask-sub":"#7ddbcf","audio":"#63dfd1","save":"#71e8b9","mic":"#6ce1d1","review":"#d3c6ff","import-dark":"#ffdb91","export-dark":"#68dfb3","editor-filters":"#dad8ff","settings":"#c0ceee","folder":"#93caff"}.get(icon,"#bac7dc")
                 pix.loadFromData(re.sub(rb"#[a-fA-F0-9]{6}",tint.encode(),path.read_bytes()),"SVG")
                 b.setIconSize(QSize(18,18))
                 b.setIcon(QIcon(pix))
+        if icon=="bolt":
+            pix=QPixmap()
+            pix.loadFromData(b'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><path fill="#ffd071" d="M10 1 3 11h5l-1 6 8-10h-5Z"/></svg>',"SVG")
+            b.setIcon(QIcon(pix))
         if primary:b.setObjectName("go")
         b.clicked.connect(lambda checked=False:slot())
         return b
@@ -357,11 +368,25 @@ class FastEdit(QStackedWidget,Tools):
             from fast_style import TITLE_TEMPLATES,new_title
             for row in rows:
                 if not isinstance(row,dict):raise ValueError("Lớp chữ không hợp lệ.")
-                template=row.get("template")
+                template=row.get("template",row.get("template_id"))
+                if not isinstance(template,str):template=None
+                if template not in TITLE_TEMPLATES and row.get("text_style"):
+                    template=next((k for k,v in TITLE_TEMPLATES.items() if v.get("text_style")==row["text_style"]),None)
                 spec=new_title(template if template in TITLE_TEMPLATES else next(iter(TITLE_TEMPLATES)))
                 spec["text"]=str(row.get("text",""))
                 for old,new in (("font","font"),("color","color"),("x","sx"),("y","sy"),("size","size"),("rotation","angle"),("scale","zoom")):
                     if old in row and isinstance(row[old],(str,) if new in ("font","color") else (int,float)):spec[new]=row[old]
+                effects=row.get("text_effects",{})
+                if not isinstance(effects,dict):effects={}
+                values={**effects,**row}
+                for old,new in (("font_family","font"),("outline","outline"),("shadow","shadow"),("glow_color","glowColor")):
+                    if isinstance(values.get(old),str):spec[new]=values[old]
+                for old,new in (("outline_enabled","outlined"),("italic","italic"),("background","background")):
+                    if type(values.get(old)) is bool:spec[new]=values[old]
+                for old,new,lo,hi in (("opacity","opacity",0,1),("font_weight","weight",100,900),("font_size","size",6,500),
+                                      ("outline_width","border",0,30),("glow_intensity","glow",0,100),("glow_blur","blur",0,100),
+                                      ("background_padding","padding",0,100),("background_radius","radius",0,100),("text_stroke","stroke",0,30)):
+                    if isinstance(values.get(old),(int,float)):spec[new]=max(lo,min(hi,values[old]))
                 result.setdefault("projectTexts",[]).append(spec)
             marks=tools.get("watermark",{})
             if isinstance(marks,dict):marks=marks.get("marks",[])
@@ -372,7 +397,19 @@ class FastEdit(QStackedWidget,Tools):
                     for k in base:
                         v=(row.get("base") or row).get(k)
                         if isinstance(v,(float,int)):base[k]=v
-                    result.setdefault("marks",[]).append(dict(id=f"mark-{n}",text=str(row["text"]),font=str(row.get("font","Segoe UI")),color=str(row.get("color","#ffffff")),base=base,settings=dict(motion="fixed")))
+                    from video_overlays import Watermark
+                    raw=row.get("settings",row)
+                    settings=Watermark()
+                    if isinstance(raw,dict):
+                        for field in vars(settings):
+                            value=raw.get(field)
+                            if value is None:continue
+                            old=getattr(settings,field)
+                            if not isinstance(value,type(old)) and not (type(old)==float and type(value)==int):continue
+                            setattr(settings,field,value)
+                            try:settings.validate()
+                            except ValueError:setattr(settings,field,old)
+                    result.setdefault("marks",[]).append(dict(id=f"mark-{n}",text=str(row["text"]),font=str(row.get("font","Segoe UI")),color=str(row.get("color","#ffffff")),base=base,settings=vars(settings)))
             return result
         rows=[]
         for r in records:
@@ -483,34 +520,66 @@ class FastEdit(QStackedWidget,Tools):
         b=self.btn
         self.head=h=panel(l,True,pad=4)
         self.name=QLabel()
+        self.name.setStyleSheet("color:#90a2bc;font-size:11px")
+        h.setContentsMargins(6,3,6,3)
+        l.setSpacing(4)
+        h.setSpacing(6)
         self.name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        h.addWidget(b("Dự án",self.back,"back"))
-        h.addWidget(title("⚡ Fast Edit",14))
+        back=b("Dự án",self.back,"back")
+        back.setFixedSize(76,32)
+        h.addWidget(back)
+        bolt=b("",lambda:None,"bolt")
+        bolt.setStyleSheet("background:transparent;border:none;padding:0")
+        bolt.setFixedWidth(17)
+        bolt.setAttribute(Qt.WA_TransparentForMouseEvents)
+        h.addWidget(bolt)
+        h.addWidget(title("Fast Edit",14))
         h.addWidget(self.name,1)
         self.modes={}
+        modes=panel(h,True,pad=3)
+        modes.setSpacing(1)
+        modes.parentWidget().setFixedSize(344,36)
+        modes.parentWidget().setStyleSheet("""
+        QFrame#panel{background:#0f1623;border:1px solid #324765;border-radius:9px}
+        QPushButton{padding:0 6px;border:1px solid transparent;background:transparent;border-radius:6px}
+        QPushButton:hover:!checked{background:#202e45}
+        QPushButton#voiceover:checked{background:#086990;border-color:#6ce1ed}
+        QPushButton#review:checked{background:#5149d8;border-color:#9688ff}
+        QPushButton#review_summary:checked{background:#812ee3;border-color:#c095ff}
+        """)
         for k,ic in zip(MODES,("mic","review","review")):
             w=b(MODES[k],lambda k=k:self.switch_mode(k),ic)
             w.setCheckable(True)
             w.setObjectName(k)
             self.modes[k]=w
-            h.addWidget(w)
-        self.templates=b("Chọn mẫu...",self.preset_library,"import-dark")
-        self.templates.setMinimumWidth(146)
+            w.setIconSize(QSize(14,14))
+            w.setFixedHeight(28)
+            modes.addWidget(w, [109,90,135][len(self.modes)-1])
+        self.templates=b("Chọn mẫu...",self.preset_library,"open-dark")
+        self.templates.setMinimumWidth(155)
         for w in [self.templates,b("Lưu mẫu",self.save_preset,"save"),
                   b("",lambda:self.host.open_settings(1 if self.options["mode"]=="voiceover" else 3),"settings"),
-                  b("Lưu dự án",self.persist,"save")]:h.addWidget(w)
+                  b("Lưu dự án",self.persist,"save")]:
+            w.setFixedHeight(32)
+            if not w.text():w.setFixedWidth(30);w.setStyleSheet("padding:0")
+            h.addWidget(w)
         mid=box(None,0,True)
         l.addLayout(mid,1)
         self.main=mid
         left=box(None,0)
         mid.addLayout(left)
-        left.setSpacing(6)
+        left.setSpacing(5)
+        mid.setSpacing(4)
         q=panel(left,weight=1)
         q.parentWidget().setFixedWidth(220)
+        q.setSpacing(4)
         self.badge=QLabel()
         self.badge.setStyleSheet("background:#202844;border:1px solid #445074;border-radius:8px;padding:2px 9px;font-size:11px")
         line(q,title("Hàng đợi",14),None,self.badge)
-        line(q,b("+ Video",self.pick_video),b("Từ kho",self.shelf,"library-dark"))
+        add_row=line(q,b("+ Video",self.pick_video),b("Từ kho",self.shelf,"sidebar/outline/folder-video"))
+        for j in range(2):
+            add_row.itemAt(j).widget().setStyleSheet("min-height:22px")
+            add_row.itemAt(j).widget().setFixedHeight(32)
         self.queue=QListWidget()
         self.queue.setIconSize(QSize(48,54))
         self.queue.setStyleSheet("QListWidget::item{padding:5px 1px;border:1px solid transparent;border-radius:9px} QListWidget::item:selected{border:1px solid #7275db;background:#202a42} QListWidget::indicator:checked{background:#6463f1;border-radius:4px}")
@@ -523,34 +592,84 @@ class FastEdit(QStackedWidget,Tools):
         self.queue.customContextMenuRequested.connect(self.menu)
         q.addWidget(self.queue,1)
         self.pick_delete=b("Chọn xóa",self.toggle_delete,"delete")
+        self.clear_queue=b("Xóa tất cả",lambda:self.remove(True))
         self.pick_all=b("Tích tất cả",self.toggle_all)
+        self.pick_all.hide()
         self.cancel_delete=b("Hủy",self.cancel_selection)
-        line(q,self.pick_all,self.pick_delete)
+        actions=panel(q,True,pad=4)
+        actions.setSpacing(4)
+        actions.parentWidget().setStyleSheet("QFrame#panel{background:#101827} QPushButton{font-size:11px;padding:4px}")
+        for button in (self.pick_delete,self.clear_queue,self.pick_all):actions.addWidget(button,1)
         q.addWidget(self.cancel_delete)
         self.cancel_delete.hide()
-        m=panel(left)
+        def section(name,icon):
+            outer=panel(left,pad=6)
+            outer.setSpacing(4)
+            body=QWidget()
+            body.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
+            toggle=b("",lambda:body.setVisible(toggle.isChecked()),"chevron-down")
+            toggle.setCheckable(True)
+            toggle.setChecked(True)
+            toggle.setAccessibleName(name)
+            toggle.setToolTip("Thu gọn / mở rộng "+name.lower())
+            toggle.setFixedSize(24,20)
+            toggle.setStyleSheet("QPushButton{min-height:0;padding:0;background:#1a2539} QPushButton:checked{background:#283052;border-color:#8387ff}")
+            down=toggle.icon()
+            up=QIcon(down.pixmap(16,16).transformed(QTransform().rotate(180)))
+            def arrow(on):
+                toggle.setIcon(down if on else up)
+            toggle.toggled.connect(arrow)
+            label=QLabel()
+            label.setPixmap(b("",lambda:None,icon).icon().pixmap(14,14))
+            line(outer,label,title(name,13),None,toggle)
+            outer.addWidget(body)
+            inner=box(body,0)
+            inner.setSpacing(4)
+            return inner
+        m=section("Nhạc nền","audio")
         self.music=b("Chọn nhạc nền...",lambda:self.file("music","Nhạc (*.mp3 *.aac *.wav *.m4a *.flac)"),"audio")
-        self.music.setMaximumWidth(163)
+        self.music.setFixedHeight(32)
+        self.music.setStyleSheet("min-height:22px")
+        clear=b("×",lambda:self.change("music","",True))
+        clear.setFixedSize(24,28)
+        clear.setStyleSheet("padding:0")
         self.music_level=slider()
+        self.music_level.setStyleSheet("QSlider{padding:0 2px}")
         self.music_level.valueChanged.connect(lambda v:self.change("musicVolume",v))
-        self.level=QLabel()
-        m.addWidget(title("♫ Nhạc nền",13))
-        line(m,self.music,b("×",lambda:self.change("music","",True)))
-        line(m,"Âm lượng",self.music_level,self.level)
-        out=panel(left)
-        out.addWidget(title("Đầu ra",13))
-        self.stats=QLabel()
-        self.stats.setMinimumHeight(69)
-        self.stats.setStyleSheet("font-size:12px")
-        out.addWidget(self.stats)
+        self.level=QDoubleSpinBox()
+        self.level.setDecimals(0)
+        self.level.setStyleSheet("min-height:24px")
+        self.level.setRange(0,100)
+        self.level.setSuffix("%")
+        self.level.setFixedSize(58,32)
+        self.level.valueChanged.connect(lambda v:self.music_level.setValue(int(v)))
+        line(m,self.music,clear)
+        vol=QLabel("Âm lượng")
+        vol.setStyleSheet("font-size:11px;color:#8c9eb6")
+        line(m,vol,self.music_level,self.level)
+        out=section("Đầu ra","export-dark")
+        out.setSpacing(0)
+        self.stats=[]
+        for key in ("Định dạng","Độ phân giải","Tốc độ khung"):
+            value=QLabel()
+            self.stats.append(value)
+            row=QWidget()
+            row.setFixedHeight(26)
+            row.setStyleSheet("QLabel{border-bottom:1px solid #223046}")
+            line(box(row,0),QLabel(key),None,value)
+            out.addWidget(row)
         center=box(None,0)
         mid.addLayout(center,10)
-        h=panel(center,True,pad=5)
+        center.setSpacing(4)
+        h=panel(center,True,pad=3)
+        h.setSpacing(5)
         self.tools=[]
         self.tool=6
         for i,ic in enumerate(["film","text","captions","overlay","shield","mask-sub","editor-filters","settings","export-dark"]):
             w=b(TOOLS[i],lambda i=i:self.inspect(i),ic)
             w.setCheckable(True)
+            w.setFixedHeight(34)
+            w.setStyleSheet("QPushButton{min-height:26px;padding:3px 10px;font-size:11px;font-weight:600;border-radius:8px}")
             w.setToolTip(TOOLS[i])
             self.tools.append(w)
             h.addWidget(w)
@@ -563,12 +682,16 @@ class FastEdit(QStackedWidget,Tools):
         h=line(blank,None)
         a=panel(h,pad=16)
         self.intro=a.parentWidget()
-        self.intro.setFixedSize(388,188)
-        a.addWidget(title("Thêm video để bắt đầu",18),0,Qt.AlignCenter)
+        self.intro.setFixedSize(390,188)
+        self.intro.setStyleSheet("QLabel{color:#8fa4bf;font-size:11px} QPushButton{min-height:22px}")
+        a.setContentsMargins(20,14,20,14)
+        intro_title=title("Thêm video để bắt đầu",18)
+        intro_title.setStyleSheet("font-size:18px;color:#d5def6;font-weight:600")
+        a.addWidget(intro_title,0,Qt.AlignCenter)
         a.addSpacing(19)
         a.addWidget(QLabel("Video hoặc tệp ghép ảo .rnv\nChọn mẫu và xử lý nền khi xuất video",alignment=Qt.AlignCenter))
         a.addSpacing(13)
-        line(a,b("Chọn tệp",self.pick_video,"import-dark"),b("Từ kho",self.shelf,"library-dark"))
+        line(a,b("Chọn tệp",self.pick_video,"open-dark"),b("Từ kho",self.shelf,"sidebar/outline/folder-video")).setSpacing(9)
         h.addStretch()
         blank.addStretch()
         self.player=QMediaPlayer(self)
@@ -578,6 +701,8 @@ class FastEdit(QStackedWidget,Tools):
         self.player.setVideoSink(self.sink)
         self.sink.videoFrameChanged.connect(self.preview.frame)
         self.seek=slider(0)
+        self.seek.setFixedHeight(22)
+        self.seek.setStyleSheet("QSlider{padding:0 5px}")
         self.virtual=None
         self.offset=0
         self.pending_seek=None
@@ -598,26 +723,54 @@ class FastEdit(QStackedWidget,Tools):
             self.extra_audio.append((player,output))
         self.player.playbackStateChanged.connect(self.sync_sound)
         self.volume=slider()
-        self.volume.setMaximumWidth(90)
+        self.volume.setMaximumWidth(85)
+        self.volume.setStyleSheet("QSlider{padding:0 2px}")
         self.master_volume=25
-        self.volume_layer=QComboBox()
+        self.volume_layer=QComboBox(self)
         self.volume_layer.addItems(["Tổng","Gốc","Lồng","Nhạc"])
-        self.volume_layer.setFixedWidth(75)
+        self.volume_layer.hide()
+        self.volume_button=b("",self.volume_menu,"audio")
+        self.volume_button.setAccessibleName("Chọn lớp âm thanh")
+        self.volume_button.setFixedWidth(19)
+        self.volume_button.setStyleSheet("QPushButton{padding:0;border:0;background:transparent} QPushButton:hover{background:#253951}")
         self.volume_layer.currentIndexChanged.connect(self.volume_selection)
         self.volume.setValue(25)
         self.volume.valueChanged.connect(self.adjust_volume)
-        self.play=b("▶",self.toggle,"",True)
-        self.play.setFixedSize(32,32)
-        self.play.setStyleSheet("QPushButton#go{border-radius:16px;padding:0;font-size:17px}")
-        self.player.playbackStateChanged.connect(lambda s:self.play.setText("Ⅱ" if self.player.isPlaying() else "▶"))
-        line(center,self.timer,None,b("−10s",lambda:self.jump(-10000)),self.play,b("+10s",lambda:self.jump(10000)),None,
-             self.volume_layer,self.volume,b("Fit",lambda:self.batch_change(dict(x=.5,y=.5,scale=1),7),"editor-fit"),b("Chụp ảnh",self.snapshot,"image"),b("",lambda:self.change("subtitles",not self.options.get("subtitles",True),True),"captions"))
-        t=panel(center)
+        self.play=b("",self.toggle)
+        self.play.setFixedSize(34,34)
+        self.play.setIconSize(QSize(20,20))
+        self.play.setStyleSheet("QPushButton{border:1px solid #a4a7ff;min-height:32px;max-height:32px;border-radius:16px;padding:0;background:#5857ed;font-size:17px} QPushButton:hover{background:#7572ff}")
+        def playback_icon(*_):
+            playing=self.player.isPlaying()
+            shape="M5 3h4v14H5zM12 3h4v14h-4z" if playing else "M6 2l12 8-12 8z"
+            pix=QPixmap()
+            pix.loadFromData(f'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path fill="#fff" d="{shape}"/></svg>'.encode(),"SVG")
+            self.play.setIcon(QIcon(pix))
+            self.play.setToolTip("Tạm dừng" if playing else "Phát")
+        playback_icon()
+        self.player.playbackStateChanged.connect(playback_icon)
+        self.fit=b("Fit",lambda:self.batch_change(dict(x=.5,y=.5,scale=1),7),"editor-fit")
+        player_row=line(center,self.timer,None,b("−10s",lambda:self.jump(-10000)),self.play,b("+10s",lambda:self.jump(10000)),None,
+             self.volume_button,self.volume,self.fit,b("Chụp ảnh",self.snapshot,"image"),b("",lambda:self.change("subtitles",not self.options.get("subtitles",True),True),"captions-orange"))
+        player_row.setSpacing(3)
+        for i,width in ((2,47),(4,47),(9,96),(10,40)):
+            player_row.itemAt(i).widget().setFixedSize(width,32)
+            player_row.itemAt(i).widget().setStyleSheet("QPushButton{min-height:22px;padding:4px 6px}")
+        t=panel(center,pad=5)
+        t.setSpacing(2)
         self.timeline=t.parentWidget()
+        self.timeline.setStyleSheet("QScrollArea{background:#101723} QWidget#tracks{background:#182233}")
         self.strip=Timeline(self)
+        self.strip.setObjectName("tracks")
         self.undo_btn=b("",lambda:self.restore(False),"undo")
         self.redo_btn=b("",lambda:self.restore(True),"redo")
-        line(t,"TIMELINE",None,self.undo_btn,self.redo_btn,b("",self.remove_layer,"delete"))
+        timeline_title=QLabel("TIMELINE")
+        timeline_title.setStyleSheet("color:#94a5bf;font-size:11px")
+        remove=b("",self.remove_layer,"delete")
+        for button in (self.undo_btn,self.redo_btn,remove):
+            button.setFixedSize(24,22)
+            button.setStyleSheet("QPushButton{min-height:0;padding:0;background:#1a2436} QPushButton:hover:enabled{border-color:#808bff}")
+        line(t,timeline_title,None,self.undo_btn,self.redo_btn,remove)
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.strip)
@@ -626,6 +779,7 @@ class FastEdit(QStackedWidget,Tools):
         t.addWidget(scroll)
         right=panel(mid,weight=5,pad=10)
         self.inspector=right.parentWidget()
+        right.setSpacing(8)
         self.inspector.setMaximumWidth(500)
         self.inspector.setMinimumWidth(260)
         self.heading=title("")
@@ -642,12 +796,14 @@ class FastEdit(QStackedWidget,Tools):
         self.output=QLineEdit()
         self.output.setReadOnly(True)
         footer.addWidget(self.output,1)
-        self.browse=b("...",lambda:self.folder(self.output),"import-dark")
+        self.browse=b("...",lambda:self.folder(self.output),"open-dark")
         footer.addWidget(self.browse)
         self.status=QLabel()
         self.status.setMaximumWidth(425)
         footer.addWidget(self.status)
-        self.run=b("Bắt đầu xử lý",self.start_stop,"",True)
+        self.run=b("Bắt đầu xử lý",self.start_stop,"bolt",True)
+        self.run.setFixedSize(118,32)
+        self.run.setStyleSheet("QPushButton{min-height:22px}")
         footer.addWidget(self.run)
         self.reopen=b("",lambda:(self.progress.show(),self.progress.raise_()))
         self.reopen.setFixedSize(246,44)
@@ -720,7 +876,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         stop.setStyleSheet("QPushButton{background:#312431;border-color:#985f65}")
         line(l,self.elapsed,None,self.see,b("Ẩn tiến độ",self.progress.hide),stop)
         self.foot=footer.parentWidget()
-        self.foot.setFixedHeight(56)
+        self.foot.setFixedHeight(42)
+        footer.setContentsMargins(6,5,6,5)
+        self.foot.setStyleSheet("QLabel{font-size:11px;color:#92a4bd}")
         self.progress.hide()
         self.watch=QElapsedTimer()
         self.tick=QTimer(self)
@@ -781,8 +939,14 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,"progress"):
-            for i,w in enumerate(self.tools):w.setText(TOOLS[i] if self.width()>1330 else "")
+            self.resize_tools()
             self.place_progress()
+
+    def resize_tools(self):
+        width=270 if self.tool==0 else min(500,max(300,self.width()//3))
+        self.inspector.setFixedWidth(width)
+        for i,w in enumerate(self.tools):
+            w.setText(TOOLS[i] if self.width()-width>=990 else "")
 
     def transform_presets(self):
         d=QDialog(self)
@@ -917,6 +1081,16 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if not self.seek.isSliderDown() and not self.seek_delay.isActive():self.seek.setValue(n)
         self.timer.setText(clock(n)+" / "+clock(self.seek.maximum()))
 
+    def volume_menu(self):
+        menu=QMenu(self)
+        for i in range(self.volume_layer.count()):
+            action=menu.addAction(self.volume_layer.itemText(i))
+            action.setCheckable(True)
+            action.setChecked(i==self.volume_layer.currentIndex())
+            action.triggered.connect(lambda checked,i=i:self.volume_layer.setCurrentIndex(i))
+        menu.exec(self.volume_button.mapToGlobal(self.volume_button.rect().bottomLeft()))
+        menu.deleteLater()
+
     def volume_selection(self,*args):
         idx=self.volume_layer.currentIndex()
         c=self.options
@@ -925,6 +1099,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.volume.setMaximum(200 if idx in (1,2) else 100)
         self.volume.setValue(round(level))
         self.volume.setToolTip(f"{self.volume_layer.currentText()} · {round(level)}%")
+        self.volume_button.setToolTip("Âm lượng · "+self.volume.toolTip())
         self.volume.blockSignals(False)
 
     def adjust_volume(self,n):
@@ -1018,6 +1193,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if self.busy:return
         rows=[r for r in self.records if r.get("checked",True)]
         self.status.setText(f"{len(rows)} video · "+clock(sum(x.get("ms",0) for x in rows)))
+        self.pick_delete.setEnabled(bool(self.records))
+        self.clear_queue.setEnabled(bool(self.records))
+        self.fit.setVisible(bool(self.record()))
         self.run.setEnabled(bool(rows) and self.delete_selection is None)
         self.badge.setText(f"{len(rows)}/{len(self.records)} video" if len(rows)!=len(self.records) else f"{len(rows)} video")
 
@@ -1028,6 +1206,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.delete_selection=None
         self.pick_delete.setText("Chọn xóa")
         self.cancel_delete.hide()
+        self.pick_all.hide()
+        self.clear_queue.show()
         self.run.setEnabled(any(r.get("checked",True) for r in self.records))
         for i in range(min(self.queue.count(),len(self.records))):self.label(i)
 
@@ -1043,6 +1223,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             self.delete_selection=set()
             self.pick_delete.setText("Xóa lựa chọn")
             self.cancel_delete.show()
+            self.pick_all.show()
+            self.clear_queue.hide()
             self.run.setEnabled(False)
             for i in range(len(self.records)):self.label(i)
             return
@@ -1317,7 +1499,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.music_level.blockSignals(True)
         self.music_level.setValue(c["musicVolume"])
         self.music_level.blockSignals(False)
-        self.level.setText(str(c["musicVolume"])+"%")
+        self.level.blockSignals(True)
+        self.level.setValue(c["musicVolume"])
+        self.level.blockSignals(False)
         res=f'{c["width"]} × {c["height"]}' if c.get("custom") else "Tự động"
         if not c.get("custom") and self.record().get("width"):
             from fast_style import canvas_size
@@ -1325,7 +1509,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             w,h=canvas_size(c,r["width"],r["height"])
             res=f"{w} × {h}"+(" (Gốc)" if (w,h)==(r["width"],r["height"]) else "")
         if c.get("resolution"):res=str(c["resolution"])+"p"
-        self.stats.setText(f'Định dạng               {c["format"].upper()}\nĐộ phân giải           {res}\nTốc độ khung          {c["fps"]} FPS')
+        for label,value in zip(self.stats,(c["format"].upper(),"Tự động (theo video)" if res=="Tự động" else res,f'{c["fps"]} FPS')):
+            label.setText(value)
         self.strip.reload()
         self.timeline_scroll.setFixedHeight(134+36*min(1,max(0,len(self.strip.texts)-1)))
         self.preview.update()
@@ -1336,7 +1521,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if i==1 and not current:details=False
         self.details=details
         self.tool=i
-        self.inspector.setFixedWidth(270 if i==0 else min(500,max(300,self.width()//3)))
+        self.resize_tools()
         self.heading.setText(TOOLS[i])
         for j,w in enumerate(self.tools):w.setChecked(i==j)
         page=QWidget()
@@ -1573,6 +1758,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             names.update(matte_fade="Soft Matte",teal_amber="Teal_Amber")
             combo=choice("filter","Bộ lọc",{"":"Nguyên bản",**names})
             grid=QGridLayout()
+            grid.setSpacing(5)
             l.addLayout(grid)
             group=QButtonGroup(page)
             atlas=QPixmap(str(self.assets/"effect-art/filters/previews.png"))
@@ -1583,9 +1769,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 x,y=j%4,j//4
                 rect=[round(x*atlas.width()/4),round(y*atlas.height()/3),atlas.width()//4,atlas.height()//3]
                 w.setIcon(QIcon(atlas.copy(*rect)))
-                w.setIconSize(QSize(112,61))
+                w.setIconSize(QSize(112,63))
                 w.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
-                w.setStyleSheet("QToolButton{min-height:88px;max-height:88px;padding:2px;font-size:11px}")
+                w.setStyleSheet("QToolButton{min-height:89px;max-height:89px;padding:2px;font-size:11px}")
                 w.setCheckable(True)
                 w.setChecked(c.get("filter")==key)
                 w.clicked.connect(lambda _,j=j:combo.setCurrentIndex(j+1))
@@ -1662,6 +1848,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         i=self.queue.row(it)
         r=self.records[i]
         m=QMenu(self)
+        m.addAction("Bỏ tích tất cả" if all(v.get("checked",True) for v in self.records) else "Tích tất cả",self.toggle_all)
+        m.addSeparator()
         if r.get("waiting_for_ai"):m.addAction("Đăng nhập AI Web và tiếp tục video này…",lambda:self.resume_after_login(r))
         if r.get("artifact") or r.get("waiting_for_ai"):
             m.addAction("Tiếp tục phần còn thiếu",lambda:self.begin([i]))
@@ -1776,6 +1964,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
     def lock(self,busy):
         for w in (self.head.parentWidget(),self.output,self.browse,self.inspector,self.queue.parentWidget(),self.music.parentWidget()):
             w.setDisabled(busy)
+        self.foot.setFixedHeight(56 if busy else 42)
         self.reopen.setVisible(busy)
         self.run.setVisible(not busy)
         self.work.layout().activate()

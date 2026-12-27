@@ -8,6 +8,9 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+if not getattr(sys,"frozen",False):
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"editor"))
+
 HOME="https://gemini.google.com/app"
 EDITOR="""(()=>{const boxes=[...document.querySelectorAll('[contenteditable=true]')]
  .filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden'&&!n.closest('model-response,[role=dialog]'));
@@ -22,13 +25,21 @@ STATE=r"""(()=>{
  if(/verify you are human|security check|xác minh bạn là người/i.test(error))return {state:'verify'};
  const busy=!!find('button.stop-button,button[aria-label="Stop response"],button[aria-label="Dừng câu trả lời"]');
  const replies=document.querySelectorAll('model-response .markdown,model-response .response-content,.response-container message-content,.response-container .markdown');
- let reply=replies.length?replies[replies.length-1].innerText.trim():'';
+ function readBody(body){
+   const ui='footer,button,[role=tooltip],.disclaimer,.response-footer,.login-tip,.sign-in-promo';
+   if(!body.querySelector(ui))return body.innerText.trim();
+   const copy=body.cloneNode(true);
+   copy.querySelectorAll(ui).forEach(n=>n.remove());
+   copy.querySelectorAll('br,p,li,div').forEach(n=>n.append(document.createTextNode(String.fromCharCode(10))));
+   return copy.textContent.trim();
+ }
+ let reply=replies.length?readBody(replies[replies.length-1]):'';
  if(!reply){
    const copy=find('article section button[aria-label="Copy response"],article section button[aria-label="Sao chép câu trả lời"]');
    const section=copy?.closest('section');
    if(section && !section.querySelector('[contenteditable=true]')){
      const body=section.firstElementChild;
-     if(body && !body.contains(copy))reply=body.innerText.trim();
+     if(body && !body.contains(copy))reply=readBody(body);
    }
  }
  if(/quota (exceeded|exhausted)|rate limit|usage limit|daily limit|hết hạn mức/i.test(error))return {state:'quota'};
@@ -98,7 +109,9 @@ class Task:
                 self.last=info["reply"]
                 self.since=time.monotonic()
             elif time.monotonic()-self.since>=2:
-                self.finish("ok",self.last)
+                from review_guard import clean_web_reply
+                answer=clean_web_reply(self.last)
+                self.finish("ok" if answer else "invalid_response",answer)
                 return
         QTimer.singleShot(300,self.poll)
 

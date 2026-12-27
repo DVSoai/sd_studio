@@ -55,19 +55,28 @@ def create(request):
     checkpoint = stage / ".review-script.json"
     imported = request.get("imported")
     steps=request.get("steps")
+    from review_guard import validate_script
+    script=None
+    language=options.voice_language if provider!="extract" else ""
     if steps and checkpoint.is_file():
-        script=ReviewScript(**json.loads(checkpoint.read_text("utf8")))
-    elif imported:
+        try:
+            script=ReviewScript(**json.loads(checkpoint.read_text("utf8")))
+            validate_script(script,language)
+        except (ValueError,TypeError,IndexError,AttributeError):
+            checkpoint.unlink(missing_ok=True)
+            script=None
+    if imported:
         if engine != "capcut-web":
             raise ValueError("Chỉ nhập tệp audio ở chế độ CapCut Web.")
         script = ReviewScript(**json.loads(checkpoint.read_text(encoding="utf-8")))
-    else:
+    elif script is None:
         captions = [SimpleNamespace(start=start, text=words)
                     for start, _, words in parse_srt(Path(request["captions"])) if start < clip.duration]
         if steps and captions:captions[0].start=0
         if not captions:
             raise ValueError("Không có lời thoại SRT trong thời lượng video.")
         script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"))
+        validate_script(script,language)
         if steps:
             temp=checkpoint.with_suffix(".tmp")
             temp.write_text(json.dumps(asdict(script),ensure_ascii=False),"utf8")

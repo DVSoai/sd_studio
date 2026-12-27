@@ -214,13 +214,21 @@ def tab_request(host, control, key, prompt, guest):
                 if(nodes.length<={baseline})return '';const node=nodes.at(-1);
                 const u=[...document.querySelectorAll('[data-message-author-role=user]')].filter(n=>n.getClientRects().length).at(-1);
                 if(u&&!(u.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING))return '';
-                return (node.querySelector('.markdown')||node).innerText;}})()""")
+                const source=node.querySelector('.markdown')||node;
+                const ui='footer,button,[role=tooltip],.disclaimer,.response-footer,.login-tip,.sign-in-promo';
+                if(!source.querySelector(ui))return source.innerText;
+                const copy=source.cloneNode(true);
+                copy.querySelectorAll(ui).forEach(n=>n.remove());
+                copy.querySelectorAll('br,p,li,div').forEach(n=>n.append(document.createTextNode(String.fromCharCode(10))));
+                return copy.textContent;}})()""")
             if state and not current:
                 return state, ""
             if last != current:
                 last, changed = current, time.monotonic()
             elif last and time.monotonic()-changed > 2 and not evaluate(visible(stop)+".length"):
-                return "ok", last
+                from review_guard import clean_web_reply
+                answer=clean_web_reply(last)
+                return ("ok",answer) if answer else ("invalid_response","")
         return "timeout", ""
     finally:
         tab.socket.close()
@@ -365,7 +373,7 @@ def reply(profile, key, prompts, release):
                         elif status in ("challenge","verification","verify"):
                             raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
                         else:
-                            reason = {"draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
+                            reason = {"invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
                                       "timeout":"Quá thời gian chờ phản hồi.",
                                       "offline":"Mất kết nối.", "network":"Lỗi kết nối.",
                                       "expired":"Phiên đã hết hạn.", "full":"Hội thoại đã đầy.",

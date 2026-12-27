@@ -38,7 +38,7 @@ def fingerprint(job):
     else:
         prefs+=["review-context","review-style","review-genre","review-pace","review-rate","review-gap-ms","review-pause-ms","review-online-language","review-density","review-ai-source","review-ai-mode","review-reference","review-reference-enabled","review-tone"]
     if engine.startswith("capcut"):prefs+=["voiceover-capcut-url","tts-capcut-url","review-capcut-url"]
-    raw=json.dumps([settings,[stamp(f) for f in files],[preference(k) for k in prefs]],sort_keys=True)
+    raw=json.dumps(["speech-master-review-v2",settings,[stamp(f) for f in files],[preference(k) for k in prefs]],sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 def files(c):

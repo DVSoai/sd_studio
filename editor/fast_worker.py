@@ -9,6 +9,7 @@ from timeline_render import export_timeline, ExportOptions
 from video_overlays import SubtitleCover
 from subtitle_tracks import parse_srt, write_cues
 from studio_preferences import preference
+from fast_review_check import check_review
 from fast_artifacts import Stages,ready,files
 from fast_style import cover_settings,decorate
 
@@ -86,6 +87,9 @@ def process(job):
         cached=str(stages.previous/"fast-ai.json")
     if job.get("artifact") and not stages.previous:cached=None
 
+    if cached and not dub:
+        try:check_review(stages.previous)
+        except (ValueError,OSError,AttributeError,TypeError,IndexError):cached=None
     if cached:
         previous=Path(cached).resolve(strict=True).parent
         if (previous/"fast-ai.json").exists():
@@ -94,7 +98,7 @@ def process(job):
         audio=previous/("voice.wav" if dub else "Review-phim.wav")
         subtitles=previous/("translation.srt" if dub and c.get("translate",True) else "aligned.srt" if dub else "Review-phim.srt")
         import shutil
-        for file in [audio,subtitles,previous/"Loi-dan.txt",previous/"aligned.srt"]:
+        for file in [audio,subtitles,previous/"Loi-dan.txt",previous/".review-script.json",previous/"aligned.srt"]:
             if file.is_file():shutil.copyfile(file,folder/file.name)
         if c.get("voice",True):
             item["a"]=str((folder/audio.name).resolve(strict=True))
@@ -163,6 +167,7 @@ def process(job):
             part_done.cache=stages.fragment
             stages.attempt(lambda:auto.review(item,dict(steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
                         Engine=engine,Voice=voice,Plot=c.get("plot",""),Character=c.get("character",""),Speed=c.get("rate")),folder))
+    if not dub and (item.get("s") or item.get("a")):check_review(folder)
     if ready(folder,c):stages.save("generated")
     report(40,"Đang áp dụng các lớp")
     if dub and c.get("gender") and item.get("s"):
@@ -200,6 +205,7 @@ def process(job):
     if item.get("s") and c.get("subtitles",True):
         rows=list(split_cues(((a,min(b,v.duration),t) for a,b,t in parse_srt(Path(item["s"])) if a<v.duration),c))
         write_cues(folder/"Fast Edit.srt",rows)
+        if not dub:check_review(folder,final=True)
         lane=p.add_track()
         lane.name="Phụ đề"
         if v.cover and c.get("coverTrack"):v.cover.track_id=lane.id

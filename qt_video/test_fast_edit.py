@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/"editor"))
-from fast_edit import FastEdit, MODES, save
+from fast_edit import FastEdit, MODES, save, QMessageBox
 from PySide6.QtWidgets import QApplication
 
 
@@ -32,6 +32,30 @@ class FastProjectTest(unittest.TestCase):
         self.addCleanup(self.w.deleteLater)
         self.w.load(self.p)
         self.w.add([str(path/f"{i}.mp4") for i in range(3)])
+
+    def test_empty_controls_and_queue(self):
+        w=self.w
+        self.assertTrue(w.run.isEnabled())
+        w.toggle_delete()
+        self.assertTrue(w.clear_queue.isHidden())
+        self.assertFalse(w.pick_all.isHidden())
+        w.cancel_selection()
+        with patch("fast_edit.QMessageBox.question",return_value=QMessageBox.Yes):
+            w.clear_queue.click()
+        self.assertFalse(w.records)
+        self.assertFalse(w.pick_delete.isEnabled())
+        self.assertFalse(w.clear_queue.isEnabled())
+        self.assertFalse(w.run.isEnabled())
+        self.assertEqual(w.strip.rows,["sub","video","voice"])
+        self.assertTrue(w.fit.isHidden())
+        w.level.setValue(47)
+        self.assertEqual(w.options["musicVolume"],47)
+        w.music_level.setValue(33)
+        self.assertEqual(w.level.value(),33)
+        w.lock(True)
+        self.assertGreater(w.foot.height(),w.reopen.height())
+        w.lock(False)
+        self.assertEqual(w.foot.height(),42)
 
     def test_explicit_login_resume_only_once(self):
         w=self.w
@@ -107,6 +131,86 @@ class FastProjectTest(unittest.TestCase):
         self.assertTrue(w.log.isHidden())
         w.toggle_log()
         self.assertFalse(w.log.isHidden())
+
+    def test_reject_ai_errors_and_retry_bad_cache(self):
+        from timeline_review import write_review,ReviewOptions
+        from review_guard import validate_part
+        error="I encountered an error doing what you asked. Could you try again?"
+        good="Hứa Niên vừa tới cổng thành thì thấy người bạn đang chờ."
+        tip=" (Mẹo nhỏ: Khi đăng nhập tài khoản Google, bạn có thể lưu lại lịch sử.)"
+        for msg in (error,good+tip,good+" Nếu bạn đăng nhập vào tài khoản Google, bạn có thể lưu lại lịch sử trò chuyện.",
+                    good+" Đăng nhập tài khoản Google giúp bạn lưu lịch sử trò chuyện.",good+" 黑三","I seem to be encountering an error. Can I try something else for you?",
+                    "This is a long sentence in English.",good+" Could you try again with the same question?"):
+            with self.assertRaises(ValueError):validate_part(msg,"vi")
+        cache=self.p.with_suffix(".txt")
+        cache.write_text(error,"utf8")
+        def done(*args):pass
+        done.cache=lambda *args:cache
+        opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online")
+        with patch("timeline_review.configured_narration",side_effect=[error,good+tip]) as writer:
+            self.assertEqual(write_review([(0,"A")],opts,40,done),good)
+            self.assertEqual(writer.call_count,2)
+            self.assertEqual(cache.read_text("utf8"),good)
+        cache.unlink()
+        with patch("timeline_review.configured_narration",return_value=error):
+            with self.assertRaises(ValueError):write_review([(0,"A")],opts,40,done)
+        self.assertFalse(cache.exists())
+
+    def test_reject_duplicate_and_short_review_before_tts(self):
+        from review_guard import validate_script
+        good="Hứa Niên vừa tới cổng thành thì thấy người bạn đang chờ."
+        for part in (good,"Chưa xong.",""):
+            with self.assertRaises(ValueError):
+                validate_script(SimpleNamespace(words=good+"\n\n"+part,windows=[(0,90000,0,12),(90000,180000,12,25)]),"vi")
+
+    def test_final_captions_require_each_window(self):
+        from fast_review_check import check_review
+        from subtitle_tracks import write_cues
+        import json
+        first="Hứa Niên vừa tới cổng thành thì thấy người bạn đang chờ."
+        second="Anh bước đến gần và nhận ra có người theo dõi mình."
+        words=first+"\n\n"+second
+        folder=self.p.parent
+        (folder/"Loi-dan.txt").write_text(words,"utf8")
+        (folder/".review-script.json").write_text(json.dumps(dict(words=words,start=0,windows=[[0,90000,0,7],[90000,180000,7,15]])),"utf8")
+        path=folder/"Fast Edit.srt"
+        write_cues(path,[(0,15000,first),(90000,110000,second)])
+        self.assertEqual(check_review(folder,True),2)
+        path.unlink()
+        write_cues(path,[(0,15000,first),(90000,90500,second)])
+        with self.assertRaises(ValueError):check_review(folder,True)
+        path.unlink()
+        write_cues(path,[(0,15000,first),(90000,110000,first)])
+        with self.assertRaises(ValueError):check_review(folder,True)
+
+    def test_summary_window_rewrites_over_budget(self):
+        from timeline_review import write_review,ReviewOptions
+        opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
+        good="Hứa Niên vừa tới cổng thành thì thấy người bạn đang chờ."
+        lines=[(i*1000,str(i)) for i in range(12)]
+        with patch("timeline_review.configured_narration",side_effect=[good*80,good]) as writer:
+            result=write_review(lines,opts,400,windows=[(0,120000,0,12)])
+        self.assertEqual(result,good)
+        self.assertEqual(writer.call_count,2)
+
+    def test_master_speech_preserves_frames(self):
+        import numpy as np
+        from speech_master import master_pcm
+        raw=(np.sin(np.arange(24017)*.1)*2000).astype("<i2").tobytes()
+        result=master_pcm(raw)
+        self.assertEqual(len(result),len(raw))
+        peak=np.abs(np.frombuffer(result,dtype="<i2").astype(float)).max()
+        self.assertGreater(peak,10000)
+        self.assertLessEqual(peak,28837)
+        with self.assertRaises(ValueError):master_pcm(bytes(960))
+
+    def test_rnc_text_fx_and_motion(self):
+        cfg={"project_texts":[{"text":"Chào","text_effects":{"glow_intensity":33,"outline_width":4}}],
+             "editor_tools":{"watermark":{"marks":[{"text":"A","settings":{"motion":"drift","interval":4}}]}}}
+        data=self.w.import_rnc(dict(kind="rinachi-fast-edit",version=1,title="test",records=[],config=cfg))["options"]
+        self.assertEqual(data["projectTexts"][0]["glow"],33)
+        self.assertEqual(data["projectTexts"][0]["border"],4)
+        self.assertEqual(data["marks"][0]["settings"]["motion"],"drift")
 
     def test_review_windows_by_time(self):
         from timeline_review import narration_windows
