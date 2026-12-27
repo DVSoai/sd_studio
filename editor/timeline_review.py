@@ -8,6 +8,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 import wave
+import hashlib
+import unicodedata
+from PySide6.QtCore import QSettings
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -57,6 +60,7 @@ class ReviewScript:
     span: int
     lines: list
     words: str
+    windows: list | None = None
 
 
 def read_context(path):
@@ -249,12 +253,24 @@ def render_voice(words, options, directory):
     return output
 
 
+def normalize_review_mode(value):
+    return "summary" if str(value).strip().casefold() in ("summary","review tóm tắt") else "detailed"
+
+
+def sanitize_spoken_text(text):
+    text=unicodedata.normalize("NFKC",text)
+    text=re.sub(r"[0-9#*]\ufe0f?\u20e3|[\U0001f000-\U0001faff\u2600-\u27bf\ufe00-\ufe0f\ufffd]"," ",text)
+    text="".join(c if c=="\n" or unicodedata.category(c)[0] not in "C" else " " for c in text)
+    text=re.sub(r"[^\S\n]+"," ",text)
+    return re.sub(r" +([,.!?;:])",r"\1",text).strip()
+
+
 def clean_narration(text):
     text=re.sub(r"(?im)^\s*(?:#{1,6}\s*|(?:lời dẫn|narration|phần \d+)\s*:\s*|[-•]\s+)","",text)
-    return re.sub(r"[*\x60]+","",text).strip()
+    return sanitize_spoken_text(re.sub(r"[*\x60]+","",text))
 
 
-def write_review(lines,options,budget):
+def write_review(lines,options,budget,part_done=None,windows=None):
     from concurrent.futures import ThreadPoolExecutor
     from dataclasses import replace
     summary=options.review_mode=="summary"
@@ -264,8 +280,9 @@ def write_review(lines,options,budget):
             lines=[lines[round(i*(len(lines)-1)/(n-1))] for i in range(n)]
         return local_narration(lines,options,budget)
     count=min(8,max(1,(len(lines)+79)//80),max(1,budget//40))
+    if windows:count=len(windows)
     def part(i):
-        start,end=i*len(lines)//count,(i+1)*len(lines)//count
+        start,end=windows[i][2:] if windows else (i*len(lines)//count,(i+1)*len(lines)//count)
         context=dict(version="film-review-fast-v3",review_mode=options.review_mode,
                      part=i+1,total=count,notes=options.context[:3600],
                      previous=str(lines[max(0,start-3):start])[-700:],upcoming=str(lines[end:end+3])[:700])
@@ -275,12 +292,26 @@ def write_review(lines,options,budget):
         guide+=f"Limit sentences to {28 if summary else 34} words. "
         opts=replace(options,context=guide+json.dumps(context,ensure_ascii=False))
         fn=configured_narration if opts.writer_mode else gemini_narration
+        cache=getattr(part_done,"cache",None)
+        fragment=cache("part",i,[context,budget,lines[start:end]],"txt") if cache else None
+        if fragment and fragment.is_file():
+            text=fragment.read_text("utf8").strip()
+            if text:return text
         result=clean_narration(fn(lines[start:end],opts,budget//count+int(i<budget%count)))
+        if result and fragment:
+            temp=fragment.with_suffix(".tmp")
+            temp.write_text(result,"utf8")
+            temp.replace(fragment)
         if not result:raise ValueError(f"Phần {i+1} thiếu lời dẫn.")
         return result
-    if count==1:return part(0)
-    with ThreadPoolExecutor(max_workers=count) as pool:
-        return "\n\n".join(pool.map(part,range(count)))
+    from concurrent.futures import as_completed
+    output=[""]*count
+    with ThreadPoolExecutor(max_workers=min(count,8)) as pool:
+        tasks={pool.submit(part,i):i for i in range(count)}
+        for n,task in enumerate(as_completed(tasks),1):
+            output[tasks[task]]=" ".join(task.result().split()) if windows else task.result()
+            if part_done:part_done("write",n,count)
+    return "\n\n".join(output)
 
 
 # Cache only measured rates for this process, never dialogue or credentials.
@@ -291,7 +322,48 @@ def rate_key(options):
     return (options.engine,options.voice,options.voice_language,options.reference_audio)
 
 
-def prepare_review(clips, options, timeline_end, progress):
+def _pace_cache_file():
+    root=os.getenv("LOCALAPPDATA")
+    return Path(root)/"SD Studio"/"review-pace.ini" if root else None
+
+
+def _pace_key(options):
+    return hashlib.sha256(json.dumps(rate_key(options),default=str).encode()).hexdigest()
+
+
+def _global_pace(options):
+    path=_pace_cache_file()
+    if path and path.is_file():
+        try:
+            rate=float(QSettings(str(path),QSettings.IniFormat).value(_pace_key(options),0))
+            if .0002<=rate<=.015:return rate
+        except (ValueError,TypeError):pass
+    return _READING_RATES.get(rate_key(options))
+
+
+def _save_global_pace(options,rate):
+    if not .0002<=rate<=.015:return
+    previous=_global_pace(options) or rate
+    measured=(previous+rate)/2
+    _READING_RATES[rate_key(options)]=measured
+    path=_pace_cache_file()
+    if path:
+        settings=QSettings(str(path),QSettings.IniFormat)
+        settings.setValue(_pace_key(options),measured)
+        settings.sync()
+
+
+def narration_windows(lines, span):
+    from bisect import bisect_left
+    # Split by source timestamps, not number of captions. Keep gaps with no speech.
+    count=max(1,(span+129999)//130000)
+    edges=[round(i*span/count) for i in range(count+1)]
+    times=[t for t,_ in lines]
+    indices=[bisect_left(times,t) for t in edges]
+    return [(edges[i],edges[i+1],a,b) for i,(a,b) in enumerate(zip(indices,indices[1:])) if b>a]
+
+
+def prepare_review(clips, options, timeline_end, progress,part_done=None):
     clips = sorted(clips, key=lambda clip: clip.start)
     start = clips[0].start
     span = timeline_end - start
@@ -309,7 +381,7 @@ def prepare_review(clips, options, timeline_end, progress):
     progress("Gemini đang viết lời dẫn…" if options.api_key else "Đang viết lời dẫn…")
     density = {"brief": .0016, "detail": .0027}.get(options.pace, .0022)
     if options.configured_pacing:
-        measured=_READING_RATES.get(rate_key(options))
+        measured=_global_pace(options)
         if measured:
             density=min(density,measured*.93)
         density *= options.review_density / 100 * options.voice_speed / 100
@@ -317,13 +389,16 @@ def prepare_review(clips, options, timeline_end, progress):
     if options.review_mode=="summary":
         progress("Review tóm tắt…")
         budget=max(4,round(budget*.6))
-    words=write_review(lines,options,budget)
+    windows=None
+    if part_done and options.configured_pacing and options.writer_provider!="extract" and span>130000:
+        windows=narration_windows([(t-start,x) for t,x in lines],span)
+    words=sanitize_spoken_text(write_review(lines,options,budget,part_done,windows))
     if not words.strip():
         raise ValueError("Không tạo được lời dẫn từ nguồn đã chọn.")
-    return ReviewScript(start, span, lines, words)
+    return ReviewScript(start, span, lines, words,windows)
 
 
-def finish_review(script, options, progress, imported=None):
+def finish_review(script, options, progress, imported=None,part_done=None):
     options.directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".review-", dir=options.directory) as folder:
         workspace = Path(folder)
@@ -332,7 +407,7 @@ def finish_review(script, options, progress, imported=None):
         staging.mkdir()
         output = staging / "Review-phim.wav"
         if options.configured_pacing and not imported:
-            render_review_passages(script, options, workspace, output)
+            render_review_passages(script, options, workspace, output,part_done)
         else:
             speech = imported or render_voice(script.words, options, workspace)
             _, duration, has_audio, *_ = probe(speech)
@@ -367,8 +442,11 @@ def fit_review_take(speech, output, tempo, limit=None, pcm=False):
                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=180)
 
 
-def render_review_passages(script, options, workspace, output):
+def render_review_passages(script, options, workspace, output,part_done=None):
     passages = [part.strip() for part in re.split(r"\n\s*\n", script.words, maxsplit=31) if part.strip()]
+    if script.windows:
+        passages=script.words.split("\n\n")
+        if len(passages)!=len(script.windows):raise ValueError("Số đoạn lời dẫn không khớp với mốc cảnh.")
     if not passages:
         raise ValueError("Không có lời dẫn để tạo âm thanh.")
     pause = options.review_pause
@@ -376,16 +454,20 @@ def render_review_passages(script, options, workspace, output):
     for index, text in enumerate(passages):
         take = workspace / f"part-{index}"
         take.mkdir()
-        speech = render_voice(text, options, take)
-        pcm = take / "converted.wav"
-        fit_review_take(speech, pcm, options.voice_speed / 100, pcm=True)
+        cache=getattr(part_done,"cache",None)
+        pcm=cache("review",index,[text,options.voice_speed]) if cache else take/"converted.wav"
+        if not pcm.is_file():
+            speech=render_voice(text,options,take)
+            tmp=take/"voice-fitted.wav"
+            fit_review_take(speech,tmp,options.voice_speed/100,pcm=True)
+            tmp.replace(pcm)
         pcm_paths.append(pcm)
+        if part_done:part_done("speech",index+1,len(passages))
     frames = sum(pcm_frame_count(path) for path in pcm_paths)
     count=sum(len(part.split()) for part in passages)
     if count>=12 and options.voice_speed>0:
-        key=rate_key(options)
         rate=count*24/frames*100/options.voice_speed
-        _READING_RATES[key]=(_READING_RATES.get(key,rate)+rate)/2
+        _save_global_pace(options,rate)
     gap_frames = pause * 24
     excess = frames + gap_frames * (len(pcm_paths)-1) - script.span * 24
     if len(pcm_paths)>1 and excess>0:
@@ -396,9 +478,22 @@ def render_review_passages(script, options, workspace, output):
         raise ValueError("Lời dẫn dài hơn video ở tốc độ đã chọn. Giảm mật độ lời dẫn hoặc rút gọn ngữ cảnh.")
     with wave.open(str(output), "wb") as target:
         target.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        cursor=0
+        remaining=frames+gap_frames*(len(pcm_paths)-1)
         for index, pcm in enumerate(pcm_paths):
-            if index:
-                target.writeframesraw(bytes(gap_frames * 2))
+            earliest=cursor+(gap_frames if index else 0)
+            desired=script.windows[index][0]*24 if script.windows else earliest
+            begin=max(earliest,min(desired,script.span*24-remaining))
+            gap=begin-cursor
+            while gap:
+                n=min(gap,65536)
+                target.writeframesraw(bytes(n*2))
+                gap-=n
+            length=pcm_frame_count(pcm)
+            cursor=begin+length
+            remaining-=length+gap_frames
+            if script.windows:
+                script.windows[index]=(round(begin/24),round(cursor/24),0,0)
             with wave.open(str(pcm), "rb") as source:
                 while data := source.readframes(65536):
                     target.writeframesraw(data)

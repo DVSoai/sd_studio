@@ -1,0 +1,109 @@
+"""Single-pass FFmpeg compositor for supported SDR video stacks."""
+import math
+import subprocess
+from pathlib import Path
+from animation_curves import expression, points_for
+from timeline_project import probe
+
+
+def _active(points, duration):
+    # Use only for non-negative, linear/hold curves. Include the last endpoint.
+    values=points_for(points)
+    if not values:
+        return "1"
+    segments=[]
+    start=0.
+    prev=values[0]["value"]
+    for point in values+[dict(time=duration,value=values[-1]["value"])]:
+        stop=min(duration,point["time"])
+        if stop>start and max(prev,point["value"])>0.0001:
+            if segments and segments[-1][1]==start:
+                segments[-1]=(segments[-1][0],stop)
+            else:
+                segments.append((start,stop))
+        start,prev=stop,point["value"]
+    return "+".join(f"between(t,{a:.8f},{b:.8f})" for a,b in segments) or "0"
+
+
+def _shift_fade(points,start):
+    # Fade filters see timeline timestamps after setpts, not clip-relative time.
+    if len(points)!=2:return None
+    a,b=points
+    if a.get("easing","linear")!="linear" or "range" in a:return None
+    direction={(0,1):"in",(1,0):"out"}.get((a["value"],b["value"]))
+    if not direction:return None
+    return f"fade=t={direction}:alpha=1:st={start+a['time']:.8f}:d={b['time']-a['time']:.8f}"
+
+
+def build(project,filters):
+    width,height,fps=project.width,project.height,project.fps
+    if project.transitions or project.color_settings!=(0.,1.,1.):
+        return None
+    layers=[c for track in project.tracks if track.visible for c in project.clips
+            if c.track==track.id and c.kind!="audio"]
+    if not 1<=len(layers)<=16:return None
+    count=(project.duration*fps+999)//1000
+    sources={}
+    args=[]
+    graph=[f"color=c=black:s={width}x{height}:r={fps},format=rgb24[base0]"]
+    for i,c in enumerate(layers):
+        if (c.kind!="video" or c.filters or c.motions or c.cover or c.watermark_removal or c.chroma or c.crop
+            or any(c.crop_edges) or c.speed!=1 or c.waveform or c.watermark or c.logo
+            or any(k not in ("opacity","swirl","reveal") and v for k,v in c.keys.items())
+            or any(len(v)>24 or any(p.get("easing","linear") not in ("linear","hold") for p in v)
+                   for v in c.keys.values())):
+            return None
+        if c.path not in sources:sources[c.path]=probe(Path(c.path))
+        _,_,_,w,h,_=sources[c.path]
+        scale=min(width/w,height/h)*c.base_value("scale")
+        w,h=round(w*scale),round(h*scale)
+        if (c.start*fps)%1000 or min(w,h)<2 or w*h>width*height*4:return None
+        start,end=c.start/1000,c.end/1000
+        args.extend(["-hwaccel","none","-threads","2","-ss",str(c.trim/1000),"-t",str(c.duration/1000),
+                     "-i",str(Path(c.path).resolve())])
+        def curve(key,t):
+            return expression(c.keys.get(key,[]),c.base_value(key),t)
+        opacity=points_for(c.keys.get("opacity",[]))
+        fade=_shift_fade(opacity,start)
+        dynamic=bool(c.keys.get("reveal") or c.base_value("reveal")!=1 or (opacity and not fade))
+        chain=f"[{i}:V:0]setpts=PTS-STARTPTS,fps={fps},scale={w}:{h},setsar=1,format=rgba"
+        if dynamic:
+            reveal=curve("reveal","T")
+            alpha=curve("opacity","T") if not fade else "1"
+            graph.append(f"nullsrc=s={w}x2:r={fps},format=gray,geq=lum='255*({alpha})*lt(X,W*({reveal}))',scale={w}:{h}:flags=neighbor[mask{i}]")
+            graph.append(chain+f"[rgb{i}]")
+            chain=f"[rgb{i}][mask{i}]alphamerge=shortest=1"
+        elif not fade and c.base_value("opacity")!=1:
+            chain+=f",colorchannelmixer=aa={c.base_value('opacity')}"
+        swirl=c.keys.get("swirl",[])
+        rotation=c.base_value("rotation")
+        if swirl or rotation or c.base_value("swirl"):
+            side=2*math.ceil(math.hypot(w,h)/2)
+            enabled="1" if rotation else _active(swirl,c.duration/1000)
+            chain+=f",pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+            chain+=f",rotate=angle='({rotation}+90*({curve('swirl','t')}))*PI/180':c=black@0:enable='{enabled}'"
+        chain+=f",setpts=PTS-STARTPTS+{start:.8f}/TB"
+        if fade:chain+=","+fade
+        graph.append(chain+f"[layer{i}]")
+        x,y=c.base_value("x")*width,c.base_value("y")*height
+        graph.append(f"[base{i}][layer{i}]overlay=x={x}-w/2:y={y}-h/2:format=rgb:"
+                     f"enable='gte(t,{start})*lt(t,{end})':eof_action=repeat[base{i+1}]")
+    graph.append(f"[base{len(layers)}]"+",".join([*filters,"format=yuv420p"])+"[out]")
+    if len(str(args))+sum(map(len,graph))>24500:return None
+    return args,graph,count
+
+
+def render(executable,plan,destination,encoder,progress,process):
+    args,graph,count=plan
+    cmd=["-y","-progress","pipe:1","-nostats","-filter_complex_threads","3",*args,
+         "-filter_complex",";".join(graph),"-map","[out]","-frames:v",str(count),
+         "-an","-c:v",*encoder,"-pix_fmt","yuv420p"]
+    if destination.suffix.lower() in (".mov",".mp4"):cmd+=["-movflags","+faststart"]
+    with process(executable,[*cmd,str(destination)],stdout=subprocess.PIPE) as child:
+        last=0
+        for line in child.stdout:
+            if line.startswith(b"frame="):
+                last=int(line.partition(b"=")[2])
+                if progress:progress(last,count)
+        child.wait()
+    if last!=count:raise RuntimeError("FFmpeg xuất thiếu khung hình.")

@@ -1,5 +1,9 @@
 """Qt settings profile and the text-file compatibility layer for media workers."""
 import base64
+import hashlib
+
+_LEGACY_REVIEW_HASHES = {'072670967e661c1a136f73cc3346a61f945776e31344bf5fcc473821579a191a',
+    'f4c641bc9f3799f501bc255ee67f2009bf7f2b9042c968b098b4fbb080f2bc57'}
 import ctypes as ct
 import json
 import os
@@ -150,6 +154,8 @@ class Profile:
                 validate_url(values[url], True)
 
     def migrate_translation(self):
+        if self.read("review-context-revision")!="219":
+            self.save({},migrate="review")
         if self.read("translation-batch-revision") not in ("","0","1"):
             return
         self.save({}, migrate=True)
@@ -161,7 +167,14 @@ class Profile:
         if not lock.tryLock(1000):
             raise OSError("Cửa sổ khác đang lưu thiết lập.")
         try:
-            if migrate:
+            if migrate=="review":
+                if self.read("review-context-revision")=="219":
+                    return
+                old=self.read("review-context").strip().replace("\r\n","\n")
+                if hashlib.sha256(old.encode()).hexdigest() in _LEGACY_REVIEW_HASHES:
+                    changes["review-context"]=""
+                    changes["review-style"]="chinese_movie_story"
+            elif migrate:
                 if self.read("translation-batch-revision") not in ("","0","1"):
                     return
                 if self.read("review-style") in ['chinese_movie_costume', 'chinese_movie_urban', 'chinese_movie_family', 'international_cinema', 'international_television', 'international_comedy', 'international_anime']:
@@ -174,7 +187,9 @@ class Profile:
                     changes["voiceover-web-browsers"]="2"
             self.validate(changes)
             payload = {k:protect(v) if k.startswith("assistant-key-") else v for k,v in changes.items()}
-            if migrate:
+            if migrate=="review":
+                payload["review-context-revision"]="219"
+            elif migrate:
                 payload["translation-batch-revision"]="2"
             previous = {}
             try:
@@ -187,7 +202,8 @@ class Profile:
                 config=QSettings(str(self.ini),QSettings.IniFormat)
                 profile={k:self.read(k) for k in sorted(self.keys) if not k.startswith("assistant-key-")}
                 if migrate:
-                    profile={**self.saved,**changes}
+                    current=config.value("preferences/profile",{})
+                    profile={**(current if isinstance(current,dict) else {}),**changes}
                 config.setValue("preferences/profile",profile)
                 config.sync()
                 if config.status()!=QSettings.NoError:

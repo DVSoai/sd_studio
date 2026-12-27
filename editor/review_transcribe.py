@@ -151,31 +151,48 @@ def export_stt(ai, source, output, language, precise=False):
                         "-f", "f32le", str(raw)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if raw.stat().st_size < 4:
             raise ValueError("Không tìm thấy âm thanh trong tệp.")
+        resume=os.environ.get("SD_FAST_STT_RESUME")=="1" and not precise
         model = WhisperModel(str(model_directory(ai)), device="cpu", compute_type="int8",
+                             cpu_threads=max(1,(os.cpu_count() or 2)-1) if resume else 0,
                              local_files_only=True)
         if not hasattr(model.hf_tokenizer, "token_to_id"):
             model.hf_tokenizer = model.hf_tokenizer.compile()
         audio = np.memmap(raw, dtype="<f4", mode="r")
         try:
+            offset_ms=0
+            count=0
+            if resume and output.is_file():
+                import re
+                raw_rows=output.read_bytes().decode("utf8","ignore").replace("\r\n","\n").split("\n\n")[:-1]
+                valid=[]
+                for block in raw_rows:
+                    match=re.match(r"^([0-9]+)\n[0-9:,]+ --> (\d+):(\d+):(\d+),(\d{3})\n.+",block)
+                    if not match or int(match[1])!=len(valid)+1:break
+                    h,m,sec,ms=map(int,match.groups()[1:])
+                    offset_ms=((h*60+m)*60+sec)*1000+ms
+                    valid.append(block)
+                count=len(valid)
+                output.write_text("".join(b+"\n\n" for b in valid),encoding="utf8")
+                if offset_ms*16>=len(audio):return
             if precise:
                 sys.path.insert(0,str(Path(__file__).resolve().parent))
                 sys.path.append(str(ai / "voice-runtime" / "Lib" / "site-packages"))
                 from subtitle_timing import captions
                 segments, info = captions(model, audio, language)
             else:
-                segments, info = model.transcribe(audio, language=language or None,
+                segments, info = model.transcribe(audio[offset_ms*16:], language=language or None,
                                                   beam_size=5, vad_filter=False)
             print("language", info.language, info.language_probability, flush=True)
-            count = 0
-            with output.open("x", encoding="utf-8") as stream:
+            with output.open("a" if resume else "x", encoding="utf-8") as stream:
                 for segment in segments:
                     line = segment.text.strip()
-                    start, end = round(segment.start * 1000), round(segment.end * 1000)
+                    start, end = offset_ms+round(segment.start * 1000), offset_ms+round(segment.end * 1000)
                     if not line or end <= start:
                         continue
                     count += 1
                     a, b = stamp(start), stamp(end)
                     stream.write(f"{count}\n{a} --> {b}\n{line}\n\n")
+                    if resume:stream.flush()
                     print(f"[{a} – {b}] {line}".replace(",", ".", 2), flush=True)
         finally:
             del audio

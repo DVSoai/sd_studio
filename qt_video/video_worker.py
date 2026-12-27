@@ -408,8 +408,9 @@ class Worker:
             if Path(j["Path"]).exists():
                 j.update(Status=ERROR,Error="Tệp đã tồn tại.")
             else:
-                if not retry and r.get("batch"):
-                    j["Quality"]=self.quality
+                # A queued item retains its own selection, including explicit best.
+                quality=str(j.get("Quality") or "").lower().removesuffix("p")
+                j["Quality"]=quality if quality in QUALITY else self.quality
                 j.update(Status=BUSY,Error="")
                 self.progress(j["Url"],"start")
         self.save(name,jobs)

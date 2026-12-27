@@ -14,7 +14,7 @@ comic-detection-size comic-inpainting-size comic-font-size comic-context-notes
 review-online-engine review-online-language review-online-records-edge review-online-records-capcut
 review-capcut-catalog-url review-online-voice-capcut review-online-voice-edge review-online-voice-google
 review-local-language review-local-voice review-capcut-url review-capcut-private
-review-voice-id review-context-profiles review-style review-tone
+review-mode review-voice-id review-context-profiles review-style review-tone
 review-genre review-ai-mode review-ai-source review-context
 review-rate review-gap-ms review-pause-ms review-density
 review-voice-engine review-local-engine review-reference review-reference-enabled

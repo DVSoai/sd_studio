@@ -73,6 +73,33 @@ class Update219(unittest.TestCase):
         with patch("timeline_review.configured_narration",narrate):
             self.assertEqual(write_review([(i,str(i)) for i in range(640)],opts,800).split(),list(map(str,range(0,640,80))))
 
+    def test_context_preserved(self):
+        p=self.profile
+        p.save({"review-context":"Ghi chú riêng","review-style":"international_anime"})
+        p.migrate_translation()
+        self.assertEqual(p.read("review-context"),"Ghi chú riêng")
+
+    def test_speech_cache(self):
+        import os
+        import timeline_review as t
+        with patch.dict(os.environ,{"LOCALAPPDATA":str(self.root)}),patch.dict(t._READING_RATES,clear=True):
+            opt=ReviewOptions("subtitle","vi","","","vi","vi","google",False,self.root)
+            t._save_global_pace(opt,.0023)
+            t._READING_RATES.clear()
+            self.assertEqual(t._global_pace(opt),.0023)
+            self.assertEqual(t.clean_narration("## Chào 👩‍🏫 bạn 🌼!"),"Chào bạn!")
+            self.assertEqual(t.normalize_review_mode("Review tóm tắt"),"summary")
+            self.assertEqual(t.normalize_review_mode("other"),"detailed")
+
+    def test_tools(self):
+        from ai_agent import request_tools,_tool_result_is_pending
+        self.assertNotIn("video-queue",request_tools("Edit Video"))
+        self.assertIn("video-queue",request_tools("Edit Video",["download"]))
+        self.assertIn("project-info",request_tools("Edit Video"))
+        self.assertTrue(_tool_result_is_pending(dict(ai_jobs=[dict(status="running")])))
+        self.assertFalse(_tool_result_is_pending(dict(status="done")))
+        self.assertTrue(_tool_result_is_pending(dict(status="queued")))
+
     def test_claude(self):
         provider=SimpleNamespace(id="claude",model="m",key="dummy",url="https://example.invalid/messages")
         response=MagicMock()

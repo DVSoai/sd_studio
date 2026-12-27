@@ -648,7 +648,9 @@ class AutomationPage(QFrame):
             field("Voice" if review else "voice","Mã giọng")
             field("Speed" if review else "speed","Tốc độ (%)",100).setRange(50,200)
             if review:
-                field("ReviewMode","Kiểu review","Review đầy đủ",["Review đầy đủ","Review tóm tắt"])
+                from studio_preferences import preference
+                default_kind="Review tóm tắt" if preference("review-mode")=="summary" else "Review đầy đủ"
+                field("ReviewMode","Kiểu review",default_kind,["Review đầy đủ","Review tóm tắt"])
                 field("Writer","Nguồn viết lời","shared-review",["shared-review","local"])
                 field("Pace","Nhịp lời dẫn","normal",["brief","normal","detail"])
                 for key,label in [("Context","Ngữ cảnh"),("Character","Nhân vật"),("Plot","Cốt truyện"),("Genre","Thể loại"),("Style","Phong cách")]:field(key,label)

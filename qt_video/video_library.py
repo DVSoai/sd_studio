@@ -407,6 +407,16 @@ class Library(QDialog):
                 return
             self.loading=False
             self.rows=rows or []
+            target=getattr(self,"focus_export",None)
+            if target:
+                self.focus_export=None
+                row=next((r for r in self.rows if r["path"]==target),None)
+                if row:
+                    self.section=row["section"]
+                    self.filter=0
+                    self.source=""
+                    self.series=row["series"]
+                    self.search.setText(target.name)
             self.render()
             if error:
                 self.summary.setText(error[:85])
@@ -572,6 +582,25 @@ class Library(QDialog):
         files=paths or [x["path"] for x in self.chosen() or self.current()]
         if not files:
             return
+        if all(Path(f).suffix.lower() in {".mp4",".mov",".mkv",".avi",".webm",".m4v",".ts",".rnv"} for f in files):
+            dlg=QDialog(self)
+            dlg.setWindowTitle("Tạo dự án từ Kho")
+            layout=QVBoxLayout(dlg)
+            layout.addWidget(QLabel(f"Đã chọn {len(files)} video · Chọn trình biên tập"))
+            for label,code in (("Fast Edit",2),("Edit Video",1),("Hủy",0)):
+                b=QPushButton(label)
+                b.clicked.connect(lambda checked=False,n=code:dlg.done(n))
+                layout.addWidget(b)
+            mode=dlg.exec()
+            if not mode:return
+            if mode==2:
+                host=self.parent()
+                if getattr(getattr(host,"fast_edit",None),"busy",False):
+                    return QMessageBox.warning(self,"Fast Edit","Đang xử lý dự án khác.")
+                self.accept()
+                host.dispatch("Fast Edit")
+                host.fast_edit.create_from_library([str(f) for f in files])
+                return
         def project():
             dest=self.root/"Projects"/(uuid4().hex+".rncclone")
             dest.parent.mkdir(exist_ok=True)

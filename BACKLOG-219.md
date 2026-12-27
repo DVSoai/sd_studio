@@ -1,0 +1,315 @@
+# Đối chiếu Rinachi 219 · Các mục cần kiểm tra và xử lý
+
+Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã mới trước khi đánh dấu hoàn thành.
+
+ Tôi đã đọc báo cáo rà soát dichnguoc/analysis/SD-Studio-vs-Rinachi-219-full-review.md và kiểm tra lại vài
+  điểm trong code hiện tại (báo cáo lập 12:12, trước khi Fast Edit hoàn tất lúc 13:31 — riêng Fast Edit giờ
+  đã có). Với các mảng SD đã làm, những chỗ còn thiếu so với Rinachi 219:
+
+  Kho & Tải video
+
+  - Thiếu Trang Hôm nay, TMDB/Dramabos, tìm danh mục công khai YouTube/TikTok/Facebook; chưa có hồ sơ
+  cookie/phiên đăng nhập (chỉ dùng khách).
+  - Cache danh mục/tập trên đĩa chưa dùng ở Qt (mở lại nguồn vẫn gọi mạng); chưa resume tệp dở theo byte; bố
+   cục lưu khác (Output/... vs <root>/<Platform>/<Series>), thiếu suy metadata từ đường dẫn.
+  - Chạy cả hàng ghi đè chất lượng đã chọn từng mục bằng thiết lập chung; thiếu vài tên miền Hongguo/kylin,
+  iQIYI thiếu phantomjs; theo dõi thiếu đồng bộ mùa/tập mới; Manju chỉ link đơn.
+  - Kho: thiếu library/picker dùng chung, 3 chế độ chọn có ô tích (xóa/ghép/tạo dự án), menu chuột phải, hộp
+   hoàn tất ghép ảo, cache ảnh bìa/khung thật, tự làm mới 20s, giới hạn 20.000 tệp, kiểm MP4/.rnv khi quét;
+  lịch sử ghép/xuất lưu txt thay vì INI/JSON.
+  - Player .rnv: thiếu tốc độ, âm lượng, toàn màn hình/HUD, phím tắt, nạp trước tập kế, chuẩn hoá
+  virtual_audio.
+
+  Edit Video
+
+  - Thiếu window export (xuất theo khoảng thời gian), recovery/checkpoint, export watchdog, export
+  memory/preferences, turbo export đầy đủ.
+  - Thiếu xóa watermark gốc, auto OCR dò dải phụ đề cứng, source_spans cho che phụ đề, gộp cue khi đọc
+  (speech_phrasing), quản lý generated_speech, language detection, voiceover acoustics/reconnect.
+  - Review: thiếu script_package (VOICE/CAPTION/3 hook), local vision/visual_scenes đọc khung hình, chống
+  lặp câu giữa các phần (continuity), 7 prompt thể loại (SD gộp 1 ghi chú), MAX_REVIEW_FIT_RATIO; chọn kiểu
+  review trong Thiết lập chung chưa có (mới có ở dialog/Auto).
+  - Định dạng dự án SD là JSON RINACHI-CLONE-VIDEO-3, không mở chéo được .rnc; gain track tối đa 2.0 vs
+  10.0; thiếu vài trường Clip (speaker_gender, voiceover_source_track_id, voiceover_ranges,
+  editor_subtitle_path, text_wrap, line_spacing riêng).
+
+  STT / Dịch / Web AI
+
+  - STT chỉ CPU int8: thiếu GPU/CUDA + fallback, lọc lời hát, 7 dialogue style + fidelity, dialogue review
+  (story bible/audit/memory), dialogue quality, online repair, translation_bounds chi tiết (cue 1200 ký tự,
+  fragment ID, 4500 nguồn, partial batch, sub_offset/succeeded_batch), checkpoint job dài, TTS online song
+  song.
+  - Web: mở browser mới mỗi đợt (thiếu service Web duy trì nhiều phiên, engine dùng chung); thiếu kiểm tra
+  đăng nhập bằng cookie DB, đính kèm ảnh, chat mới/xóa/temporary chat/từ chối cookie, ChatGPT Qt, web
+  health/capacity, phân loại lỗi/cooldown xuyên tác vụ.
+  - Direct voiceover: thiếu voiceover_plan, phân loại lỗi Web (mất kết nối/chờ nguồn/hết dung lượng/phiên),
+  pause/resume, cache fragment, sửa lỗi chỉ định.
+
+  TTS / Voice clone
+
+  - TTS thiếu loudness/normalize, preserve formants, preview streaming, retry/cooldown tổng quát ngoài Edge,
+   kiểm PCM toàn bộ, tự cài model/runtime clone trong job.
+  - Voice clone thiếu chọn thiết bị thu, waveform/mức tín hiệu, thông báo lỗi micro chi tiết,
+  snapshot/resolve selection đầy đủ.
+
+  Manga / Dịch truyện
+
+  - Nguồn/Kho: thiếu availability theo ngôn ngữ + cache metadata/content, tải trang song song, ưu tiên/hủy
+  ảnh bìa, nhiều thư mục Kho, nút Đọc từ đầu/Mới nhất/Đọc tiếp.
+  - Reader: thiếu cuộn liên tục lazy-load, zoom/fit/neo vị trí, slider/thumbnail/drawer chương, ẩn điều
+  hướng, menu sửa/xóa bản ghi.
+  - Dự án truyện: không mở .rcomic; thiếu mô hình panels (tách/ghép panel), đổi tên/xóa/thùng rác; comic
+  thiếu prompt Review theo review-style/tone, kiểm tra ghi chú lời dẫn không rõ, cửa sổ dải ảnh liên tục,
+  xuất SRT theo trang trong app, camera_keys.
+  - Brush/layers thiếu công cụ chọn/retouch nhiều chế độ, nét mềm, phím tắt cọ, tay nắm đổi kích thước vùng,
+   Ctrl+wheel zoom.
+
+  Auto
+
+  - Thiếu cover upload, speech monitor; node Kho chỉ dùng danh sách đường dẫn/copy media-library.txt, chưa
+  chọn từ Kho thật hay đăng ký video đã xuất vào Kho.
+  - Nguồn tải trong Auto chỉ Hongguo/Huolong (thiếu Mango/WeTV/iQIYI/DramaBox/Anime/TV).
+  - OAuth YouTube 1 kênh, upload 1 PUT (không chia chunk/tiến độ/ảnh bìa/tùy chọn); Facebook/TikTok cơ bản,
+  thiếu tùy chọn/xử lý lỗi.
+  - Thiếu AutomationLock toàn UI, RunJournal/input signature, thư viện workflow tách file; worker gọi
+  python.exe trên PATH.
+
+  AI / MCP
+
+  - Chưa phải tool-calling tổng quát: thiếu tool registry schema, ui_* và tool
+  editor/timeline/workflow/download/preferences/jobs, ask_user, tool loop nhiều bước, nén kết quả tool,
+  receipt/reply recovery, che khoá dữ liệu, McpGateway nội bộ, free pool/gpt4free, pricing/billing.
+  - Ít provider hơn; thiếu OpenAI Responses, prompt cache system, rate window/retry 3 lần/usage
+  callback/error category/Retry-After.
+
+  Shell / Thiết lập
+
+  - Thiếu support API, dọn rác nhóm cache/Kho/dự án có hủy/tiến độ, theme/appearance/font Qt (đang qua
+  WinForms C#), network diagnostics, cpu governor, dialog guard, cảnh báo dung lượng đĩa; chưa migrate
+  registry/đường dẫn cũ Rinachi; TLS chưa thống nhất secure_http/CA/Windows trust store.
+
+  Ngoài các mảng trên, còn nguyên khối chưa có: trình chỉnh ảnh (đang mở Paint), Soạn lời thoại, SRT đa ngôn
+   ngữ, auth/credit/pricing, bootstrap/update/protocol ký, và việc gỡ dần WinForms/SDStudio.Services.exe.
+
+
+## Cập nhật 27/12/2026 15:05 · ưu tiên khi tiếp tục
+
+- Đã sửa ghi đè chất lượng hàng đợi trong qt_video/video_worker.py. test_queue_quality.py kiểm tra cả mã nguồn và bản đóng gói, mô phỏng tải từng mục và thử lại. Chưa tải mạng lại. Đã có tạo Fast Edit từ nhiều video trong Kho.
+- Fast Edit còn cần tự chạy tiếp sau khi phục hồi đăng nhập Web (hiện tiếp tục thủ công), thử visual_scenes thực với SmolVLM và llama-mtmd-cli chưa có trên máy, đối chiếu chi tiết mask và hiệu ứng từng khung, nhãn từng hành động undo và trình chỉnh ảnh đầy đủ. Thử kéo thả trực tiếp, 120 fps và dự án lớn. Mới nhập .rnc JSON rõ sang .sdfast, chưa hỗ trợ RNCX hoặc trao đổi hai chiều.
+- Đối chiếu lại phim dài cả ba chế độ với cùng engine giọng trên Release cuối. Xem DESKTOP-QT.md để biết kết quả hiện tại. Tiếp tục các mục Kho và Tải video ở trên, đặc biệt cache danh mục/tập, tải tiếp theo byte, theo dõi mùa/tập và trình chọn media dùng chung.
+## Đối chiếu bổ sung ngày 27/12/2026 · báo cáo 15:01
+
+Phạm vi thực hiện trước khi tiếp tục backlog
+
+- Đã sửa cách lấy nguồn giọng và mã giọng, phân biệt CapCut trực tiếp với dịch vụ, mặc định filter_params và Che Sub, xóa dấu và mở tab tương ứng, tick xóa riêng, đổi khung xuất thật, nhận dạng xoay metadata, khôi phục vị trí khi LoadedMedia, giới hạn end, âm lượng từng lớp, thay đổi tên mẫu không xóa kết quả, xuất lại hỗn hợp, mở Kho tại tệp vừa xuất. Có cắt và vẽ trên ảnh chụp, thẻ mẫu, đọc thêm trường dự án JSON, lưu các câu STT hoàn tất để chạy tiếp và tự chạy tiếp một video được chọn sau khi người dùng chủ động đăng nhập AI Web thành công.
+- Kiểm tra lại thêm với người dùng trước khi đánh dấu tương đương toàn bộ. Cần đăng nhập thật, so sánh cả chuỗi cài đặt giọng và tên giọng gốc, kiểm tra các mẫu .rnc JSON ngoài dự án tự tạo, kiểm tra film dài Whisper Small sau khi tránh tranh CPU. Chưa hỗ trợ RNCX và ghi dự án tương thích hai chiều. Ảnh chụp chưa thay thế trình sửa ảnh đầy đủ. Cần kiểm thử giao diện thủ công định vị Kho, xác nhận lại hiển thị trường nâng cao và các mẫu nhiều lớp. Chưa so sánh từng khung hoặc chất lượng thoại của 3 chế độ với Rinachi.
+- Kho và Tải video đã có cache đĩa danh mục 10 phút, danh sách tập 5 phút, nút làm mới bỏ qua cache, thêm năm miền Hồng Quả và nối lại MP4 trực tiếp bằng ETag mạnh cùng If-Range. Bài thử mô phỏng giữ đúng dữ liệu khi máy chủ trả 206 hoặc trả tệp mới 200. Chưa bao phủ HLS và các engine riêng. Còn các mục ở đầu tài liệu, gồm Hôm nay, TMDB, Dramabos, tìm danh mục công khai, quản lý phiên và picker dùng chung.
+
+
+## Báo cáo UI và logic bổ sung sau Fast Edit · 27/12/2026
+
+**Chờ người dùng review Fast Edit trước khi chuyển sang các phần còn lại.** Đây là báo cáo phân tích tĩnh do người dùng cung cấp. Kiểm tra lại mã, phiên bản và đầu ra thật trước khi sửa, nhất là quy định kích thước phần tải TikTok. Mục 1, 2, 5 có phần dùng chung với Fast Edit. Đối chiếu trạng thái trong DESKTOP-QT.md để tránh sửa trùng.
+
+  P0 — nên sửa trước (sai đầu ra / crash / mất dữ liệu)
+
+  1. Xuất video bị hạ xuống 480 px rồi phóng lại khi có bộ lọc hoặc phối màu toàn dự án.
+     effects_engine.py:93,111,272-273,476-477: apply_preview_image_effects(... max_width=480), truyền None
+  vẫn thành 480. timeline_render.py:52-61 (apply_filter, dùng cả lúc export qua Decoder.read :470-471) và
+  timeline_render.py:352-354 (compose với project.color_settings, gọi max_width=None) đều đi qua đó.
+  native_layers.py:50 từ chối mọi dự án có filter/color nên mọi video 1080p/4K có filter hoặc phối màu đều
+  xuất từ ảnh 480px rồi scale ngược → mờ. Ảnh tĩnh có filter cũng vậy (:485-489).
+  2. Đường xuất native bỏ qua watermark_removal (xóa watermark gốc).
+
+     native_layers.py:50-55 loại trừ cover/chroma/crop/filters/watermark/logo nhưng thiếu
+  c.watermark_removal, chuỗi filter :69-90 không áp cover_frame. timeline_render.py:53 đường Qt có áp. Fast
+  Edit/Edit Video có xóa watermark gốc, không có các lớp khác → native path chạy và không xóa.
+  3. Đổi khung hình dự án xong preview sai tỉ lệ.
+     studio_editor.py:3298-3303 (select_profile) không gọi update_preview_size();
+  timeline_preview.py:219-220 tính self.size một lần lúc tạo; preview vẫn compose theo size cũ (:235) trong
+  khi export dùng project.width/height mới.
+  4. Crash StopIteration khi xóa layer đang là “Khoảng thời gian” của Che Sub.
+     timeline_project.py:240-241 find_track() dùng next() không default; video_overlays.py:37-43 active_at()
+   gọi nó mỗi khung (timeline_preview.py:254, timeline_render.py:497); studio_editor.py:1941-1956 xóa layer
+  không dọn project.subtitle_cover.track_id/clip.cover.track_id.
+  5. Review trong Auto / Fast Edit luôn dùng tốc độ 100%, nhịp normal.
+     Thiết lập Review ghi review-rate/review-gap-ms/review-pause-ms/review-density
+  (review_settings.py:108-110, preference_keys.py:19), Edit Video đọc đúng (timeline_review.py:90-94), nhưng
+   auto_worker.py:166 và fast_tools.py:86 đọc review-speed — khoá không có người ghi. Tương tự review-pace
+  (timeline_review.py:382, review_dialog.py:663) không widget nào ghi → nhánh brief/detail chết.
+  6. TikTok upload chia chunk sai khi file >16 MB.
+     editor/auto_publish.py:58-67: count=size//chunk (chia phần nguyên, phải là ceil); 20 MB → khai
+  total_chunk_count=1 nhưng gửi chunk 20 MB > chunk_size → TikTok từ chối.
+  7. Comic mất dữ liệu im lặng / crash khi mở file lỗi.
+     qt_video/comic_page.py:586,594: old=json.loads(self.path.read_text(...)) nằm ngoài try, chỉ bắt
+  OSError; nếu .rcomic hỏng → ném ValueError/KeyError sau khi ghi .tmp nhưng trước replace(), không lưu được
+   gì và vẫn báo “Chưa lưu”. comic_page.py:536-542 mở dự án không validate pages/regions → regions()
+  (:796-798) KeyError khi mở.
+  8. Auto: chuỗi “Tự nhận diện” bị gửi vào scan() và lịch legacy có thể làm sập trang Auto.
+     automation_page.py:616 truyền source.currentText() (“Tự nhận diện”) → auto_sources.py:52-53 hiểu là
+  nguồn/loại link → bấm “Quét và chọn tập” trong UI lỗi, còn chạy Auto thì có .replace("Tự nhận diện","")
+  (auto_worker.py:310) nên chạy được. automation_page.py:778,919 truy cập p["options"]["Mode"] không default
+   → plan migrate từ AutoSchedules.json/workspace cũ thiếu khóa → KeyError ngay trong __init__/refresh().
+
+  Kho & Tải video
+
+  - scan() nhận diện nền tảng bằng đường dẫn (video_library.py:50): video tải theo hàng đợi ghi thẳng
+  Output/<tên> - Tập 001.mp4 bị xếp “Video khác”; MangoTV/WeTV/iQIYI/DramaBox/Anime/TV/BiliBili/XHS/YouTube
+  không có nhãn/lọc; sidebar nền tảng chỉ 4 nút (:333).
+  - Tìm kiếm render lại toàn bộ và mất vùng chọn (:375,431,471-490), trích ảnh bìa ffmpeg lại mọi lần, không
+   cache.
+  - remove() không dọn tham chiếu (:663-675): không gỡ shelf-merged.txt, shelf-references-*,
+  video-history.txt, không cập nhật hàng đợi → worker.load() (:157-159) biến mục DONE thành lỗi “Tệp đã tải
+  không còn trên ổ đĩa”. Không chặn xóa tệp đang tải/đang xử lý (Rinachi chặn bằng danh sách blocked).
+  - select_range() (:515-523) ở cấp “bộ” xét item.data(ROLE)[0]["ep"] → gõ 1-5 chọn cả bộ chỉ vì tập đầu nằm
+   trong khoảng.
+  - Ghép ảo: build() gọi remember() sau khi tạo .rnv (:653-661,634-636) → lỗi ghi lịch sử làm cả tác vụ báo
+  lỗi dù file đã tạo. MergeDialog chốt self.suffix theo files[0] (:170) nhưng vẫn cho đổi thứ tự
+  (:161-169,230-236) → đuôi đích lệch định dạng.
+  - Phát .rnv khóa Kho vô hạn: play/work chạy rnv.py play bằng subprocess.run không timeout, busy=True,
+  reject() bị chặn (:389-393,539-574).
+  - Tiến độ hàng đợi không phải tiến độ: QueueDialog.set_items đặt % theo số tập xong (video_page.py:868),
+  thanh đứng 0% lúc tải; nhãn “Tốc độ —” (:939) không bao giờ cập nhật; chế độ hàng đợi không nối progress
+  (:1037-1039). Bong bóng tiến độ chỉ thuộc trang Tải video (transfer_dialog.py:185,210-213), không có khi
+  ẩn trang hoặc chạy hàng đợi.
+  - Race dán link: select_source(..., load=False) (video_page.py:1569-1596) không tăng catalog_serial/không
+  hủy catalog_worker; scan_link dùng đường này (:2577-2584) → phản hồi danh mục cũ đổ vào nguồn mới (:1985).
+  - MangoTV nói một đằng làm một nẻo: UI nói tìm được “liên kết MangoTV” (:1803) nhưng apply_search
+  (:1836-1845) gửi cả URL thành query → worker lọc 0 kết quả (video_sources.py:428-430); scan_link cho
+  mgtv.com tương tự (:2590-2593).
+  - Thiếu nút “Xóa bộ lọc” khi rỗng cho 6 nguồn mở rộng (:2026-2028; chỉ có ở Hongguo/Huolong :1670-1675 và
+  BiliBili/XHS/Links :1530-1538).
+  - Episodes rò dialog (:2176-2189 không deleteLater); “Chọn tất cả” khác giữa TV (chỉ hàng hiển thị) và
+  nguồn khác (gồm cả ẩn >50 tập) (:723); đổi phần phim không xóa tích ẩn (:701-720).
+  - Worker: links-add không chặn URL trùng (chỉ links-plan có, video_worker.py:352-374); links-validate trả
+  folder cứng Mạn kịch (:191); log >10 MB làm nút Nhật ký hỏng vĩnh viễn (:120-128,177-181); cảnh báo chất
+  lượng dùng max(width,height) thay vì min nên video dọc 720×1280 không cảnh báo khi xin 1080p
+  (video_sources.py:522 vs general_settings.py:1273); batch() khi không còn file trả dict thiếu ok
+  (video_worker.py:406) → TransferDialog.record báo “Không thể tải video.” oan (transfer_dialog.py:341-342);
+   Card.image_cache là dict cấp class tăng vô hạn (:338,440); nguồn “Internet Archive/Wikimedia Commons” có
+  trong worker (video_sources.py:404,525-556) nhưng UI không có nút.
+  - Dữ liệu chết: video-history.txt chỉ được ghi (video_worker.py:390), không nơi nào đọc. catalog-cache-mb
+  có UI/validate và ghi chú cache (general_settings.py:1274-1279) nhưng không có cache nào trong code.
+  - Thiếu mới so với Rinachi (chưa ghi BACKLOG): hộp “Thông báo tập mới” + đánh dấu đã xem
+  (download/workspace.py:1124-1202); Watchlist chọn nhiều/xóa hàng loạt/tìm cả tên gốc
+  (followed_movies.py:212-214,845-868); kiểm giới hạn khu vực Hỏa Long (huolong.py:23-27,582-687); nút “Chi
+  tiết lỗi” theo từng tập + dòng tốc độ theo bộ (shared_queue.py:236-325,374-445); “Mở video ghép ảo…” rời
+  (collections/video_library.py:958-961).
+
+  Edit Video / Phụ đề / Review
+
+  - Lăn chuột vùng cuộn làm đổi tham số: editor_inspector.py:32-43 + studio_editor.py:1359-1363; export
+  dialog nhiều QSpinBox/QDoubleSpinBox trong QScrollArea (export_dialog.py:219-220,285-291,303-329). Rinachi
+   có ClickToWheelSpinBox/DragOnlySlider (parameter_control.py:13,20).
+  - Fit lời dẫn Review không giới hạn & thiếu kiểm tra/viết lại: timeline_review.py:416-442 tăng tốc vô hạn
+  ((duration+15)/span), đường nhiều đoạn lại báo lỗi (:477-478); thiếu
+  measure_pace/script_issues/is_review_refusal+rewrite_request/_writing_evidence/_prepare_plot_context/_cast
+  _for_review/_dialogue_chapters/_review_intervals/_length_target/audio_continuity.smooth_review_joins
+  (Rinachi film_review/*). Ngân sách câu cố định theo .split() bỏ qua tiếng zh/ja
+  (timeline_review.py:138-166,282,300,382-388); ngữ cảnh bị cắt cứng options.context[:3600] (:288); span
+  tính toàn timeline kể cả khoảng trống (:366-371).
+  - Xuất SRT/auto subtitle gồm cả chữ logo, Review thì loại (subtitle_tracks.py:37-42,
+  auto_subtitles.py:96-100 vs review_dialog.py:56-58); subtitle_cues.format_subtitle_cues thiếu
+  mark_continuations/max_lines.
+  - Cắt đầu mất transition vào clip: studio_editor.py:2134-2136 + timeline_project.py:428-453.
+  - Nguy cơ vượt giới hạn dòng lệnh Windows khi xuất nhiều clip âm thanh: timeline_render.py:608-646 sinh 6
+  tham số/clip, mux()/export_layer_mp3() (:649-709) truyền hết vào argv, không chunk như
+  native_layers.py:92.
+  - Quick export vs Export đầy đủ mặc định sample rate khác: export_dialog.py:360-370 (compact 44.1 kHz,
+  full 48 kHz). speed_preset có trong ExportOptions/timeline_render/fast_worker nhưng
+  export_dialog.py:432-446 không truyền → Edit Video không chọn được fast/balanced/quality.
+  - Spinner “Thời lượng” Watermark vô tác dụng: overlay_dialogs.py:50 nhưng studio_editor.py:2874 luôn lấy
+  project.duration; :1629-1636 tự kéo dài watermark/logo đến hết timeline.
+  - Review/Lồng tiếng không có nút hủy: studio_editor.py:2960-3001 submit ThreadPool, closeEvent :3372-3375
+  chờ xong; chỉ bắt RUN_ERRORS (:3008-3030) nên wave.Error/KeyError có thể làm kẹt trạng thái nút.
+  - Chuyển cảnh centered không fade âm thanh: timeline_render.py:357-363.
+  - Hiệu ứng sai tên/mô tả: effects_engine.py:662-664 blur_in “Focus In” không blur; :683-688
+  grayscale/sepia/vignette trong MOTION_EFFECTS/TRANSITIONS nhưng clip_transform không dùng
+  saturation/vignette (:188-198) và evaluate_transition không có nhánh → chỉ crossfade thường.
+  - “Xóa khép khoảng” chỉ dồn cùng layer, không clear selected_ids (timeline_actions.py:450-465).
+  - Hiệu năng/rò: studio_editor.py:3192-3203,3231-3236 render đồng bộ mỗi seek/tick 33 ms; :1065-1099
+  refresh_library() dựng lại toàn bộ list mỗi lần changed (kể cả kéo crop/object :2704,2793); cache
+  audio_preview.py:14-29, media_thumbnails, timeline_widget.thumbnails không giới hạn (Rinachi có
+  PixmapCache, preview_proxy, seek_requests).
+  - Thư mục dữ liệu tách rời: review-pace.ini ở %LOCALAPPDATA%/SD Studio (timeline_review.py:325-353), draft
+   phụ đề ở SD Studio/Subtitles (subtitle_page.py:93) trong khi preference ở Rinachi Studio-clone
+  (studio_preferences.py:9) → công cụ dọn/migrate dễ sót.
+  - Nhỏ: review_dialog.py:125 model Gemini mặc định hard-code "gemini-3.8-flash" (chưa xác minh tồn tại → có
+   thể 404); timeline_preview.py:302-327 gain theo track.muted không theo track.visible (waveform lại theo
+  visible); edit_session.py:120,138 gọi python.exe PATH khi thiếu .venv.
+  - Thiếu mới so với Rinachi: Keyframe panel nâng cao (đồ thị nhiều dòng, chọn/kéo nhiều key, copy/paste,
+  đổi easing hàng loạt, lưu/mở .keyframes.json, đảo/lặp, áp sang clip khác — keyframe_panel.py); proxy
+  preview + cache + gộp seek; preflight FFmpeg theo filter khả dụng (transform_advanced.py:89-95); Workspace
+   dự án Edit Video (ảnh bìa/tên/gần đây/đổi tên/xóa — project_workspace.py); chụp ảnh preview
+  (save_preview_snapshot); zoom timeline giữ điểm dưới con trỏ; thanh tua bấm nhảy đúng chỗ; artwork hiệu
+  ứng; preset fade nhanh/xóa hết hiệu ứng mục; watermark seed/đổi lộ trình; waveform live filtergraph;
+  export_audio_disk.sparse_file/mix_block; auto_subtitles retry/resume/tách profile-layer; Review dialog
+  kiểm nguồn AI trước + stages tiến độ + _edit_plot_context.
+
+  STT / TTS / Web AI / Voice clone
+
+  - Giọng cục bộ chọn ở trang TTS không được lưu: tts_page.py:427-430 chỉ request("select") khi self.index
+  != 3; speech_jobs.py:259-263 chỉ lưu cho edge/google/capcut/capcut-web; không có chỗ nào ghi
+  tts-voice-vieneu/piper/chatterbox/kokoro/windows (kiểm grep) → đóng/mở lại TTS reset về giọng đầu; cũng
+  tách rời voiceover-local-voice/voiceover-online-voice-* của Thiết lập lồng tiếng.
+  - 6 khoá preference là code chết trong translation_engine.dubbing:
+  translation_engine.py:229,230,235,238,251 đọc voiceover-dialogue-style, voiceover-adaptation,
+  voiceover-custom-prompt, voiceover-story-review, voiceover-context-profiles, voiceover-context-name —
+  không có trong preference_keys.KEYS (:2-31) và không widget nào ghi → style/adaptation luôn mặc định,
+  nhánh “rà soát lời thoại trước khi tạo giọng” (:250-258) không bao giờ chạy; gửi qua settings-save thì bị
+  profile_store.validate (:119) từ chối.
+  - VoiceLibrary.preview luôn dùng VieNeu bất kể hồ sơ là Chatterbox (voice_profiles.py:330-337); hồ sơ
+  Chatterbox nghe thử sai engine.
+  - FFmpeg/Python không nhất quán đường dẫn: speech_engine.py:84,127,152,221-237 gọi thẳng
+  "ffmpeg.exe"/"ffprobe.exe"; review_transcribe.py:149,202 gọi "ffmpeg.exe"/"ffprobe.exe";
+  voice_profiles.py:316-318 lại ưu tiên bin/Release/HongguoBridge/ffmpeg.exe; timeline_project.ffmpeg_tool
+  :37-41 chỉ shutil.which dù bundle có sẵn ffmpeg trong Release; speech_catalog.refresh :169 dùng python_for
+   (python.exe PATH khi không có .venv). Trên máy sạch không có FFmpeg/Python trên PATH, STT trang
+  chính/TTS/Voice clone/Editor sẽ lỗi dù bundle có sẵn.
+  - Web AI: web_sessions.py:355-356 một lane trả rỗng là cả batch ném lỗi (các lane khác có thể đã có kết
+  quả nhưng bị bỏ, translate phải chạy lại); candidates có thể trùng guest slot 0 nếu cấu hình
+  accounts/names chứa 0 (:329-338); WebChecks.inspect :403-405 nuốt lỗi im lặng cho slot >0 (UI có thể giữ
+  trạng thái cũ); mỗi wave mỗi lane copy lại toàn bộ profile (worker_profile :266-274) → chậm với hồ sơ lớn
+  (liên quan service Web bền đã có trong BACKLOG).
+  - STT: stt_page.py đổi đuôi tệp xuất bằng tay không cập nhật self.extension (chỉ change_format/browse) →
+  nhập .txt thành .srt; thư mục lưu STT chỉ đọc từ stt-output và không lưu lại theo phiên; khác Rinachi 219
+  ở chỗ không truyền skip_lyrics theo translate_lyrics khi dịch STT; UI ghi rõ lựa chọn model/ngôn
+  ngữ/provider chỉ trong phiên (ok, nhưng khác việc đổi qua lại thiết lập chung). Không thêm được mục vào
+  hàng đợi hoặc chạy trong lúc queue bận (speech_jobs.py:276-279).
+  - Nhỏ: subtitle_document.py:48 ghi mode "x" → export_srt (Edit Video) và “Xuất phụ đề ra SRT” của Fast
+  Edit không ghi đè được tệp đã tồn tại (lỗi FileExistsError hiện thành cảnh báo chung). TTS preview dùng
+  winsound (không pause/seek/âm lượng như QMediaPlayer của Rinachi). TTS speed range 50–150 (Rinachi
+  tts/page.py:195 cũng 50–150 — khớp).
+
+  Manga / Comic / Auto / AI / Shell (bổ sung)
+
+  - Comic: đã nêu P0 save/open; thêm comic_page.py:196-197 shortcut Ctrl+Z/Y bám cả ô nhập (Rinachi lọc
+  focus đang gõ), manga_page_worker.py:90 tô chữ luôn #181818 không theo nền (khác comic_engine.py:336),
+  manga_page.py:932-938 chỉ nhớ 1 vị trí đọc, :637-682 start_download không guard re-entry (hiện che nhờ
+  disable stack).
+  - Auto: ngoài P0, automation_page.py:811 next_time() không bọc try → ngày giờ lỗi ném exception im lặng;
+  :1043-1053 chỉ xử lý event có "key" nên bỏ mất event message/percent (auto_worker.py:48,59,113) → không
+  hiện tiến độ bước dài; :918 thư mục đầu ra lịch chỉ tạo lần đầu, các lần sau dùng lại folder cũ (kèm cache
+   steps.json skip=True ⇒ có thể báo “Đã xử lý” trỏ kết quả cũ, khác chạy tay :929-930); thiếu danh mục
+  giọng thay gõ tay “Mã giọng” (automation_page.py:648 vs automation/v2/voices.py), không load quyền riêng
+  tư TikTok từ tài khoản (automation_page.py:695 hardcode, auto_publish.py:57), check() đòi đường dẫn nguồn
+  tồn tại nên không “kiểm tra sơ đồ” được khi ổ ngoài chưa gắn (auto_graph.py:134-137).
+  - Manga / Dịch truyện thiếu mới: danh sách “tiếp tục đọc” nhiều bộ (download_ui.continue_history); Esc
+  thoát chế độ đọc + điều hướng bàn phím (focus.py); tooltip+ngôn ngữ nhớ theo từng nguồn
+  (source_tabs.sync); tiến độ lọc availability “Đang kiểm tra chương n/N bộ” (availability.py); bộ phím tắt
+  vùng chữ Dịch truyện Ctrl+C/X/V/Delete/mũi tên/Ctrl+0 (story_translation/shortcuts.py); chế độ thời lượng
+  theo nội dung mode='content' + camera theo region (video_plan.build_plan); padding cuộn ảnh ngắn
+  (scroll_effect.plan; SD báo “Thời lượng quá ngắn để cuộn” khi <10 ms — comic_scroll.py:29).
+  - Shell/Settings: profile_store.py:128-129 chỉ kiểm is_dir() nên cho chọn gốc ổ đĩa (C:\) làm thư mục
+  tải/đích; Rinachi chặn (manga_download/storage.py::set_output_folder). assistant_chat.py:261-270 khi
+  assistant-enabled != "1" handle() return trước cả stop/cancel/clear/ask → khung chat đang mở bị kẹt
+  busy/spinner, nút Dừng/Clear vô hiệu. qt_host.py:44-46 int(words[1]) lệnh view sai định dạng ném
+  ValueError trong slot. profile_store.prepare :102-105 values[k] có thể KeyError nếu engineDefaults thêm
+  khóa ngoài KEYS (hiện chưa xảy ra). Thiếu hồ sơ ngữ cảnh dịch + chỉ báo “Chưa lưu/Chờ áp dụng” theo từng
+  mục (preferences_dialog.py:515,1077, _section_keys/_update_indicators).
+
+  Gợi ý thứ tự thêm/sửa: nhóm P0 (1–8) trước — đặc biệt lỗi 480 px và native watermark_removal ảnh hưởng
+  trực tiếp chất lượng/đúng đắn đầu ra; sau đó nhóm preference chết (review-speed, 6 khóa dịch), Kho/worker
+  (xóa/tải/tiến độ), rồi mới đến các mục UI/UX và parity module còn thiếu. Tất cả mục “Rinachi có” ở trên là
+   từ bản decompile 212 + tên module 219 (các module film_review.* đổi bytecode ở 216/219 nên chi tiết hành
+  vi 219 có thể khác); tôi chưa chạy app/ffmpeg thực tế để đo các lỗi phụ thuộc runtime (480 px, dòng lệnh
+  dài, filter ffmpeg thiếu, shortcut Qt).

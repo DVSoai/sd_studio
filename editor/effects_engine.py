@@ -108,7 +108,8 @@ def apply_preview_image_effects(source, instances, brightness=0.0, contrast=1.0,
     brightness = _clamp(brightness, -1.0, 1.0)
     contrast = _clamp(contrast, 0.0, 4.0)
     saturation = _clamp(saturation, 0.0, 4.0)
-    max_width = round(_clamp((max_width or 480), 160, 1280))
+    full_size = max_width is None
+    max_width = source.width() if full_size else round(_clamp((max_width or 480), 160, 1280))
     try:
         import numpy as np
     except ImportError:
@@ -121,7 +122,7 @@ def apply_preview_image_effects(source, instances, brightness=0.0, contrast=1.0,
         if result.size() != source.size():
             result = result.scaled(source.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         return result
-    max_width = min(max_width, 320)
+    if not full_size:max_width = min(max_width, 320)
     original_size = source.size()
     image = source
     if max_width and image.width() > max_width:

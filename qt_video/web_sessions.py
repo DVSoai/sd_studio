@@ -72,10 +72,20 @@ class Connection:
                 return data["result"]
 
 
+def _safe_unlink(path):
+    for delay in (0,.05,.15,.4,.8):
+        if delay:time.sleep(delay)
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if delay==.8:raise
+
+
 @contextmanager
 def browser(path):
     portfile = path / "DevToolsActivePort"
-    portfile.unlink(missing_ok=True)
+    _safe_unlink(portfile)
     proc = launch(path, "about:blank", True)
     control = None
     try:
@@ -103,6 +113,8 @@ def browser(path):
         except subprocess.TimeoutExpired:
             proc.terminate()
             proc.wait(5)
+        try:_safe_unlink(portfile)
+        except OSError:pass
 
 
 # Keep provider notices separate from user input and model output.
@@ -215,6 +227,53 @@ def tab_request(host, control, key, prompt, guest):
         control.call("Target.closeTarget", targetId=target)
 
 
+# Only SD Studio's own logged-in slots are snapshotted. Never write back a
+# worker's transient browser state over the user's login profile.
+@contextmanager
+def worker_profile(path,key,slot):
+    import shutil
+    import tempfile
+    if not slot:
+        yield path
+        return
+    root=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"/"AI-Web"
+    if key not in (GEM,CHAT) or not 1<=slot<=99:raise ValueError("Hồ sơ không hợp lệ.")
+    expected=root/(key if slot==1 else f"{key}-{slot}")
+    if (path!=expected or not path.is_dir() or path.is_symlink() or path.is_junction()
+            or path.resolve().parent!=root.resolve() or root.is_symlink() or root.is_junction()):
+        raise ValueError("Hồ sơ AI Web không hợp lệ.")
+    excluded={"crash reports","dawncache","cache","singletonlock","singletonsocket",
+              "crashpad","gpucache","grshadercache","browsermetrics","code cache",
+              "devtoolsactiveport","shadercache","history","history-journal","singletoncookie",
+              "lock","browsermetrics-spare.pma","component_crx_cache","extensions_crx_cache"}
+    def ignore(directory,names):
+        return [name for name in names if name.casefold() in excluded
+                or name.casefold().endswith((".lock",".tmp"))
+                or Path(directory,name).is_symlink() or Path(directory,name).is_junction()]
+    def copy_file(src,dst):
+        dst=Path(dst)
+        for attempt in range(3):
+            temp=dst.with_name("."+os.urandom(10).hex()+".tmp")
+            try:
+                shutil.copyfile(src,temp)
+                os.replace(temp,dst)
+                return str(dst)
+            except PermissionError:
+                if attempt==2:raise
+                time.sleep(.08*(attempt+1))
+            finally:
+                _safe_unlink(temp)
+    with tempfile.TemporaryDirectory(prefix=".sd-worker-",dir=root) as tmp:
+        stage=Path(tmp)/"copying"
+        ready=Path(tmp)/"profile"
+        try:
+            shutil.copytree(path,stage,ignore=ignore,copy_function=copy_file)
+            stage.rename(ready)
+        except OSError as exc:
+            raise ValueError("Không sao chép được hồ sơ AI Web. Hãy đóng cửa sổ đang dùng hồ sơ.") from exc
+        yield ready
+
+
 def run_lane(path, key, slot, prompts, tabs, release):
     output = []
     with exclusive(path.with_suffix(".lock"), 30000):
@@ -231,7 +290,7 @@ def run_lane(path, key, slot, prompts, tabs, release):
                 if any(item["status"] != "ok" for item in items):
                     break
         else:
-            with browser(path) as (host, control):
+            with worker_profile(path,key,slot) as work, browser(work) as (host, control):
                 # One control connection per tab group, serialized target creation/closure.
                 mutex = threading.Lock()
                 class Control:
@@ -345,5 +404,5 @@ class WebChecks:
                 if not slot:
                     self.emit(dict(settingsError="Không mở được phiên khách."))
             if slot and ticket is self.serial[key,slot]:
-                self.emit(dict(provider=key,slot=slot,sessionState=status))
+                self.emit(dict(provider=key,slot=slot,sessionState=status,explicitLogin=action=="login"))
         threading.Thread(target=inspect,daemon=True).start()

@@ -43,6 +43,35 @@ def shortcut(text):
     return ALIASES.get(name) or next((k for k,v in LABELS.items() if fold(v)==name),None)
 
 
+_PAGE_TO_GROUPS={
+    "Edit Video":("editor","language"),"Fast Edit":("editor","language"),
+    "Tải video":("download",),"Auto":("automation",),"Tải manga":("manga",),
+    "Dịch truyện":("language","manga"),"TTS":("language",),"STT":("language",),
+    "Phụ đề":("language",),"Thiết lập chung":("preferences",)}
+_GROUPS={
+    "editor":{"project-info","image-library","audio-library"},
+    "language":{"subtitle-library","audio-library","settings-0","settings-1","settings-4","settings-5"},
+    "download":{k for k in LABELS if k.startswith(("video-","source-"))}|{"settings-6"},
+    "preferences":{k for k in LABELS if k.startswith("settings-")},
+    "automation":{"library-list","video-status","project-info"},
+    "manga":{"settings-2","image-library"}}
+
+
+def request_tools(page,extra=()):
+    actions=set(PAGES)|{"app-state","open-library","library-list","resources","settings","request_tools"}
+    for group in (*_PAGE_TO_GROUPS.get(page,()),*extra):
+        actions.update(_GROUPS.get(group,()))
+    return sorted(actions)
+
+
+def _tool_result_is_pending(data):
+    if not isinstance(data,dict):return False
+    if data.get("pending") is True or data.get("busy") is True:return True
+    if str(data.get("status","")).lower() in ("running","started","pending","queued"):return True
+    jobs=data.get("ai_jobs")
+    return isinstance(jobs,list) and any(_tool_result_is_pending(j) for j in jobs)
+
+
 def decode_reply(raw):
     try:
         obj=json.loads(re.sub(r"^" + chr(96)*3 + r"(?:json)?\s*|\s*"+chr(96)*3+"$","",raw.strip(),flags=re.I))
@@ -51,7 +80,7 @@ def decode_reply(raw):
     if not isinstance(obj,dict):
         return raw,None,False
     action=obj.get("action")
-    if not isinstance(action,str) or action not in LABELS:
+    if not isinstance(action,str) or (action not in LABELS and action!="request_tools"):
         action=None
     text=obj.get("reply")
     return (text if isinstance(text,str) and text.strip() else ("Đã nhận yêu cầu." if action else raw)),action,obj.get("more") is True
@@ -214,6 +243,7 @@ class Agent(QObject):
         self.latest=text
         self.remember("Bạn",text)
         self.steps=self.continued=0
+        self.extra_groups=set()
         self.results=[]
         self.waiting=True
         self.publish(busy=True,log="Đang chờ "+self.source.name+"…")
@@ -226,18 +256,24 @@ class Agent(QObject):
         self.steps+=1
         serial,source=self.serial,self.source
         page=self.shell.view.get("page","")
-        keys=[k for k in LABELS if not k.startswith(("video-","source-")) or page=="Tải video"]
-        if page!="Edit Video":keys.remove("project-info")
+        keys=request_tools(page,self.extra_groups)
         self.allowed=set(keys)
         snapshot=dict(page=page,editor=bool(self.shell.view.get("editor")),step=self.steps)
         if hasattr(self.shell,"speech_jobs"):
             snapshot["queues"]={name:bool(queue.busy) for name,queue in self.shell.speech_jobs.queues.items()}
         if getattr(self.shell,"automation",None):
             snapshot["auto"]=bool(self.shell.automation.active)
+        snapshot["dialogs"]=[]
+        for k in ("prefs","resource_center","library_dialog"):
+            dialog=getattr(self.shell,k,None)
+            try:
+                if dialog and dialog.isVisible():snapshot["dialogs"].append(k)
+            except RuntimeError:pass
         prompt=("Bạn là trợ lý chỉnh video SD Studio. Trả lời bằng tiếng Việt, hỏi khi thiếu thông tin. "
                 "Trả JSON gồm reply, action và more. Chỉ đặt more=true nếu yêu cầu có nhiều bước và cần tiếp tục sau khi chuyển trang. Chỉ chọn một mã khi người dùng trực tiếp yêu cầu, nếu không để trống. "
                 "Hoàn thành yêu cầu trong lượt này. Không chỉ hứa làm tiếp. Không nói đã tải hoặc xuất tệp. "
-                "Mã được phép: "+", ".join(k+" ("+LABELS[k]+")" for k in keys)+
+                "Nếu cần thêm thao tác, trả action=request_tools và groups là mảng các nhóm cần dùng trong "+", ".join(_GROUPS)+". "
+                "Mã được phép: "+", ".join(k+" ("+LABELS.get(k,"Yêu cầu thêm công cụ")+")" for k in keys)+
                 "\nTrạng thái hiện tại: "+json.dumps(snapshot,ensure_ascii=False)+"\nKết quả gần nhất: "+json.dumps(self.results[-6:],ensure_ascii=False)+
                 "\nHội thoại:\n"+self.context+"\nYêu cầu mới:\n"+self.latest)
         def work():
@@ -261,6 +297,18 @@ class Agent(QObject):
         if action and action not in self.allowed:
             self.invalidate()
             return self.answer("Hãy mở trang phù hợp trước khi dùng thao tác này.")
+        if action=="request_tools":
+            try:
+                groups=json.loads(raw.strip().removeprefix(chr(96)*3+"json").strip(chr(96)))["groups"]
+            except (TypeError,KeyError,ValueError):
+                groups=[]
+            new={g for g in groups if isinstance(g,str) and g in _GROUPS}-self.extra_groups if isinstance(groups,list) else set()
+            if not new:
+                self.invalidate()
+                return self.answer("Không có nhóm công cụ mới phù hợp.")
+            self.extra_groups.update(new)
+            self.results.append(dict(action=action,groups=sorted(new)))
+            return self.infer()
         incomplete=self.more or text.rstrip().endswith((":",",","…","...")) or re.search(
             r"(?:^|[.!] )(?:minh|toi|em) (?:se|dang) (?:lam tiep|tiep tuc|kiem tra|thuc hien|xu ly|tien hanh)(?: ngay| nhe)?[.!… ]*$",fold(text))
         if not action and self.continued<6 and self.steps<100 and incomplete:
@@ -348,5 +396,8 @@ class Agent(QObject):
 
     def task_result(self,data):
         if data["serial"]==self.serial and self.waiting:
+            if _tool_result_is_pending(data):
+                self.publish(busy=True,log=data.get("message") or "Đang chờ tác vụ hoàn tất…")
+                return
             self.waiting=False
             self.answer(data["message"],log=data["label"])

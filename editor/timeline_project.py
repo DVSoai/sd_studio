@@ -146,6 +146,7 @@ class Clip:
     logo: dict | None = None
     chroma: dict | None = None
     link_group: str = ""
+    watermark_removal: SubtitleCover | None = None
 
     @property
     def label(self):
@@ -170,7 +171,7 @@ class Clip:
 
     @property
     def visual_signature(self):
-        return self.filters, self.cover, self.chroma
+        return self.filters, self.cover, self.chroma, self.watermark_removal
 
     @property
     def end(self):
@@ -476,6 +477,7 @@ class TimelineProject:
             data["tracks"] = [Track(**row) for row in data["tracks"]]
             for row in data["clips"]:
                 row["motions"] = [Motion(**motion) for motion in row.get("motions", [])]
+                if row.get("watermark_removal") is not None:row["watermark_removal"]=SubtitleCover(**row["watermark_removal"])
                 if row.get("cover") is not None:
                     row["cover"] = SubtitleCover(**row["cover"])
                 if row.get("watermark") is not None:
@@ -503,9 +505,9 @@ class TimelineProject:
                 raise ValueError("Thiết lập xuất của dự án không hợp lệ.")
             ExportOptions(**{key: value for key, value in settings.items() if key != "container"}).validate(settings["container"])
         if (not isinstance(self.name, str) or not self.name.strip()
-                or not all(type(side) is int and 2 <= side <= 3840 and side % 2 == 0
+                or not all(type(side) is int and 2 <= side <= 7680 and side % 2 == 0
                            for side in (self.width, self.height))
-                or type(self.fps) is not int or not 1 <= self.fps <= 60):
+                or type(self.fps) is not int or not 1 <= self.fps <= 120):
             raise ValueError("Tên, kích thước hoặc tốc độ khung hình không hợp lệ.")
         track_ids = {track.id for track in self.tracks}
         if len(track_ids) != len(self.tracks) or len({clip.id for clip in self.clips}) != len(self.clips):
@@ -565,6 +567,7 @@ class TimelineProject:
                           "fade_in": (0, 30), "fade_out": (0, 30)}.get(key)
                 if bounds is None or type(value) not in (float, int) or not bounds[0] <= value <= bounds[1]:
                     raise ValueError("Thông số âm thanh không hợp lệ.")
+            if clip.watermark_removal is not None:clip.watermark_removal.validate()
             if clip.cover is not None:
                 if clip.kind != "video":
                     raise ValueError("Vùng che phụ đề chỉ áp dụng cho video.")
@@ -585,7 +588,9 @@ class TimelineProject:
                         or not -motion.duration < motion.start < clip.duration):
                     raise ValueError("Thời gian chuyển động không hợp lệ.")
             for key, value in clip.text_effects.items():
-                if key in {"outline", "glow_color"} and valid_color(value):
+                if key in {"outline", "glow_color", "shadow"} and valid_color(value):
+                    continue
+                if key in {"background_padding","background_radius"} and type(value) in (int,float) and 0<=value<=60:
                     continue
                 if key == "outline_enabled" and type(value) is bool:
                     continue

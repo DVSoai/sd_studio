@@ -112,6 +112,8 @@ class ExportOptions:
                 or self.lowpass and self.highpass >= self.lowpass):
             raise ValueError("Mẫu hoặc dải tần âm thanh không hợp lệ.")
 
+    speed_preset: str = "balanced"
+
     def effective_codec(self, suffix):
         return self.codec or CONTAINER_CODECS[suffix][0]
 

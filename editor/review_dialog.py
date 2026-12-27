@@ -82,6 +82,8 @@ class ReviewDialog(QDialog):
             self.review_kind.setAccessibleName("Kiểu review")
             self.review_kind.addItem("Review đầy đủ","detailed")
             self.review_kind.addItem("Review tóm tắt","summary")
+            from timeline_review import normalize_review_mode
+            self.review_kind.setCurrentIndex(self.review_kind.findData(normalize_review_mode(preference("review-mode"))))
             header.addWidget(self.review_kind)
         setup_button = QPushButton("Thiết lập trước khi chạy")
         setup_button.setCheckable(True)
@@ -632,6 +634,21 @@ class ReviewDialog(QDialog):
                 self.context.setPlainText(read_context(Path(filename)))
             except (OSError, ValueError, BadZipFile, KeyError, ElementTree.ParseError):
                 self.status.setText("Không đọc được ngữ cảnh. Hãy chọn Word DOCX hoặc TXT mã hóa UTF-8.")
+
+    def accept(self):
+        if not self.dubbing and os.getenv("LOCALAPPDATA"):
+            from PySide6.QtCore import QSaveFile,QIODevice
+            path=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"/"review-mode.txt"
+            try:
+                path.parent.mkdir(parents=True,exist_ok=True)
+                f=QSaveFile(str(path))
+                value=self.review_kind.currentData().encode()
+                if not f.open(QIODevice.WriteOnly) or f.write(value)!=len(value) or not f.commit():
+                    raise OSError(f.errorString())
+            except OSError as exc:
+                self.status.setText("Không lưu được kiểu review. "+str(exc))
+                return
+        super().accept()
 
     def job(self):
         selected = self.checked_ids()

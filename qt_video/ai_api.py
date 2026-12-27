@@ -141,7 +141,7 @@ class Provider:
             body["tools"]=[dict(name="sd_action",description="Một thao tác SD Studio do người dùng yêu cầu",
                 cache_control={"type":"ephemeral"},input_schema=dict(type="object",properties={
                     "action":dict(type="string",enum=list(actions)),"reply":dict(type="string"),
-                    "more":dict(type="boolean")},required=["action","reply"]))]
+                    "more":dict(type="boolean"),"groups":dict(type="array",items=dict(type="string"))},required=["action","reply"]))]
         try:
             with request(url,headers,body,90) as response:
                 data=decode(response)

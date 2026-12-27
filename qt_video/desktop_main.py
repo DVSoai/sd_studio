@@ -27,6 +27,44 @@ def cli(args):
             handle = _winapi.GetStdHandle(number)
             if handle not in (None, 0, -1):
                 options[name] = msvcrt.open_osfhandle(handle, flags | os.O_BINARY)
+    if args==["--fast-edit-batch"]:
+        # Explicit stdin-only batch for local integrations. Run the same Qt queue as the desktop.
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import QTimer
+            from types import SimpleNamespace
+            from fast_edit import FastEdit,DEFAULT,MODES
+            with os.fdopen(options["stdin"],"rb") as stream:
+                job=json.loads(stream.read(32*1024*1024+1))
+            app=QApplication([])
+            app.setQuitOnLastWindowClosed(False)
+            ui=FastEdit(SimpleNamespace(projects=SimpleNamespace(exe=RELEASE/"SD Studio.exe")))
+            def emit(obj):
+                os.write(options["stdout"],(json.dumps(obj)+"\n").encode())
+            def fail(error):
+                emit(dict(error=str(error)))
+                app.exit(1)
+            def finish():
+                emit(dict(records=[{k:r.get(k) for k in ("result","error","state","project")} for r in ui.records]))
+                app.exit(int(any(not r.get("result") for r in ui.records)))
+            ui.result_dialog=finish
+            ui.warn=fail
+            ui.log.textChanged.connect(lambda:emit(dict(message=ui.log.document().lastBlock().text())))
+            ui.output.setText(job["output"])
+            if not 1<=len(job["records"])<=5000:raise ValueError("Invalid batch size")
+            for row in job["records"]:
+                source=Path(row["source"]).resolve(strict=True)
+                opts=DEFAULT|row["options"]
+                if opts["mode"] not in MODES:raise ValueError("Invalid mode")
+                ui.records.append(dict(source=str(source),options=opts,checked=True))
+            ui.refresh(0)
+            QTimer.singleShot(0,ui.start_stop)
+            code=app.exec()
+            ui.scan_pool.waitForDone()
+            return code
+        except Exception as exc:
+            if "stderr" in options:os.write(options["stderr"],str(exc).encode("utf8"))
+            return 1
     if args[0] in ("--auto","--trim","--test-video-project"):
         try:
             from project import Project,export_mp4
@@ -136,9 +174,71 @@ if FROZEN and sys.platform == "win32":
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] != "--open-project":
     sys.exit(cli(sys.argv[1:]))
 
+if sys.platform=="win32":
+    os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES",",")
 from PySide6.QtCore import Qt, QEvent, QTimer, Signal
 from PySide6.QtGui import QIcon, QCursor
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+class Startup(QWidget):
+    def __init__(self):
+        super().__init__(None,Qt.SplashScreen|Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedSize(500,186)
+        self.setWindowTitle("Đang khởi động · SD Studio")
+        self.icon=QApplication.windowIcon()
+        self.step=0
+        self.timer=QTimer(self,interval=22)
+        self.timer.timeout.connect(self.advance)
+        self.timer.start()
+        self.move(QApplication.primaryScreen().availableGeometry().center()-self.rect().center())
+    def advance(self):
+        self.step=(self.step+4)%644
+        self.update()
+    def paintEvent(self,event):
+        from PySide6.QtGui import QPainter,QColor,QLinearGradient,QFont
+        from PySide6.QtCore import QRectF
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        def gradient(x,y,w,h,*colors):
+            g=QLinearGradient(x,y,x+w,y+h)
+            for i,color in enumerate(colors):g.setColorAt(i/(len(colors)-1),QColor(color))
+            return g
+        p.setPen(QColor("#485675"))
+        p.setBrush(gradient(0,0,140,200,"#242b40","#192130","#192938"))
+        p.drawRoundedRect(QRectF(.5,.5,499,185),16,16)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#171823"))
+        p.drawRoundedRect(29,63,64,64,16,16)
+        self.icon.paint(p,38,72,46,46)
+        self.icon.paint(p,18,13,16,16)
+        for x,y,size,weight,msg in [(41,26,12,600,"SD Studio"),(109,91,26,700,"Đang khởi động"),(109,120,14,400,"Đang chuẩn bị không gian làm việc...")]:
+            f=QFont("Segoe UI")
+            f.setPixelSize(size)
+            f.setWeight(QFont.Weight(weight))
+            p.setFont(f)
+            p.setPen(QColor("#edf4ff"))
+            p.drawText(x,y,msg)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#303b52"))
+        p.drawRoundedRect(29,150,442,8,4,4)
+        x=29+abs(self.step-322)
+        p.setBrush(gradient(x,150,120,0,"#7975c1","#b4a5f5","#79d0df"))
+        p.drawRoundedRect(x,150,120,8,4,4)
+        p.end()
+
+def boot():
+    app=QApplication(sys.argv)
+    app.setApplicationName("SD Studio")
+    app.setWindowIcon(QIcon(str(RELEASE/"app-icon.ico")))
+    app.setQuitOnLastWindowClosed(False)
+    splash=Startup()
+    splash.show()
+    app.processEvents()
+    return app,splash
+
+if __name__=="__main__":
+    application,loading=boot()
+
 from video_page import VideoPage, ACTION_DIR
 from studio_workspace import Workspace
 from profile_store import Profile
@@ -251,10 +351,11 @@ class Desktop(Workspace):
         if command.startswith(("speech ","recognize ","caption ")):
             self.speech_jobs.command(command)
             return
-        if command in ("Kho","Kho video","Kho âm thanh","Kho ảnh","Kho phụ đề"):
+        if command in ("Kho","Kho video","Kho âm thanh","Kho ảnh","Kho phụ đề") or command.startswith("Kho video "):
             from video_library import Library
             kind={"Kho âm thanh":1,"Kho ảnh":2,"Kho phụ đề":3}.get(command,0)
             self.library_dialog=Library(self,RELEASE,kind)
+            if command.startswith("Kho video "):self.library_dialog.focus_export=Path(command[10:])
             self.library_dialog.open()
         elif command=="AI MCP":
             self.agent.command("open")
@@ -291,7 +392,7 @@ class Desktop(Workspace):
             if not self.view:
                 self.pending.append(command)
                 return
-            if command not in ("Auto","Edit Video"):self.write("nav " + command)
+            if command not in ("Auto","Edit Video","Fast Edit"):self.write("nav " + command)
             self.navigate(command)
         else:
             self.write(command)
@@ -372,6 +473,9 @@ class Desktop(Workspace):
         self.close()
 
     def closeEvent(self, event):
+        if hasattr(self,"fast_edit") and not self.fast_edit.leave():
+            event.ignore()
+            return
         if self.edit_session.proc:
             event.ignore()
             self.edit_session.close_editor()
@@ -400,7 +504,7 @@ class Desktop(Workspace):
 
 
 def main():
-    app = QApplication(sys.argv)
+    app = application
     if FROZEN and sys.platform == "win32":
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     app.setApplicationName("SD Studio")
@@ -408,7 +512,20 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     project = str(Path(sys.argv[2]).resolve()) if len(sys.argv) == 3 else None
     window = Desktop(project)
-    window.showMaximized()
+    def reveal():
+        if loading.isVisible():
+            window.showMaximized()
+            loading.close()
+            loading.timer.stop()
+    window.packet.connect(lambda data:reveal() if "page" in data else None)
+    window.exited.connect(lambda *_:loading.close())
+    def timeout():
+        if loading.isVisible():
+            loading.close()
+            QMessageBox.critical(None,"SD Studio","Không nhận được dữ liệu khởi động. Hãy kiểm tra dịch vụ SD Studio.")
+            window.close()
+    QTimer.singleShot(45000,timeout)
+    if window.view:reveal()
     return app.exec()
 
 

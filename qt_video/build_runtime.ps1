@@ -1,12 +1,13 @@
-﻿param([string]$Configuration='Release')
+﻿param([string]$Configuration='Release',[switch]$DeployOnly)
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 $python=Get-Command python -ErrorAction Stop
 $output=Join-Path $project ("bin/"+$Configuration)
 $work=Join-Path $project 'bin/QtRuntimeBuild'
+if(!$DeployOnly){
 & $python.Source -c "import websocket; assert hasattr(websocket,'create_connection')"
 if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
-& $python.Source -m PyInstaller --noconfirm --onedir --windowed --name 'SD Studio' --contents-directory SDStudioRuntime `
+& $python.Source -m PyInstaller --clean --noconfirm --onedir --windowed --name 'SD Studio' --contents-directory SDStudioRuntime `
     --distpath (Join-Path $work 'dist') --workpath $work --specpath $work `
     --add-data ((Join-Path $project "AI/comic_ocr.ps1")+";.") `
     --add-data ((Join-Path $PSScriptRoot 'resource_catalog.json')+';.') `
@@ -24,6 +25,7 @@ if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
     --add-data ((Join-Path $project 'assets/studio/desktop/assets/icons')+';action-icons') `
     (Join-Path $PSScriptRoot 'desktop_main.py')
 if($LASTEXITCODE){throw 'Không đóng gói được Qt.'}
+}
 $stage=Join-Path $work 'dist/SD Studio'
 $exe=Join-Path $output 'SD Studio.exe'
 $runtime=Join-Path $output 'SDStudioRuntime'

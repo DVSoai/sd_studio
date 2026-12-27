@@ -212,7 +212,9 @@ class Dubbing:
             s.valueChanged.connect(self.d.changed)
             s.setAccessibleName("Tối đa mỗi lượt "+name)
             f.addRow(s.accessibleName(),row(s,count))
-        f.addRow(label("Giảm số câu mỗi lượt nếu nguồn dịch thường xuyên trả thiếu lời thoại.","hint"))
+        hint=label("Web mặc định 20 câu, API 50 câu. Sau 2 lần lỗi liên tiếp, giảm dần tới 8 câu Web hoặc 10 câu API. Tự tăng lại sau 3 lượt thành công.","hint")
+        hint.setWordWrap(True)
+        f.addRow(hint)
 
     def voice_panel(self,local):
         key="local" if local else "online"

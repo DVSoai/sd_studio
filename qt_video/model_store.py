@@ -1,5 +1,6 @@
 """Model inventory, verified downloads and managed removal for the Qt desktop."""
 import hashlib
+import ssl
 import json
 import os
 from pathlib import Path
@@ -145,7 +146,7 @@ class Models:
         path.parent.mkdir(parents=True,exist_ok=True)
         total=0
         digest=hashlib.sha256()
-        with urlopen(Request(url,headers={"User-Agent":"SD-Studio"}),timeout=30) as response, path.open("xb") as out:
+        with urlopen(Request(url,headers={"User-Agent":"SD-Studio"}),timeout=30,context=ssl.create_default_context()) as response, path.open("xb") as out:
             while True:
                 self.check()
                 chunk=response.read(256*1024)

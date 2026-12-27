@@ -17,6 +17,7 @@ from video_constants import PUBLIC,MANGO,HONG,CatalogUrl,CoverUrl,SearchUrl
 SERIES={"Hongguo":"hongguo","Huolong":"huolong","MangoTV":"mango","WeTV":"wetv",
         "iQIYI":"iqiyi","DramaBox":"dramabox","Anime":"anime","Phim truyền hình":"tv"}
 HOSTS={**PUBLIC,"hongguoduanju.com":"Hongguo","qq.com":"Huolong","mgtv.com":"MangoTV",
+       **dict.fromkeys(("hongguoshipin.com","novelquickapp.com","changdunovel.com","hongguoshiju.com","hongguo.com"),"Hongguo"),
        "wetv.vip":"WeTV","iq.com":"iQIYI","dramaboxdb.com":"DramaBox","hianime.fm":"Anime",
        "tvmaze.com":"Phim truyền hình","hainanyuyue.com":"Manju","bilibili.com":"BiliBili",
        "b23.tv":"BiliBili","bilibili.tv":"BiliBili","douyin.com":"Douyin","iesdouyin.com":"Douyin",
@@ -336,6 +337,36 @@ class Catalog:
         return dict(series=rows,hasNext=False)
 
     def query(self,r):
+        import hashlib,time
+        from profile_store import atomic
+        action=r["action"]
+        episodes=action=="episodes"
+        if not (episodes or action in {v+"-page" for v in SERIES.values()} or action in ("hongguo-page","huolong-page","mango-page")) or r.get("scan"):
+            return self.fetch(r)
+        # Only cache catalogue metadata, never signed stream resolutions or login fields.
+        request={k:r[k] for k in ("action","source","id","address","title","query","category","page","topic","translate","genre") if k in r}
+        key=hashlib.sha256(json.dumps([request,self.scan,self.translate],sort_keys=True).encode()).hexdigest()
+        directory=self.root/"catalog-v1"
+        path=directory/(key+".json")
+        field="episodes" if episodes else "series"
+        try:
+            if not r.get("refresh") and 0<=time.time()-path.stat().st_mtime<(300 if episodes else 600) and path.stat().st_size<=2097152:
+                obj=json.loads(path.read_text("utf8"))
+                if isinstance(obj,dict) and isinstance(obj.get(field),list) and obj[field] and all(isinstance(x,dict) for x in obj[field]):return obj
+        except (OSError,ValueError):pass
+        obj=self.fetch(r)
+        if obj.get(field):
+            try:
+                data=json.dumps(obj,ensure_ascii=False).encode()
+                if len(data)<=2097152 and not any(k in data.lower() for k in (b"token=",b"signature=",b"cookie",b"authorization",b".m3u8")):
+                    directory.mkdir(parents=True,exist_ok=True)
+                    atomic(path,data)
+                    entries=sorted(directory.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+                    for stale in entries[128:]:stale.unlink(missing_ok=True)
+            except OSError:pass
+        return obj
+
+    def fetch(self,r):
         from translation_engine import google
         from profile_store import atomic
         a=r["action"]
@@ -431,6 +462,55 @@ class Catalog:
         return data
 
 
+def direct_mp4(url,dest,result,report):
+    """Resume only when the server confirms the exact version and range."""
+    import hashlib,time
+    from profile_store import atomic
+    key=hashlib.sha256((url+"\n"+dest.name).encode()).hexdigest()[:32]
+    part=dest.with_name(".sd-"+key+".part")
+    meta=part.with_suffix(".resume")
+    if part.is_symlink() or meta.is_symlink():raise ValueError("Tệp tải tạm không hợp lệ.")
+    try:
+        state=json.loads(meta.read_text("utf8"))
+        tag=state["etag"]
+        size=int(state["size"])
+        offset=part.stat().st_size
+        if not isinstance(tag,str) or not tag.startswith('"') or not 0<offset<size:offset=0
+    except (OSError,ValueError,KeyError,TypeError):
+        offset=0
+    for _ in range(2):
+        headers={"Accept-Encoding":"identity"}
+        if offset:headers.update({"Range":f"bytes={offset}-","If-Range":tag})
+        with requests.get(url,headers=headers,stream=True,timeout=(15,60)) as res:
+            if res.status_code==416 and offset:
+                offset=0
+                continue
+            res.raise_for_status()
+            if res.status_code==206:
+                if not offset or res.headers.get("ETag")!=tag or res.headers.get("Content-Range")!=f"bytes {offset}-{size-1}/{size}":
+                    if not offset:raise ValueError("Máy chủ trả sai phạm vi video.")
+                    offset=0
+                    continue
+            elif res.status_code==200:
+                offset=0
+                size=int(res.headers.get("Content-Length",0)) if res.headers.get("Content-Encoding","identity")=="identity" else 0
+                tag=res.headers.get("ETag","")
+            else:raise ValueError("Phản hồi tải video không hợp lệ.")
+            start=last=time.monotonic()
+            with part.open("ab" if offset else "wb") as out:
+                if not offset:atomic(meta,json.dumps(dict(size=size,etag=tag)).encode())
+                for chunk in res.iter_content(262144):
+                    out.write(chunk)
+                    now=time.monotonic()
+                    if now-last>.25:
+                        report(f"{out.tell()*100//size if size else 0} {out.tell()} {int((out.tell()-offset)/(now-start))}")
+                        last=now
+                if size and out.tell()!=size:raise ValueError("Tệp tải chưa đủ dữ liệu.")
+            part.replace(result)
+            meta.unlink(missing_ok=True)
+            return
+    raise ValueError("Không thể tải tiếp. Hãy thử lại.")
+
 def transfer(release,j,report):
     url,dest=j["Url"],Path(j["Path"])
     source=platform(url)
@@ -444,18 +524,7 @@ def transfer(release,j,report):
     with tempfile.TemporaryDirectory(prefix=".sd-",dir=dest.parent) as stage:
         result=Path(stage)/"result.mp4"
         if source=="Video" and u.path.lower().endswith(".mp4"):
-            import time
-            with requests.get(url,stream=True,timeout=(15,60)) as response:
-                response.raise_for_status()
-                total=int(response.headers.get("Content-Length",0))
-                start=last=time.monotonic()
-                with result.open("xb") as out:
-                    for chunk in response.iter_content(262144):
-                        out.write(chunk)
-                        now=time.monotonic()
-                        if now-last>.25:
-                            report(f"{out.tell()*100//total if total else 0} {out.tell()} {int(out.tell()/(now-start))}")
-                            last=now
+            direct_mp4(url,dest,result,report)
         elif source=="Hongguo":
             vid=u.path.rstrip("/").split("/")[-1]
             run(node(release,"hongguo-bridge",vid,result,expected,height),600,report)

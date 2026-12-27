@@ -39,6 +39,7 @@ def create(request):
     context = run["Context"] or (review_profile_notes(run["Style"]) if mode else "")
     timing = review_timing()
     timing["voice_speed"] = run["Speed"]
+    if run.get("Density"):timing["review_density"]=max(25,min(100,int(run["Density"])))
     options = ReviewOptions("subtitle", "", run["Character"],
                             "\n".join(filter(None, (context, run["Plot"]))), voice, run["Language"],
                             engine, False, stage, model=model, api_key=key, capcut_url=capcut_url,
@@ -53,21 +54,31 @@ def create(request):
     clip = project.import_clip(video, video_track, 0)
     checkpoint = stage / ".review-script.json"
     imported = request.get("imported")
-    if imported:
+    steps=request.get("steps")
+    if steps and checkpoint.is_file():
+        script=ReviewScript(**json.loads(checkpoint.read_text("utf8")))
+    elif imported:
         if engine != "capcut-web":
             raise ValueError("Chỉ nhập tệp audio ở chế độ CapCut Web.")
         script = ReviewScript(**json.loads(checkpoint.read_text(encoding="utf-8")))
     else:
         captions = [SimpleNamespace(start=start, text=words)
                     for start, _, words in parse_srt(Path(request["captions"])) if start < clip.duration]
+        if steps and captions:captions[0].start=0
         if not captions:
             raise ValueError("Không có lời thoại SRT trong thời lượng video.")
-        script = prepare_review(captions, options, clip.duration, lambda _: None)
+        script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"))
+        if steps:
+            temp=checkpoint.with_suffix(".tmp")
+            temp.write_text(json.dumps(asdict(script),ensure_ascii=False),"utf8")
+            temp.replace(checkpoint)
+            steps.save("script")
         if engine == "capcut-web":
             checkpoint.write_text(json.dumps(asdict(script), ensure_ascii=False), encoding="utf-8")
             return script.words
-    start, generated = finish_review(script, options, lambda _: None, Path(imported) if imported else None)[0]
-    checkpoint.unlink(missing_ok=True)
+    if callable(request.get("on_voice")):request["on_voice"]()
+    start, generated = finish_review(script, options, lambda _: None, Path(imported) if imported else None,request.get("part_done"))[0]
+    if not steps:checkpoint.unlink(missing_ok=True)
     audio = stage / "Review-phim.wav"
     generated.replace(audio)
     generated.parent.rmdir()
@@ -78,21 +89,20 @@ def create(request):
     if clip.has_audio:
         clip.base["volume"] = 0.2
     (stage / "Loi-dan.txt").write_text(script.words + "\n", encoding="utf-8-sig")
-    # The narration is synthesized as a single take. Spread captions over its actual duration.
-    words = script.words.split()
-    groups = [words[index:index + 10] for index in range(0, len(words), 10)]
+    # Caption each synthesized take only while its PCM is audible.
     subtitle_track = project.add_track()
     subtitle_track.name = "Phụ đề review"
     cues = []
-    position = 0
-    for index, group in enumerate(groups, 1):
-        first = start + round(position * narration.duration / len(words))
-        position += len(group)
-        last = start + round(position * narration.duration / len(words))
-        text = " ".join(group)
-        if last > first:
-            cues.append(f"{index}\n{timestamp(first)} --> {timestamp(last)}\n{text}")
-            project.add_text(text, "Arial", "#ffffff", last - first, subtitle_track, first)
+    segments=zip(script.windows,script.words.split("\n\n")) if script.windows else [((0,narration.duration,0,0),script.words)]
+    for (left,right,_,_),passage in segments:
+        words=passage.split()
+        for pos in range(0,len(words),10):
+            first=start+left+round(pos*(right-left)/len(words))
+            last=start+left+round(min(pos+10,len(words))*(right-left)/len(words))
+            text=" ".join(words[pos:pos+10])
+            if last>first:
+                cues.append(f"{len(cues)+1}\n{timestamp(first)} --> {timestamp(last)}\n{text}")
+                project.add_text(text, "Arial", "#ffffff", last-first, subtitle_track,first)
     (stage / "Review-phim.srt").write_text("\n\n".join(cues) + "\n", encoding="utf-8-sig")
     project.save(stage / "Review-phim.rncclone")
 

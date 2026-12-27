@@ -37,8 +37,30 @@ def caption(media,folder,options):
     if model not in ("base","small","medium"):model="base"
     os.environ["RINACHI_WHISPER_VARIANT"]=model
     lang=options.get("language") or preference("stt-language")
-    command(runtime,"-X","utf8",ROOT/"editor/review_transcribe.py","--stt",AI,media,target,
-            "" if lang=="auto" else lang)
+    args=[runtime,"-X","utf8",ROOT/"editor/review_transcribe.py","--stt",AI,media,target,
+          "" if lang=="auto" else lang]
+    if not options.get("fast"):
+        command(*args)
+    else:
+        import re,tempfile
+        from timeline_project import probe
+        total=max(1,probe(media)[1])
+        event(message=f"Nhận dạng lời thoại · Whisper {model}")
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1"),
+                stdout=subprocess.PIPE,stderr=errors,encoding="utf8",errors="replace",
+                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as worker:
+            last=0
+            for line in worker.stdout:
+                match=re.match(r"^\[.*? (\d+):(\d+):(\d+)[.,](\d{3})\]",line)
+                if not match:continue
+                h,m,sec,ms=map(int,match.groups())
+                progress=min(16.9,round(17*((h*3600+m*60+sec)*1000+ms)/total,2))
+                if progress>last:
+                    event(percent=progress)
+                    last=progress
+            if worker.wait():
+                errors.seek(0)
+                raise RuntimeError(errors.read().decode("utf8","replace")[-700:] or "Nhận dạng thất bại.")
     if not target.read_text("utf-8-sig").strip():raise ValueError("Không nhận dạng được lời thoại.")
     return str(target)
 
@@ -52,7 +74,7 @@ def translate(item,o,folder,local=False,*,dubbing=False):
     if dubbing:
         from timeline_dubbing import translate_dialogue
         config=SimpleNamespace(dubbing_target=target,dubbing_translation=mode,
-                               language=source,dubbing_male=False,dubbing_female=False)
+                               language=source,dubbing_male=o.get("male",""),dubbing_female=o.get("female",""))
         rows=translate_dialogue(cues,config,folder,lambda msg:event(message=msg))
     else:
         rows=translate_cues(cues,source,target,mode)
@@ -67,7 +89,7 @@ def speech(item,o,folder):
     from subtitle_tracks import parse_srt
     engine=o.get("engine") or preference("tts-engine") or "windows"
     if engine=="local":engine=preference("tts-local-model") or "vieneu"
-    if engine=="capcut-web":engine="capcut"
+    if engine in ("capcut-web","capcut-direct"):engine="capcut"
     voice=o.get("voice") or preference("voice-name" if engine=="windows" else "tts-voice-"+engine).split("\t")[0]
     voice=voice or {"google":"vi","edge":"vi-VN-HoaiMyNeural","vieneu":"__vieneu_preset__:Adam bựa"}.get(engine,"")
     opts=SimpleNamespace(engine=engine,voice=voice.removeprefix("google:"),voice_language="vi-VN",
@@ -80,15 +102,31 @@ def speech(item,o,folder):
     if engine not in ("google","edge","windows","capcut","vieneu","chatterbox","kokoro","piper"):
         raise ValueError("Chọn lại nguồn giọng đọc.")
     import wave
+    from timeline_dubbing import speaker_lines,speech_limit
+    cast=bool(o.get("male") or o.get("female"))
+    roles=list(speaker_lines(cues)) if cast else [(cue,"") for cue in cues]
     target=folder/"voice.wav"
     with wave.open(str(target),"wb") as wav:
         wav.setparams((1,2,24000,0,"NONE",""))
-        for index,(start,end,words) in enumerate(cues):
-            part=folder/str(index)
-            part.mkdir()
-            sound=render_voice(words,opts,part)
+        for index,((start,end,words),role) in enumerate(roles):
+            opts.voice=o.get(role) or voice.removeprefix("google:")
+            if o.get("fast") and index%5==0:event(message=f"Đang tạo giọng {index+1}/{len(cues)}",percent=29+int(index/len(cues)*10))
+            part=None
+            steps=o.get("steps")
+            sound=steps.fragment("voice",index,[words,engine,opts.voice]) if steps else None
+            if not sound or not sound.exists():
+                import tempfile
+                part=Path(tempfile.mkdtemp(dir=folder,prefix=f"voice-{index}-"))
+                generated=render_voice(words,opts,part)
+                if sound:
+                    tmp=sound.with_suffix(".part.wav")
+                    ff("-i",generated,"-ar",24000,"-ac",1,tmp)
+                    tmp.replace(sound)
+                else:sound=generated
             length=float(command("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",sound))
-            rate=max(o.get("speed",100)/100,length*1000/max(1,end-start) if end else 0)
+            next_start=cues[index+1][0] if index+1<len(cues) else None
+            room=speech_limit(start,end,next_start,round(length*1000),o.get("gap",0),1)
+            rate=max(o.get("speed",100)/100,length*1000/max(1,room) if end else 0)
             pcm=command("ffmpeg","-v","error","-i",sound,"-af","atempo="+str(min(100,rate)),
                         "-ac",1,"-ar",24000,"-f","s16le","-")
             if not pcm:raise ValueError("Tệp giọng trống.")
@@ -97,7 +135,7 @@ def speech(item,o,folder):
                 wav.writeframesraw(bytes(2*min(gap,24000)))
                 gap-=24000
             wav.writeframes(pcm)
-            shutil.rmtree(part)
+            if part is not None and part.parent==folder:shutil.rmtree(part)
     item["a"]=str(target)
 
 def project(item,folder,dub=None,options=None):
@@ -122,13 +160,14 @@ def project(item,folder,dub=None,options=None):
 
 def review(item,o,folder):
     from workflow_review import create
-    opts=dict(ReviewMode="Review đầy đủ",Writer="shared-review",Engine=preference("review-voice-engine") or "windows",
+    opts=dict(ReviewMode=preference("review-mode") or "detailed",Writer="shared-review",Engine=preference("review-voice-engine") or "windows",
         Voice=preference("review-voice-id"),Context=preference("review-context"),Style=preference("review-style") or "natural",
         Tone="genre",Character="",Plot="",Genre=preference("review-genre"),Pace=preference("review-pace") or "normal",
-        Speed=int(preference("review-speed") or 100),Language=preference("review-online-language") or "vi-VN")
+        Speed=int(preference("review-rate") or 100),Language=preference("review-online-language") or "vi-VN")
     opts.update({k:v for k,v in o.items() if k in opts and v})
-    if opts["Engine"]=="capcut-web":opts["Engine"]="capcut-direct"
-    create(dict(video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder)))
+    if o.get("Density"):opts["Density"]=o["Density"]
+    if opts["Engine"]=="capcut-web" or (opts["Engine"]=="capcut" and not preference("review-capcut-url")):opts["Engine"]="capcut-direct"
+    create(dict(video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder),on_voice=o.get("on_voice"),steps=o.get("steps"),part_done=o.get("part_done")))
     item.update(p=str(folder/"Review-phim.rncclone"),s=str(folder/"Review-phim.srt"),t=(folder/"Loi-dan.txt").read_text("utf-8-sig"))
 
 def download(url,path,o,duration=0):

@@ -569,11 +569,7 @@ class Workspace(QWidget):
         send("fold")
 
     def select(self,name):
-        if name=="Fast Edit":
-            send("Edit Video")
-            if not self.editor:self.projects.create()
-        else:
-            send(name)
+        send(name)
 
     def update_gpu(self, percent):
         bar, value = self.stats["gpu"]
@@ -683,6 +679,8 @@ class Workspace(QWidget):
             if key not in d.diff():d.mcp_auto.setChecked(state["assistantAutomatic"])
             d.fields[key]=(*d.fields[key][:4],str(int(state["assistantAutomatic"])))
             d.changed()
+        if state.get("explicitLogin") and state.get("sessionState")=="ready" and hasattr(self,"fast_edit"):
+            self.fast_edit.session_ready(state["provider"])
         if "sessionState" in state and getattr(self,"prefs",None):
             self.prefs.session_status(state["provider"],state["slot"],state["sessionState"])
         if "probe" in state and getattr(getattr(self,"prefs",None),"probe",None):self.prefs.probe(state)
@@ -696,6 +694,11 @@ class Workspace(QWidget):
                 self.prefs.setParent(owner,self.prefs.windowFlags())
                 self.prefs.finished.connect(lambda *_:owner.configure())
             self.prefs.open()
+            provider=getattr(self,"fast_login_provider",None)
+            if provider:
+                self.fast_login_provider=None
+                from PySide6.QtCore import QTimer as ProfileTimer
+                ProfileTimer.singleShot(0,lambda:self.prefs.profiles(provider) if self.prefs else None)
         if "openResources" in state:self.open_resources(state["openResources"])
         center=getattr(self,"resource_center",None)
         if "resourceState" in state:
@@ -708,6 +711,8 @@ class Workspace(QWidget):
         if "settingsSaved" in state:
             self.ai.setEnabled(state["settingsAssistant"])
             self.comic.root=Path(state["settingsManga"])
+        if "settingsSaved" in state and "settingsError" not in state and hasattr(self,"fast_edit"):
+            self.fast_edit.preferences_changed()
         if "settingsSaved" in state or "settingsError" in state:
             if getattr(self,"prefs",None):self.prefs.finish(state.get("settingsError",""))
             elif "settingsError" in state:QMessageBox.warning(self,"SD Studio",state["settingsError"])
@@ -724,6 +729,10 @@ class Workspace(QWidget):
     def show_page(self, state):
         page = state["page"]
         self.project_path=state.get("projectPath")
+        if page=="Fast Edit" and not hasattr(self,"fast_edit"):
+            from fast_edit import FastEdit
+            self.fast_edit=FastEdit(self)
+            self.stack.addWidget(self.fast_edit)
         if page=="Auto" and not hasattr(self,"automation"):
             from automation_page import AutomationPage
             self.automation=AutomationPage(self)
@@ -759,7 +768,7 @@ class Workspace(QWidget):
             from tts_page import SpeechPage
             self.speech=SpeechPage(self,send,type(self.video.queue_button))
             self.stack.addWidget(self.speech)
-        self.stack.setCurrentWidget(self.automation if page=="Auto" else self.captions if page=="Phụ đề" else self.recognition if page=="STT" else self.speech if page=="TTS" else self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
+        self.stack.setCurrentWidget(self.fast_edit if page=="Fast Edit" else self.automation if page=="Auto" else self.captions if page=="Phụ đề" else self.recognition if page=="STT" else self.speech if page=="TTS" else self.clones if page=="Giọng clone" else self.comic if page=="Dịch truyện" else self.video if page=="Tải video" else self.manga if page=="Tải manga" else
             self.projects if page=="Edit Video" and not self.editor else self.placeholder)
 
     def closeEvent(self,event):

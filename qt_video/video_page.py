@@ -666,7 +666,7 @@ class Episodes(QDialog):
                 updated = dict(series,numbers=self.selected_numbers())
                 updated.pop("statuses",None)
                 self.reject()
-                QTimer.singleShot(0,parent,lambda:parent.show_episodes(updated,quick))
+                QTimer.singleShot(0,parent,lambda:parent.show_episodes(updated,quick,refresh=True))
             refresh.clicked.connect(reload_list)
             footer.addWidget(refresh)
         footer.addWidget(self.more)
@@ -2126,14 +2126,14 @@ class VideoPage(QWidget):
         if self.series:
             self.layout_timer.start(100)
 
-    def show_episodes(self, series, quick=True):
+    def show_episodes(self, series, quick=True, refresh=False):
         series = dict(series)
         series["source"] = (series.get("source") or "Hongguo") if "source" in series else self.source
         if series["source"]=="Anime" and "existing" not in series and not series.get("numbers"):
             series["address"]=series["address"].split("?")[0]+("?mode=dub" if self.anime_mode=="dub" else "")
         self.status.setText("Đang lấy danh sách tập…")
         self.episode_loading.show_centered("Đang đọc danh sách tập " + (series.get("title") or "") + "…", series["source"])
-        self.episode_worker = self.request({"action": "episodes", "source": series["source"], "id": series.get("id"),
+        self.episode_worker = self.request({"action": "episodes", "refresh":refresh, "source": series["source"], "id": series.get("id"),
                       "address": series.get("address"), "title": series.get("title")},
                      lambda result: self.episodes_loaded(series, result, quick))
 

@@ -50,6 +50,7 @@ def source_video_frame(path, position):
 
 
 def apply_filter(clip, image, show_cover=True):
+    if clip.watermark_removal is not None:image=cover_frame(image,clip.watermark_removal)
     if clip.cover is not None and show_cover:
         image = cover_frame(image, clip.cover)
     if clip.chroma is not None:
@@ -57,7 +58,7 @@ def apply_filter(clip, image, show_cover=True):
     if not clip.filters:
         return image
     return apply_preview_image_effects(image, [{"effect_id": key, "params": params}
-                                                for key, params in clip.filters.items()])
+                                                for key, params in clip.filters.items()], max_width=None)
 
 
 def waveform_frame(project, clip, position, analyzer):
@@ -131,6 +132,7 @@ def paint_text(painter, clip, local, width, height):
         flags = align[clip.text_align].value | Qt.TextFlag.TextWrapAnywhere.value
     extent.translate(0, -bounds.height() / 2)
     if lines:
+        bounds=title_layout(clip,local,width,height)[1]
         metrics = QFontMetricsF(font)
         line_step = metrics.lineSpacing() * clip.text_effects["line_spacing"]
         baseline = bounds.top() + metrics.ascent()
@@ -145,12 +147,14 @@ def paint_text(painter, clip, local, width, height):
     if clip.watermark is not None and clip.watermark.background:
         color = QColor(clip.watermark.background_color)
         color.setAlphaF(clip.watermark.background_opacity)
-        inset = 9 * factor
+        style_padding=clip.text_effects.get("background_padding",9)
+        inset = style_padding * factor
+        radius = clip.text_effects.get("background_radius",style_padding) * factor
         background = QRectF(-bounds.width() / 2, -bounds.height() / 2, bounds.width(), bounds.height())
         background.adjust(-inset, -inset / 2, inset, inset / 2)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
-        painter.drawRoundedRect(background, inset, inset)
+        painter.drawRoundedRect(background, radius, radius)
     style = text_style(clip)
     intensity = property_value(clip, "glow_intensity", local)
     if intensity:
@@ -216,7 +220,7 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
     reveal=property_value(clip,"reveal",local)
     if opacity<=0.0001 or reveal<=0.0001:
         return
-    rotation+=360*property_value(clip,"swirl",local)
+    rotation+=90*property_value(clip,"swirl",local)
     painter.save()
     try:
         painter.translate(x * width, y * height)
@@ -311,7 +315,7 @@ def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width
             if image is None or image.isNull():
                 return image
             radius = 13 * frame.progress * (1 - frame.progress)
-            return apply_preview_image_effects(image, [{"effect_id": "gaussian_blur", "params": {"radius": radius}}])
+            return apply_preview_image_effects(image, [{"effect_id": "gaussian_blur", "params": {"radius": radius}}],max_width=None)
     try:
         blend.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         draw_clip(blend, outgoing, outgoing_time, render_frame, width, height, out_motion)
@@ -716,6 +720,9 @@ def encoding_args(suffix, options):
             args += ["-tag:v", "hvc1"]
     else:
         args = ["libx264", "-preset", "veryfast"]
+    speed=getattr(options,"speed_preset","balanced")
+    if "-preset" in args:args[args.index("-preset")+1]={"fast":"ultrafast","quality":"medium"}.get(speed,"veryfast")
+    if "-cpu-used" in args:args[args.index("-cpu-used")+1]={"fast":"6","quality":"2"}.get(speed,"4")
     if options.rate_control == "bitrate":
         args += ["-b:v", f"{options.video_kbps}k"]
     else:
@@ -729,6 +736,10 @@ def available_gpu_encoder(executable, project, suffix, options):
     providers = ("qsv",) if codec == "vp9" else ("nvenc", "qsv", "amf")
     for provider in providers:
         args = [f"{codec}_{provider}"]
+        speed=getattr(options,"speed_preset","balanced")
+        if speed in ("fast","quality"):
+            option,fast,quality={"qsv":("-preset","veryfast","slow"),"nvenc":("-preset","p1","p6"),"amf":("-quality","speed","quality")}[provider]
+            args.extend([option,fast if speed=="fast" else quality])
         if options.rate_control == "bitrate":
             args += (["-rc", "vbr"] if provider in ("nvenc", "amf") else []) + ["-b:v", f"{options.video_kbps}k"]
         elif provider == "nvenc":
@@ -759,7 +770,7 @@ def copy_source(project):
     track = project.find_track(clip.track)
     if (project.color_settings != (0., 1., 1.) or clip.kind != "video" or not track.visible or track.muted or track.gain != 1
             or clip.start != 0 or clip.trim != 0 or clip.speed != 1 or clip.keys or clip.filters or clip.motions
-            or clip.effect or clip.cover or clip.chroma or clip.crop or any(clip.crop_edges)
+            or clip.effect or clip.watermark_removal or clip.cover or clip.chroma or clip.crop or any(clip.crop_edges)
             or clip.audio_effects or clip.audio_tuning or clip.muted
             or any(value != DEFAULTS.get(key) for key, value in clip.base.items())):
         raise ValueError("Clip đã chỉnh sửa. Hãy chọn Mã hóa lại timeline.")
@@ -824,13 +835,25 @@ def export_timeline(project, destination, options=None, *, update=None, cancel=N
 
     def render_to(path):
         notify(1, 15, "Đang kết xuất khung hình và hiệu ứng.")
+        from native_layers import build, render
+        plan=build(project,picture_filters)
+        if plan:
+            for encoder in ([hardware,video_args] if hardware else [video_args]):
+                notify(1,15,"FFmpeg · "+encoder[0]+" · giải mã CPU đa luồng")
+                try:
+                    render(executable,plan,path,encoder,frame_progress,ffmpeg_process)
+                    return
+                except (OSError,RuntimeError,subprocess.SubprocessError):
+                    continue
         if hardware:
+            encoder=hardware
+            notify(1,15,"Qt · "+encoder[0])
             try:
-                render_video(executable, project, path, hardware, picture_filters, frame_progress)
+                render_video(executable,project,path,encoder,picture_filters,frame_progress)
                 return
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                # The encoder may pass initialization and fail once it receives the full timeline.
+            except (OSError,RuntimeError,subprocess.SubprocessError):
                 pass
+        notify(1,15,"Qt · "+video_args[0])
         render_video(executable, project, path, video_args, picture_filters, frame_progress)
     # Reserve the output beside the destination so Windows gives it the destination folder's ACL.
     with NamedTemporaryFile(prefix=".rinachi-", suffix=suffix, dir=destination.parent, delete=False) as file:
