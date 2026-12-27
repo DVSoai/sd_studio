@@ -1,0 +1,473 @@
+"""Video requests run in a separate Python process. JSON stays compatible with older workspaces."""
+import json
+import os
+import re
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from threading import RLock
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from profile_store import atomic
+from video_sources import Catalog, platform, validate, transfer, links, SERIES
+
+DONE, ERROR, WAIT, BUSY, STOP = "Hoàn tất", "Lỗi", "Đang chờ", "Đang tải", "Đã dừng"
+QUALITY = {"best":"Cao nhất nền tảng cung cấp","2160":"4K · 2160p","1440":"2K · 1440p",
+           "1080":"Full HD · 1080p","720":"HD · 720p","540":"540p","480":"SD · 480p","360":"360p"}
+JOBS, DIRECT, PENDING = "film-queue.json", "direct-links.json", "hongguo-series-queue.json"
+
+
+def state_folder():
+    test = Path(os.getenv("SD_STUDIO_QT_VIDEO_TEST_STATE", ""))
+    return test if test.is_absolute() else Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"
+
+
+def clean(value):
+    return re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", value.strip())[:76].rstrip(". ") or "Video"
+
+
+def title(j):
+    return re.sub(r" - (?:Tập \d+(?: - Xem trước)?|S\d+E\d+ \[\d+\])$", "", Path(j["Path"]).stem)
+
+
+def group(j):
+    if j.get("GroupKey"):
+        return j["GroupKey"]
+    url = j["Url"]
+    name = platform(url)
+    u = urlsplit(url)
+    parts = u.path.split("/")
+    if name in ("Hongguo","Anime","Phim truyền hình","MangoTV") and len(parts)>2:
+        return name+":"+parts[2]
+    if name in ("Huolong","WeTV","DramaBox") and len(parts)>3:
+        return name+":"+(parts[3].split("_")[0] if name=="DramaBox" else parts[3])
+    if name=="iQIYI":
+        return name+":"+(u.query[9:] if u.query.startswith("r_series=") else parts[-1].split("-")[-1])
+    if title(j)!=Path(j["Path"]).stem:
+        return name+":"+title(j)
+    return "Video:"+url
+
+
+def key(s):
+    return (s.get("Source") or "Hongguo")+":"+s["SeriesId"]
+
+
+def occupied(pending, jobs):
+    return {key(s) for s in pending} | {group(j) for j in jobs if j["Status"]!=DONE}
+
+
+def limit(pending, jobs):
+    if len(occupied(pending,jobs))>5:
+        raise ValueError("Hàng đợi đã đủ 5 vị trí.")
+
+
+def public(j):
+    return dict(url=j["Url"],path=j["Path"],status=j["Status"],error=j.get("Error") or "")
+
+
+@contextmanager
+def lease(root, read):
+    import _winapi
+    for attempt in range(14):
+        try:
+            handle = _winapi.CreateFile(str(root/"film-queue.lock"),0xc0000000,0,0,4,128,0)
+            break
+        except OSError as exc:
+            if exc.winerror!=32:
+                raise
+            if read:
+                yield False
+                return
+            if attempt==13:
+                raise ValueError("Hàng đợi đang được xử lý. Vui lòng chờ tập hiện tại.") from exc
+            time.sleep(.04)
+    try:
+        yield True
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+class Worker:
+    def __init__(self, release, response):
+        self.root = state_folder()
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.response = response
+        self.release = release
+        self.lock = RLock()
+        self.parallel = self.number("video-parallel",3,10)
+        self.scan = self.number("video-scan-limit",100,500)
+        self.translate = self.setting("video-translate-titles")!="0"
+        quality = self.setting("download-quality").lower().rstrip("p")
+        self.quality = quality if quality in QUALITY else "best"
+        folder = Path(self.setting("video-download"))
+        self.output = folder if folder.is_absolute() else self.root/"Output"
+        self.catalog = Catalog(release,self.root,self.translate,self.scan)
+
+    def setting(self, key):
+        path = self.root/(key+".txt")
+        return path.read_text("utf-8-sig").strip() if path.is_file() else ""
+
+    def number(self, key, default, maximum):
+        try:
+            return min(maximum,max(1,int(self.setting(key))))
+        except ValueError:
+            return default
+
+    def append(self, name, text):
+        try:
+            with self.lock, (self.root/name).open("a",encoding="utf8") as f:
+                f.write(text+"\n")
+        except OSError:
+            pass
+
+    def log(self, text):
+        self.append("video-download-log.txt",datetime.now().strftime("%H:%M:%S · ")+text)
+
+    def progress(self, url, text):
+        self.append(str(self.response)+".progress",json.dumps(dict(url=url,progress=text)))
+
+    def save(self, name, rows):
+        data = json.dumps(rows,ensure_ascii=False,separators=(",",":")).encode()
+        if len(data)>(10 if name in (JOBS,DIRECT) else 1)*1048576:
+            raise ValueError("Danh sách quá lớn.")
+        atomic(self.root/name,data)
+
+    def load(self, name, recover=True):
+        path = self.root/name
+        if not path.exists():
+            return []
+        if path.stat().st_size>(10 if name in (JOBS,DIRECT) else 1)*1048576:
+            raise ValueError("Danh sách quá lớn.")
+        rows = json.loads(path.read_text("utf-8-sig"))
+        if not isinstance(rows,list) or not all(isinstance(j,dict) for j in rows):
+            raise ValueError("Dữ liệu không hợp lệ.")
+        if name in (JOBS,DIRECT):
+            changed = False
+            for j in rows:
+                file = Path(j["Path"])
+                if not file.is_absolute() or links(j["Url"])!=[j["Url"]]:
+                    raise ValueError("Mục tải không hợp lệ.")
+                if j["Status"]==BUSY and recover:
+                    j.update(Status=DONE if file.is_file() and file.stat().st_size else STOP,Error="")
+                    changed = True
+                if j["Status"]==DONE and not file.is_file():
+                    j.update(Status=ERROR,Error="Tệp đã tải không còn trên ổ đĩa. Có thể tải lại.")
+                    changed = True
+            if changed and recover:
+                self.save(name,rows)
+        return rows
+
+    def request(self,r):
+        a = r["action"]
+        if a=="download-settings":
+            return dict(quality=self.quality,parallel=self.parallel,scanLimit=self.scan,translateTitles=self.translate,
+                        qualities=[dict(id=k,label=v) for k,v in QUALITY.items()])
+        if a=="download-settings-save":
+            p,n = int(r["parallel"]),int(r["scanLimit"])
+            if not 1<=p<=10 or not 1<=n<=500 or r["quality"] not in QUALITY or not isinstance(r["translateTitles"],bool):
+                raise ValueError("Cấu hình tải không hợp lệ.")
+            for k,v in {"download-quality":r["quality"],"video-parallel":p,"video-scan-limit":n,
+                        "video-translate-titles":int(r["translateTitles"])}.items():
+                atomic(self.root/(k+".txt"),str(v).encode())
+            return {}
+        if a=="log":
+            path=self.root/"video-download-log.txt"
+            if path.exists() and path.stat().st_size>10485760:
+                raise ValueError("Nhật ký quá lớn.")
+            return dict(lines=self.setting("video-download-log").splitlines()[-1000:])
+        if a.endswith("-page") or a in ("translate-search","episodes"):
+            self.log("Đang lấy danh sách video…")
+            data=self.catalog.query(r)
+            self.log(f"{a} · {len(data.get('series',data.get('episodes',[])))} mục")
+            return data
+        if a=="links-validate":
+            urls=links(r["text"])
+            if not urls:
+                raise ValueError("Không tìm thấy đường dẫn HTTP(S).")
+            return dict(links=urls[:self.scan],omitted=max(0,len(urls)-self.scan),quality=self.quality,folder=str(self.output/"Mạn kịch"))
+        if a=="manju-summary":
+            msg=f"Đã tải {r['done']} video vào Kho video · {r['failed']} lỗi."
+            self.log(msg)
+            return dict(message=msg)
+        if a=="manju-link":
+            url=r["url"]
+            if platform(url)!="Manju":
+                raise ValueError("Nhập link chia sẻ HTTPS của Mạn kịch.")
+            file=self.output/"Mạn kịch"/(datetime.now().strftime("Video %Y%m%d-%H%M%S-")+uuid4().hex[:8]+".mp4")
+            j=self.job(url,file)
+            if r.get("quality") in QUALITY:
+                j["Quality"]=r["quality"]
+            self.fetch(j)
+            return dict(path=str(file))
+        with lease(self.root,a=="queue") as recover:
+            if a in ("favorites","favorite-toggle"):
+                return self.favorite(r)
+            if a=="download-next":
+                return self.batch(r)
+            return self.queue(r,recover)
+
+    def favorite(self,r):
+        source=r["source"]
+        name=SERIES[source]+"-favorites.json"
+        rows=self.load(name)
+        field="SeriesId" if source=="Hongguo" else "Id"
+        if r["action"]=="favorites":
+            return dict(series=[dict(id=s[field],title=s["Title"],address=s["Address"],cover=s.get("Cover"),
+                                     episodes=s.get("Episodes",0),followed=s.get("Followed",0)) for s in rows])
+        prev=next((s for s in rows if s[field]==r["id"]),None)
+        if prev:
+            rows.remove(prev)
+        elif not r.get("removeOnly"):
+            validate(source,r["id"],r["address"],r["title"])
+            rows.append({field:r["id"],"Title":r["title"],"Cover":r.get("cover",""),"Address":r["address"],
+                         "Episodes":int(r.get("episodes") or 0),"Followed":621355968000000000+time.time_ns()//100})
+        self.save(name,rows)
+        return dict(added=not prev and not r.get("removeOnly"),count=len(rows))
+
+    def job(self,url,path,seconds=0,group_key=""):
+        return dict(Url=url,Path=str(path),ExpectedSeconds=float(seconds or 0),GroupKey=group_key,
+                    Status=WAIT,Quality=self.quality,RequireFull=bool(group_key) or platform(url)=="Hongguo",Error="")
+
+    def plan(self,s,jobs):
+        source=s.get("Source") or "Hongguo"
+        rows=self.catalog.episodes(source,s["SeriesId"],s["Address"],s["Title"])
+        numbers=set(s.get("Numbers") or [])
+        if not rows or numbers.difference(e["number"] for e in rows):
+            raise ValueError("Danh sách tập đã thay đổi. Vui lòng chọn lại.")
+        seen={j["Url"] for j in jobs}
+        used={Path(j["Path"]) for j in jobs}
+        additions=[]
+        for e in rows:
+            n,url=e["number"],e["address"]
+            if url in seen or numbers and n not in numbers:
+                continue
+            name=clean(s["Title"])
+            if source=="Anime":
+                name+=" [Dub]" if url.endswith("mode=dub") else " [Sub]"
+            suffix=f" - Tập {n:03}"
+            if source=="Phim truyền hình":
+                m=re.search(r"season=(\d+)&episode=(\d+)",url)
+                suffix=f" - S{int(m[1]):02}E{int(m[2]):02} [{s['SeriesId']}]"
+            file=self.output/(name+suffix+".mp4")
+            if file in used or file.exists():
+                continue
+            used.add(file)
+            seen.add(url)
+            additions.append(self.job(url,file,e.get("durationSeconds"),key(s)))
+        return additions
+
+    def queue(self,r,recover):
+        a=r["action"]
+        pending=self.load(PENDING)
+        jobs=self.load(JOBS,recover)
+        if a=="queue":
+            return dict(positionCount=len(occupied(pending,jobs)),
+                series=[dict(id=s["SeriesId"],title=s["Title"],cover=s.get("Cover"),address=s["Address"],
+                             source=s.get("Source"),numbers=s.get("Numbers")) for s in pending],
+                jobs=[dict(**public(j),quality=j.get("Quality"),source=platform(j["Url"]),
+                           groupKey=group(j),groupTitle=title(j)) for j in jobs])
+        if a in ("links-add","links-plan"):
+            return self.link_plan(r,pending,jobs)
+        target=r.get("source","Hongguo")+":"+r.get("id","")
+        selected=[s for s in pending if key(s)==target]
+        if a=="queue-add":
+            validate(r["source"],r["id"],r["address"],r["title"])
+            nums=list(dict.fromkeys(int(n) for n in r.get("numbers") or []))
+            if any(not 1<=n<=10000 for n in nums):
+                raise ValueError("Số tập không hợp lệ.")
+            s=dict(Source=None if r["source"]=="Hongguo" else r["source"],Title=r["title"],SeriesId=r["id"],
+                   Numbers=nums,Address=r["address"],Cover=r.get("cover",""))
+            limit(pending+[s],jobs)
+            if selected:
+                if r.get("direct"):
+                    old=selected[0].get("Numbers")
+                    s["Numbers"]=sorted(set(old+nums)) if old and nums else []
+                pending[pending.index(selected[0])]=s
+            elif any(group(j)==target for j in jobs):
+                extra=self.plan(s,jobs)
+                limit(pending,jobs+extra)
+                self.save(JOBS,jobs+extra)
+                return dict(added=len(extra),message=f"Đã thêm {len(extra)} tập mới.")
+            else:
+                pending.append(s)
+            self.save(PENDING,pending)
+            return dict(count=len(pending),message="Đã thêm vào hàng đợi: "+s["Title"])
+        if a=="queue-remove":
+            for s in selected:
+                pending.remove(s)
+            self.save(PENDING,pending)
+            return dict(removed=len(selected),count=len(pending))
+        if a=="queue-plan":
+            errors=[]
+            planned=0
+            for s in selected if r.get("id") else pending.copy():
+                try:
+                    extra=self.plan(s,jobs)
+                except Exception as exc:
+                    errors.append(s["Title"]+": "+str(exc))
+                    continue
+                jobs.extend(extra)
+                planned+=len(extra)
+                pending.remove(s)
+            self.save(JOBS,jobs)
+            self.save(PENDING,pending)
+            return dict(planned=planned,existing=[public(j) for j in jobs if group(j)==target and j["Status"] in (DONE,ERROR)],
+                        parallel=self.parallel,quality=self.quality,folder=str(self.output),errors=errors,remaining=len(pending))
+        if a=="queue-clear":
+            self.save(PENDING,[])
+            jobs.clear()
+        elif a=="queue-remove-group":
+            jobs=[j for j in jobs if group(j)!=r["groupKey"]]
+        elif a in ("queue-retry","queue-remove-job"):
+            j=next((j for j in jobs if j["Url"]==r["url"] and j["Path"]==r["path"]),None)
+            if not j:
+                raise ValueError("Không tìm thấy tác vụ tải.")
+            if a=="queue-retry":
+                if j["Status"] not in (STOP,ERROR):
+                    raise ValueError("Tác vụ chưa thể thử lại.")
+                j.update(Status=WAIT,Error="")
+            else:
+                jobs.remove(j)
+        else:
+            raise ValueError("Lệnh video không hợp lệ.")
+        self.save(JOBS,jobs)
+        return dict(count=len(jobs))
+
+    def link_plan(self,r,pending,jobs):
+        urls=links(r["text"])
+        if not urls:
+            raise ValueError("Không tìm thấy đường dẫn HTTP(S).")
+        if len(urls)>self.scan:
+            raise ValueError("Vượt giới hạn quét đã đặt.")
+        enqueue=r["action"]=="links-add" or r.get("enqueue")
+        history=self.load(DIRECT)
+        known={j["Url"] for j in history+jobs if j["Status"]==DONE}
+        used={Path(j["Path"]) for j in jobs+history}
+        extra=[]
+        for i,url in enumerate(urls,1):
+            if r["action"]=="links-plan" and url in known:
+                continue
+            if r["action"]=="links-plan" and enqueue and any(j["Url"]==url for j in jobs):
+                raise ValueError("Video đã có trong hàng đợi.")
+            name=platform(url)
+            if r.get("output"):
+                path=Path(r["output"])
+                if len(urls)>1:
+                    path/=f"Video - {i:03}.mp4"
+                if not path.is_absolute() or path.suffix.lower()!=".mp4" or path in used or path.exists():
+                    raise ValueError("Đường dẫn MP4 không hợp lệ hoặc đã tồn tại.")
+            else:
+                token=urlsplit(url).path.rstrip("/").split("/")[-1].split(".")[0]
+                if not re.fullmatch(r"[\w-]{6,40}",token):
+                    token=uuid4().hex[:12]
+                label=clean((r.get("title") if len(urls)==1 else "") or name)
+                if r["action"]=="links-add" and name=="BiliBili":
+                    part=re.search(r"[?&]p=(\d+)",url)
+                    token+="-p"+(part[1] if part else "1")
+                path=self.output/name/f"{label} [{token}].mp4"
+                if path in used or path.exists():
+                    path=path.with_stem(path.stem+"-"+uuid4().hex[:8])
+            used.add(path)
+            extra.append(self.job(url,path,r.get("duration") if len(urls)==1 else 0))
+        if not extra:
+            return dict(added=0,items=[])
+        if enqueue:
+            limit(pending,jobs+extra)
+            self.save(JOBS,jobs+extra)
+        else:
+            self.save(DIRECT,[j for j in history if j["Status"]==DONE]+extra)
+        return dict(added=len(extra),quality=self.quality,parallel=self.parallel,
+                    platforms=list(dict.fromkeys(platform(j["Url"]) for j in extra)),
+                    folder=str(Path(extra[0]["Path"]).parent if len(extra)==1 else self.output),
+                    items=[dict(url=j["Url"],path=j["Path"]) for j in extra])
+
+    def fetch(self,j):
+        warning=transfer(self.release,j,lambda text:self.progress(j["Url"],text))
+        self.append("video-history.txt",j["Path"])
+        self.log("Đã tải "+Path(j["Path"]).name)
+        return warning
+
+    def batch(self,r):
+        name=DIRECT if r.get("directLinks") else JOBS
+        jobs=self.load(name)
+        urls=set((r.get("episodeUrls") or "").splitlines())
+        paths=set((r.get("outputPaths") or "").splitlines())
+        retry=r.get("retryPath")
+        ready=[j for j in jobs if (not r.get("groupKey") or group(j)==r["groupKey"])
+               and (not urls or j["Url"] in urls) and (not paths or j["Path"] in paths)
+               and (j["Status"]==ERROR and j["Path"]==retry if retry else j["Status"] in (STOP,WAIT))]
+        ready.sort(key=lambda j:j["Status"]!=STOP)
+        selected=ready[:self.parallel if r.get("batch") else 1]
+        if not selected:
+            return dict(skipped=True,remaining=0,message="Không còn video chờ tải.")
+        for j in selected:
+            if Path(j["Path"]).exists():
+                j.update(Status=ERROR,Error="Tệp đã tồn tại.")
+            else:
+                if not retry and r.get("batch"):
+                    j["Quality"]=self.quality
+                j.update(Status=BUSY,Error="")
+                self.progress(j["Url"],"start")
+        self.save(name,jobs)
+
+        def download(j):
+            if j["Status"]!=BUSY:
+                return ""
+            warning=error=""
+            try:
+                warning=self.fetch(j)
+            except Exception as exc:
+                error=str(exc)[:700] or "Tải thất bại."
+                self.log(error)
+            with self.lock:
+                j.update(Status=ERROR if error else DONE,Error=error)
+                self.save(name,jobs)
+                self.progress(j["Url"],j["Status"])
+            return warning
+
+        with ThreadPoolExecutor(len(selected)) as pool:
+            warnings=list(pool.map(download,selected))
+        errors=[j["Error"] for j in selected if j["Error"]]
+        return dict(ok=not errors,items=list(map(public,selected)),remaining=len(ready)-len(selected),
+                    error="\n".join(errors),warning="\n".join(filter(None,warnings)),
+                    message=f"Đã tải {len(selected)-len(errors)} video · {len(errors)} lỗi.")
+
+
+def bind_children():
+    # Keep media subprocesses in the worker lifetime when Qt cancels a query.
+    import ctypes as c
+    from ctypes import wintypes as w
+    k=c.WinDLL("kernel32",use_last_error=True)
+    k.CreateJobObjectW.restype=w.HANDLE
+    k.SetInformationJobObject.argtypes=[w.HANDLE,c.c_int,c.c_void_p,w.DWORD]
+    k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE]
+    k.CloseHandle.argtypes=[w.HANDLE]
+    handle=k.CreateJobObjectW(None,None)
+    if handle:
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, BasicLimitInformation.LimitFlags
+        info=c.create_string_buffer(144 if c.sizeof(w.HANDLE)==8 else 112)
+        c.c_uint32.from_buffer(info,16).value=0x2000
+        if not k.SetInformationJobObject(handle,9,info,len(info)) or not k.AssignProcessToJobObject(handle,-1):
+            k.CloseHandle(handle)
+
+
+def execute(release,request,response):
+    try:
+        bind_children()
+        if request.stat().st_size>10485760:
+            raise ValueError("Yêu cầu quá lớn.")
+        r=json.loads(request.read_text("utf-8-sig"))
+        result={"ok":True,**Worker(release,response).request(r)}
+    except Exception as exc:
+        result=dict(ok=False,error=str(exc) or type(exc).__name__)
+    try:
+        atomic(response,json.dumps(result,ensure_ascii=False).encode())
+    except OSError:
+        # A discarded Qt query may have already removed its reply directory.
+        # A windowed worker must never leave a blocking crash dialog behind.
+        return 0 if not response.parent.is_dir() else 1
+    return 0

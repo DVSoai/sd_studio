@@ -22,7 +22,7 @@ def manga_folder(part):
         "lama":("models/inpainting",("inpainting_lama_mpe.ckpt",)),
     }[part]
     custom=preference("models-directory")
-    main=Path(sys.executable).resolve().parents[3] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
+    main=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
     if main.name=="Release" and main.parent.name=="bin":main=main.parent.parent
     models=Path(custom) if custom and Path(custom).is_dir() else main/"AI/models"
     folders=[models/("manga-"+part)]
@@ -35,7 +35,7 @@ def manga_folder(part):
 def recognize(path,language,engine="RapidOCR"):
     if engine=="Manga OCR 48px":
         runtime=manga_folder("runtime")
-        folder=Path(sys.executable).parent.parent/"ComicOCR" if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent/"bin/Release/ComicOCR"
+        folder=Path(sys.executable).parent/"ComicOCR" if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent/"bin/Release/ComicOCR"
         if not folder.exists():folder=Path(__file__).resolve().parent.parent/"ComicOCR"
         with tempfile.TemporaryDirectory() as tmp:
             result=Path(tmp)/"lines.json"
@@ -47,7 +47,7 @@ def recognize(path,language,engine="RapidOCR"):
             return group(json.loads(result.read_text("utf8")))
 
     if engine=="RapidOCR":
-        folder=(Path(sys.executable).parent.parent/"ComicOCR" if getattr(sys,"frozen",False)
+        folder=(Path(sys.executable).parent/"ComicOCR" if getattr(sys,"frozen",False)
                 else Path(__file__).parents[1]/"bin"/"Release"/"ComicOCR")
         with tempfile.TemporaryDirectory() as tmp:
             result=Path(tmp)/"ocr.json"
@@ -143,21 +143,41 @@ def route():
 
 def translate(texts,source,target,exe=None,mode=None):
     if not texts:return []
-    if not exe:
-        folder=Path(sys.executable).parent.parent if getattr(sys,"frozen",False) else Path(__file__).parents[1]/"bin"/"Release"
-        exe=folder/"SD Studio.exe"
-    with tempfile.TemporaryDirectory() as tmp:
-        request=Path(tmp)/"source.json"
-        reply=Path(tmp)/"result.json"
-        request.write_text(json.dumps(dict(Mode=mode or route()[0],Source=source,Target=target,Lines=texts)),"utf8")
-        proc=subprocess.run([str(exe),"--comic-translate",str(request),str(reply)],
-                            capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=360)
-        if proc.returncode or not reply.exists():
-            raise RuntimeError(proc.stderr.decode("utf8","replace").strip()[-350:] or "Nguồn dịch chưa sẵn sàng. Kiểm tra Cấu hình AI.")
-        output=json.loads(reply.read_text("utf-8-sig"))
-        if not isinstance(output,list) or len(output)!=len(texts) or any(not isinstance(t,str) or not t.strip() for t in output):
-            raise ValueError("Nguồn dịch trả thiếu lời thoại.")
-        return output
+    from profile_store import Profile
+    from ai_api import order
+    from speech_jobs import routes,providers
+    from translation_engine import comic
+    release=Path(exe).resolve().parent if exe else (Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release")
+    root=release.parents[1]
+    profile=Profile(root)
+    current="local" if profile.read("comic-ai-mode").strip()=="local" else "online"
+    if mode and mode!=current:
+        raise ValueError("Chế độ dịch đã thay đổi. Vui lòng bắt đầu lại.")
+    local=current=="local"
+    first=profile.read("comic-"+current+"-source").strip() or "shared-ai"
+    if first not in dict(providers(local)):
+        raise ValueError("Nguồn dịch truyện không thuộc chế độ đang chọn.")
+    keys=list(dict.fromkeys(([first] if first!="shared-ai" else [])+order(profile,local)))
+    if local:keys=keys[:1]
+    source="zh" if source=="zh-CN" else source
+    target="zh" if target=="zh-CN" else target
+    if source=="auto" and keys==["m2m100"]:
+        sample=" ".join(texts)
+        source=next((code for pattern,code in [("[ぁ-ヿ]","ja"),("[가-힣]","ko"),("[一-鿿]","zh"),("[ăâđêôơưạ-ỹ]","vi")]
+                     if re.search(pattern,sample,re.I)),"en")
+    context=profile.read("comic-context-notes")[:4000]
+    chain=[]
+    if source!=target:
+        for key in keys:
+            try:
+                chain.extend(dict(item,context=context) for item in routes(root,profile,local,key,source))
+            except ValueError:
+                if local:raise
+    job=dict(rows=texts,source=source,target=target,routes=chain,glossary=context,apiSize=12)
+    output=comic(profile,job,release)["lines"]
+    if len(output)!=len(texts) or any(not isinstance(t,str) or not t.strip() for t in output):
+        raise ValueError("Nguồn dịch trả thiếu lời thoại.")
+    return output
 
 
 def ordered(regions,direction):
@@ -176,7 +196,7 @@ def restore(path,regions,method):
     import hashlib
     active=[r for r in regions if r.get("lines") and not r.get("hidden")]
     if not active or method=="flat":return
-    folder=(Path(sys.executable).parent.parent/"ComicOCR" if getattr(sys,"frozen",False)
+    folder=(Path(sys.executable).parent/"ComicOCR" if getattr(sys,"frozen",False)
             else Path(__file__).parents[1]/"bin"/"Release"/"ComicOCR")
     request=json.dumps(dict(path=str(path),size=setting("inpainting-size",1024,512,2048),regions=[r["lines"] for r in active]))
     key=hashlib.sha256((method+"-v1-"+request).encode()).hexdigest()
@@ -351,3 +371,70 @@ def render(image,regions,clean=False,scale=1,assets=None,page=None):
         draw_text(p,runs)
     finally:p.end()
     return out
+
+
+def manga_cli(args,release):
+    """Keep directory, chapter and page arguments compatible with existing jobs."""
+    command=args[0]
+    if command=="--comic-translate":
+        job=json.loads(Path(args[1]).read_text("utf-8-sig"))
+        output=translate(job["Lines"],job["Source"],job["Target"],release/"SD Studio.exe",job["Mode"])
+        Path(args[2]).write_text(json.dumps(output,ensure_ascii=False),"utf8")
+        return
+    if command=="--manga":
+        import manga_library as library
+        from threading import Event
+        root,name,urls=Path(args[1]),args[2].strip(),args[3:]
+        if not name or name.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or Path(name).is_reserved():
+            raise ValueError("Tên chương không hợp lệ.")
+        library.direct_links(urls)
+        folder=root/name
+        folder.mkdir(parents=True,exist_ok=False)
+        library.download(root,dict(title=name),dict(title=name),Event(),lambda *_:None,folder,urls)
+        return
+    image,models=map(lambda x:Path(x).resolve(),args[1:3])
+    runtime=models/"manga-runtime"
+    detector=models/"manga-detector"
+    ocr=models/"manga-ocr48"
+    editor=release.parents[1]/"editor"
+    python=runtime/"python/python.exe"
+    size=setting("detection-size",1536,512,2560)
+    direction=preference("comic-reading-order") or "rtl"
+    def worker(script,params=(),job=None):
+        proc=subprocess.run([python,"-I","-B","-X","utf8",editor/script,*params],
+            input=json.dumps(job).encode() if job else None,timeout=600,
+            capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        if proc.returncode:raise RuntimeError(proc.stderr.decode("utf8","replace")[-350:])
+        return proc.stdout.decode("utf8").rstrip()
+    if command=="--manga-ocr":
+        text=worker("manga_ocr_worker.py",[image,runtime,detector,ocr,str(size),direction])
+        Path(args[3]).write_text(text,"utf8")
+        return
+    source,target=args[3:5]
+    destinations=[None if x=="-" else Path(x).absolute() for x in args[5:7]]
+    active=[p for p in destinations if p]
+    if not active or len(set(active))!=len(active) or any(p.exists() or p.suffix.lower()!=".png" for p in active) or Path(args[7]).absolute() in active:
+        raise ValueError("Chọn tên tệp PNG mới cho từng kết quả.")
+    with tempfile.TemporaryDirectory() as tmp:
+        clean,output=Path(tmp)/"clean.png",Path(tmp)/"translated.png"
+        def run(**kw):
+            return json.loads(worker("manga_page_worker.py",job=dict(runtime=str(runtime),clean=str(clean),**kw)))
+        result=run(phase="prepare",image=str(image),detector=str(detector),ocr=str(ocr),
+            lama=str(models/"manga-lama"),source=source,detectLanguage=bool(destinations[1]),
+            readingOrder=direction,detectionSize=size,inpaintingSize=setting("inpainting-size",1024,512,2048))
+        if len(result["original"])!=len(result["regions"]):raise ValueError("Thiếu vùng chữ.")
+        if destinations[1]:
+            result["translated"]=translate(result["original"],result["language"],target,release/"SD Studio.exe")
+            run(phase="render",output=str(output),target=target,regions=result["regions"],
+                translated=result["translated"],fontSize=setting("font-size",0,0,100))
+        published=[]
+        try:
+            for path,stage in zip(destinations,[clean,output]):
+                if path:
+                    with path.open("xb") as file:
+                        published.append(path)
+                        file.write(stage.read_bytes())
+            Path(args[7]).write_text(json.dumps(result,ensure_ascii=False),"utf8")
+        except Exception:
+            for path in published:path.unlink(missing_ok=True)
+            raise

@@ -1,4 +1,4 @@
-"""Independent Qt video catalog using SD Studio's existing C# data layer."""
+"""Independent Qt video catalog using the Python worker."""
 from urllib.parse import urlsplit, parse_qs
 import math
 import re

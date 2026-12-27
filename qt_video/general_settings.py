@@ -7,6 +7,24 @@ from PySide6.QtWidgets import (QDialog,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QF
     QPushButton,QScrollArea,QStackedWidget,QComboBox,QLineEdit,QPlainTextEdit,QCheckBox,QSpinBox,
     QFileDialog,QMessageBox,QListWidget,QListWidgetItem,QAbstractItemView,QTabWidget,QInputDialog,QSizePolicy,QGroupBox)
 
+class ModelComboBox(QComboBox):
+    def paintEvent(self,event):
+        from PySide6.QtWidgets import QStylePainter,QStyleOptionComboBox,QStyle
+        opt=QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        painter=QStylePainter(self)
+        painter.drawComplexControl(QStyle.CC_ComboBox,opt)
+        if not self.isEditable():
+            painter.drawControl(QStyle.CE_ComboBoxLabel,opt)
+        painter.end()
+
+    def showPopup(self):
+        screen=self.screen().availableGeometry()
+        width=max(self.width(),self.view().sizeHintForColumn(0)+42)
+        self.view().setMinimumWidth(min(screen.width(),width))
+        super().showPopup()
+
+
 PAGES=[
  ("Cấu hình AI","Nguồn AI dùng chung","settings/cpu"),
  ("Lồng tiếng","Dịch, giọng & nhịp đọc","settings/headphones"),
@@ -494,7 +512,7 @@ class Settings(QDialog):
                     states=[self.sessions.get((i,k),"checking") for k in cfg["names"] if int(k) not in cfg.get("paused",[])]
                     cnt=states.count("ready")
                     info=f"{cnt} đã đăng nhập" if cnt else ("Đang kiểm tra" if "checking" in states else "Phiên khách")
-                    count=self.fields["voiceover-web-browsers"][2]() if "voiceover-web-browsers" in self.fields else self.values.get("voiceover-web-browsers") or "4"
+                    count=self.fields["voiceover-web-browsers"][2]() if "voiceover-web-browsers" in self.fields else self.values.get("voiceover-web-browsers") or "2"
                     desc.setText(f"{info} · {count} trình duyệt ẩn")
                 elif i=="google":desc.setText("Dịch nhanh miễn phí · không cần khóa")
                 elif i=="m2m100":desc.setText("Dịch ngoại tuyến ngay trên máy")
@@ -630,7 +648,7 @@ class Settings(QDialog):
         paste.setFixedSize(71,38)
         paste.setIcon(self.shell.icon("review"))
         field("Khóa API","Mã hóa và lưu cục bộ" if p["required"] else "Tùy chọn",row(api,show,paste))
-        m=QComboBox()
+        m=ModelComboBox()
         m.setEditable(True)
         m.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         m.setMinimumWidth(325)
@@ -757,9 +775,9 @@ class Settings(QDialog):
         counts=[]
         def changed():
             x,y=[w.value() for w in edits]
-            title.setText(f"{x*y} luồng song song")
+            title.setText(f"{min(8,x*y)} luồng song song")
             line.setText(f"{x} trình duyệt ẩn × {y} tab mỗi trình duyệt")
-            speed.setText("Tốc độ cao" if x*y>=12 else "Cân bằng" if x*y>4 else "Tiết kiệm RAM")
+            speed.setText("Tốc độ cao" if x*y>=8 else "Cân bằng" if x*y>4 else "Tiết kiệm RAM")
             counts[0].setText(f"{x} trình duyệt")
             counts[1].setText(f"{y} tab")
         for n,(text,note) in enumerate([("Trình duyệt ẩn song song","Số cửa sổ trình duyệt chạy cùng lúc. Danh sách trình duyệt trong Quản lý hồ sơ web sẽ tự động cập nhật theo số này."),("Tab trên mỗi trình duyệt","Số yêu cầu gửi song song trên từng trình duyệt ẩn. Giảm số này nếu muốn tiết kiệm RAM.")]):
@@ -785,7 +803,7 @@ class Settings(QDialog):
             grid.addWidget(row(slider,w))
             form.addWidget(card)
         changed()
-        form.addWidget(row(button("Mặc định 4 × 4",lambda:[x.setValue(4) for x in edits]),None,button("Hủy",win.reject),button("Lưu cấu hình",win.accept,True)))
+        form.addWidget(row(button("Mặc định 2 × 4",lambda:[x.setValue(v) for x,v in zip(edits,(2,4))]),None,button("Hủy",win.reject),button("Lưu cấu hình",win.accept,True)))
         if win.exec():
             limit[:]=[x.value() for x in edits]
             return True

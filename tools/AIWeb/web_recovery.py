@@ -1,6 +1,11 @@
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import threading,subprocess,os
-subprocess.run([os.environ['WINDIR']+r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo',r'/out:bin\WebRecovery.exe',r'tools\AIWeb\WebRecovery.cs'],check=True)
+import threading, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"qt_video"))
+from profile_store import Profile
+from web_sessions import CHAT, GEM, PROVIDERS, folder, reply, run_lane, tab_request, browser
 events=[]
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
@@ -26,6 +31,23 @@ class Handler(BaseHTTPRequestHandler):
   self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers();self.wfile.write(body)
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
-try:subprocess.run(['bin/WebRecovery.exe','http://127.0.0.1:'+str(server.server_port)+'/','test'],check=True,timeout=210)
-finally:print(events)
+base = "http://127.0.0.1:"+str(server.server_port)+"/"
+try:
+ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    profile = Profile(Path(d),d)
+    for key in (GEM,CHAT):
+        with patch.dict(PROVIDERS,{key:(key,"",base+key)}):
+            with browser(folder(profile,key,0)) as (host,control):
+                for word,status in [("done","ok"),("expired","ok"),("full","ok"),("complete","ok"),("repeat","expired"),("challenge","challenge"),("offline","offline"),("quota","quota")]:
+                    def send():
+                        return tab_request(host,control,key,word,True)
+                    result = send()
+                    if result[0] in ("expired","full"):
+                        result = send()
+                    assert result == (status,word if status=="ok" else ""), (key,word,result)
+    with patch.dict(PROVIDERS,{CHAT:(CHAT,"",base+"draft")}):
+        assert run_lane(folder(profile,CHAT,0),CHAT,0,["mine"],1,Path(d)) == [("draft","")]
+finally:
+ server.shutdown()
+ print(events)
 assert events==[id+'-'+p for id in ('gemini-web','chatgpt-web') for p in 'done expired expired full full complete repeat repeat challenge offline quota'.split()]

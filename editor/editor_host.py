@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
 
 
 class EditorHost(QObject):
-    """Keep the Qt surface and its dialogs connected to the WinForms workspace."""
+    """Keep the Qt surface and its dialogs connected to the Qt workspace."""
 
     command = Signal(str)
 

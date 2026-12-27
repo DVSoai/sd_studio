@@ -52,7 +52,7 @@ def voices(d,engine,url,data):
         return [dict(id="vi-VN-"+i+"Neural",language="vi-VN",name=n,gender=g)
                 for i,n,g in [("HoaiMy","Hoài My","female"),("NamMinh","Nam Minh","male")]]
     root=Path(getattr(d.shell,"icons","bin/Release/action-icons")).parent
-    for path in (root,Path(sys.executable).parent.parent,Path(__file__).resolve().parents[1]/"bin/Release"):
+    for path in (root,Path(sys.executable).parent,Path(__file__).resolve().parents[1]/"bin/Release"):
         file=path/"capcut-voice-catalog.json"
         if file.is_file():
             return [dict(v,language=v["locale"]) for v in decode(file.read_text("utf-8-sig"),[])]
@@ -74,7 +74,8 @@ class Dubbing:
         self.sub=0
         self.ready=False
         d.page=0
-        for name in ("web-browsers","web-tabs"):self.value(name,"4")
+        self.value("web-browsers","2")
+        self.value("web-tabs","4")
         d.page=1
         for names,widths,buttons in [
             (["Cục bộ","Trực tuyến","Nhịp lồng tiếng","Dịch thuật ngữ cảnh","Lồng tiếng giọng nam nữ"],[77,96,127,157,183],self.primary),
@@ -202,7 +203,7 @@ class Dubbing:
         self.d.field("voiceover-glossary","Khóa tên và xưng hô").setPlaceholderText("Ví dụ: Xiao Yan → Tiêu Viêm, giữ xưng hô sư phụ")
         self.d.field("voiceover-translate-lyrics","Dịch lời bài hát","0","flag")
         f=self.group(3,"CHIA LƯỢT DỊCH")
-        for name,default in [("Web",30),("API",50)]:
+        for name,default in [("Web",20),("API",50)]:
             s=QSlider(Qt.Horizontal)
             s.setRange(1,100)
             self.number(name.lower()+"-batch-size",s,default)
@@ -382,7 +383,7 @@ class Dubbing:
             if not parsed.isValid() or parsed.scheme() not in ("http","https") or not parsed.host() or parsed.userInfo() or parsed.hasQuery() or parsed.hasFragment():
                 self.d.msg.setText("Nhập URL gốc HTTP hoặc HTTPS của dịch vụ CapCut.")
                 return
-        root=Path(sys.executable).resolve().parents[3] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
+        root=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
         if not (root/"editor").is_dir():root=root.parents[1]
         python=root/".venv/Scripts/python.exe"
         args=["studio_tts.py","--edge-voices"] if provider=="edge" else ["review_providers.py",url,"--tts-catalog"]

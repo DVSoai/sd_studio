@@ -26,7 +26,7 @@ class Tests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(d.dub_area.horizontalScrollBar().maximum(),0)
             self.assertFalse(d.diff())
-        self.assertEqual([d.fields["voiceover-"+key][2]() for key in ("web-batch-size","api-batch-size")],["30","50"])
+        self.assertEqual([d.fields["voiceover-"+key][2]() for key in ("web-batch-size","api-batch-size")],["20","50"])
         v.spins[0].setValue(120)
         v.spins[1].setValue(0)
         v.mode.setCurrentIndex(1)

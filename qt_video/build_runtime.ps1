@@ -4,10 +4,15 @@ $project=Split-Path $PSScriptRoot -Parent
 $python=Get-Command python -ErrorAction Stop
 $output=Join-Path $project ("bin/"+$Configuration)
 $work=Join-Path $project 'bin/QtRuntimeBuild'
-& $python.Source -m PyInstaller --noconfirm --onedir --windowed --name SDVideoQt `
-    --distpath $output --workpath $work --specpath $work `
+& $python.Source -c "import websocket; assert hasattr(websocket,'create_connection')"
+if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
+& $python.Source -m PyInstaller --noconfirm --onedir --windowed --name 'SD Studio' --contents-directory SDStudioRuntime `
+    --distpath (Join-Path $work 'dist') --workpath $work --specpath $work `
     --add-data ((Join-Path $project "AI/comic_ocr.ps1")+";.") `
+    --add-data ((Join-Path $PSScriptRoot 'resource_catalog.json')+';.') `
     --paths (Join-Path $project 'editor') `
+    --add-data ((Join-Path $project 'editor/title_presets.json')+';.') `
+    --add-data ((Join-Path $project 'editor/music_presets.json')+';.') `
     --add-data ((Join-Path $project 'editor/vieneu_voice_catalog.json')+';.') `
     --add-data ((Join-Path $project 'editor/review_context_catalog.json')+';.') `
     --icon (Join-Path $project 'assets/app-icon.ico') `
@@ -17,10 +22,43 @@ $work=Join-Path $project 'bin/QtRuntimeBuild'
     --add-data ((Join-Path $project 'assets/platform-icons')+';platform-icons') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/download/assets/platforms/hongguo.webp')+';.') `
     --add-data ((Join-Path $project 'assets/studio/desktop/assets/icons')+';action-icons') `
-    (Join-Path $PSScriptRoot 'video_page.py')
+    (Join-Path $PSScriptRoot 'desktop_main.py')
 if($LASTEXITCODE){throw 'Không đóng gói được Qt.'}
-$exe=Join-Path $output 'SDVideoQt/SDVideoQt.exe'
-if(!(Test-Path -LiteralPath $exe)){throw 'Không tìm thấy EXE Qt sau khi đóng gói.'}
+$stage=Join-Path $work 'dist/SD Studio'
+$exe=Join-Path $output 'SD Studio.exe'
+$runtime=Join-Path $output 'SDStudioRuntime'
+if(!(Test-Path "$stage/SD Studio.exe") -or !(Test-Path "$stage/SDStudioRuntime")){throw 'Gói Qt chưa đủ.'}
+foreach($name in 'title_presets.json','music_presets.json','review_context_catalog.json','vieneu_voice_catalog.json'){
+    $source=Join-Path $project "editor/$name"
+    $packed=Join-Path $stage "SDStudioRuntime/$name"
+    if(!(Test-Path -LiteralPath $packed -PathType Leaf) -or
+       (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $packed).Hash){
+        throw "Missing or outdated editor catalog: $name"
+    }
+}
+[IO.Directory]::CreateDirectory($output)|Out-Null
+$backup=Join-Path $work ('previous-'+[guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($backup)|Out-Null
+# On Windows Move-Item can leave a partially moved runtime if a worker
+# holds a DLL. Use same-volume renames and roll back only completed steps.
+if (Get-Process -Name 'SD Studio' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+    throw 'SD Studio đang chạy. Đợi tải xong và đóng ứng dụng trước khi cập nhật.'
+}
+$oldRuntime=Join-Path $backup 'SDStudioRuntime'
+$oldExe=Join-Path $backup 'SD Studio.exe'
+$stageRuntime=Join-Path $stage 'SDStudioRuntime'
+$stageExe=Join-Path $stage 'SD Studio.exe'
+try {
+    if(Test-Path -LiteralPath $exe){[IO.File]::Move($exe,$oldExe)}
+    if(Test-Path -LiteralPath $runtime){[IO.Directory]::Move($runtime,$oldRuntime)}
+    [IO.Directory]::Move($stageRuntime,$runtime)
+    [IO.File]::Move($stageExe,$exe)
+} catch {
+    if(!(Test-Path -LiteralPath $stageRuntime) -and (Test-Path -LiteralPath $runtime)){
+        [IO.Directory]::Move($runtime,$stageRuntime)
+    }
+    if(Test-Path -LiteralPath $oldRuntime){[IO.Directory]::Move($oldRuntime,$runtime)}
+    if(Test-Path -LiteralPath $oldExe){[IO.File]::Move($oldExe,$exe)}
+    throw
+}
 Write-Output $exe
-
-& (Join-Path $PSScriptRoot 'build_guest.ps1') -Configuration $Configuration

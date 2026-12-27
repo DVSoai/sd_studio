@@ -33,26 +33,7 @@ internal static class VideoTitleTranslator {
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     internal static string[] Request(string[] values,string target="vi",System.Threading.CancellationToken cancel=default(System.Threading.CancellationToken)){
-        var query=new StringBuilder("?client=dict-chrome-ex&sl=auto&tl=").Append(Uri.EscapeDataString(target));
-        foreach(string value in values)query.Append("&q=").Append(Uri.EscapeDataString(value));
-        var request=(HttpWebRequest)WebRequest.Create("https://translate.googleapis.com/translate_a/t"+query);
-        request.Method="GET";request.Accept="application/json";request.UserAgent="SDStudio/Translation";
-        request.Timeout=request.ReadWriteTimeout=6000;request.AllowAutoRedirect=false;
-        using(cancel.Register(request.Abort))
-        using(var response=(HttpWebResponse)request.GetResponse())
-        using(var input=response.GetResponseStream()){
-            var bytes=new byte[262145];int total=0,read;
-            while(total<bytes.Length&&(read=input.Read(bytes,total,bytes.Length-total))>0)total+=read;
-            if(total>262144)throw new InvalidDataException("Phản hồi dịch quá lớn.");
-            var array=new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(bytes,0,total)) as object[];
-            if(array==null||array.Length!=values.Length)throw new InvalidDataException("Dịch vụ trả sai số tiêu đề.");
-            return array.Select(item=>{
-                var text=item as string;
-                if(text==null){var nested=item as object[];text=nested!=null&&nested.Length>0?nested[0] as string:null;}
-                if(String.IsNullOrWhiteSpace(text))throw new InvalidDataException("Bản dịch tiêu đề trống.");
-                return Regex.Replace(WebUtility.HtmlDecode(text),@"\s+"," ").Trim();
-            }).ToArray();
-        }
+        return AiTranslationRouting.Run(values,new[]{new AiTranslationRoute{id="google-public"}},target,target,cancel,null,0,20);
     }
     internal static string TranslateSearch(string query){
         if(String.IsNullOrWhiteSpace(query)||query.Length>300)throw new ArgumentException("Nhập tên phim tối đa 300 ký tự.");

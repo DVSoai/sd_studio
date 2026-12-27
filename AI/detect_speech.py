@@ -5,7 +5,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "lib"))
+# This worker decodes audio through FFmpeg. Import only Silero and its
+# utilities from the bundled package, without loading PyAV or the ASR engine.
+from types import ModuleType
+if (ROOT / "lib/faster_whisper/vad.py").is_file():
+    package = ModuleType("faster_whisper")
+    package.__path__ = [str(ROOT / "lib/faster_whisper")]
+    sys.modules["faster_whisper"] = package
 import numpy as np
 from faster_whisper.vad import get_speech_timestamps
 

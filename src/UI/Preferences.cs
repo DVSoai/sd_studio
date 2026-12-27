@@ -5,7 +5,11 @@ using System.Windows.Forms;
 
 partial class StudioClone {
     static string Preference(string name) {
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        // Match Profile.root, including when the launcher supplies an isolated profile.
+        var local=Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        if(string.IsNullOrWhiteSpace(local)||!Path.IsPathRooted(local))
+            local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(local,
             "Rinachi Studio-clone", name + ".txt");
     }
 
@@ -43,7 +47,7 @@ partial class StudioClone {
             row.Controls.Add(contrast);
             row.Controls.Add(save);
             dialog.Controls.Add(row);
-            dialog.ShowDialog(this);
+            dialog.ShowDialog(DesktopOwner);
         }
     }
 

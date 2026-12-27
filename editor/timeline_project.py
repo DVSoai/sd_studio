@@ -20,8 +20,8 @@ from waveform_presets import PRESETS, Waveform
 FORMAT = "RINACHI-CLONE-VIDEO-3"
 MAX_BYTES = 4 * 1024 * 1024
 MAX_TIME = 86_400_000
-VISUAL_KEYS = ("x", "y", "scale", "rotation", "opacity")
-DEFAULTS = {"x": .5, "y": .5, "scale": 1., "rotation": 0., "opacity": 1., "volume": 1.,
+VISUAL_KEYS = ("x", "y", "scale", "rotation", "opacity", "swirl", "reveal")
+DEFAULTS = {"reveal": 1., "swirl": 0., "x": .5, "y": .5, "scale": 1., "rotation": 0., "opacity": 1., "volume": 1.,
             "font_size": 62., "font_weight": 600.}
 TEXT_STYLE_DEFAULTS = {"text_stroke": 0., "outline_width": 0., "glow_intensity": 0., "glow_blur": 12.}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}

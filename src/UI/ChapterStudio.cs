@@ -62,7 +62,7 @@ partial class StudioClone {
                     finally{job.Dispose();job=null;cancel.Text="Hủy";cancel.Enabled=start.Enabled=custom.Enabled=box.Enabled=true;}
                     if(complete)dialog.Close();
                 };
-                dialog.ShowDialog(this);
+                dialog.ShowDialog(DesktopOwner);
             }
             if(refreshShelf!=null)refreshShelf();
             else if(workspace!=null)workspace.Publish(new{refreshManga=true});
@@ -209,7 +209,7 @@ partial class StudioClone {
                 }
             };
             one.Click+=async delegate{await run(false);};all.Click+=async delegate{await run(true);};
-            list();dialog.ShowDialog(this);if(image.Image!=null)image.Image.Dispose();
+            list();dialog.ShowDialog(DesktopOwner);if(image.Image!=null)image.Image.Dispose();
         }
     }
 }

@@ -85,24 +85,64 @@ def shelf(root):
     return sorted(items,key=lambda x:x[0].stat().st_mtime,reverse=True)
 
 
-def download(root,b,ch,stop,notify):
-    folder=location(root,b,ch)
+def saved_links(data):
+    from ai_api import unprotect
+    try:
+        urls=json.loads(unprotect(data.get("clone_links","")))
+        return urls if isinstance(urls,list) and all(isinstance(x,str) for x in urls) else []
+    except (TypeError,ValueError):
+        return []
+
+
+def direct_links(urls):
+    from urllib.parse import urlsplit
+    from profile_store import protect
+    parts=[urlsplit(u) for u in urls]
+    if not 1<=len(parts)<=500 or any(u.scheme not in ("https","http") or not u.hostname or u.username is not None for u in parts):
+        raise ValueError("Cần từ 1 đến 500 liên kết ảnh HTTP hoặc HTTPS.")
+    signature=hashlib.sha256("\n".join(u.path or "/" for u in parts).encode()).hexdigest()
+    return dict(source_signature=signature,clone_links=protect(json.dumps(urls)))
+
+
+def direct_image(url):
+    from urllib.request import urlopen
+    with urlopen(url,timeout=30) as response:
+        content=response.read(32*1024*1024+1)
+    if len(content)>32*1024*1024:
+        raise ValueError("Ảnh vượt quá 32 MB.")
+    return content
+
+
+def download(root,b,ch,stop,notify,folder=None,links=None):
+    folder=folder or location(root,b,ch)
     if not folder.resolve().is_relative_to(Path(root).resolve()):
         raise ValueError("Thư mục chương không hợp lệ.")
     folder.mkdir(parents=True,exist_ok=True)
     data=record(folder)
-    if data and data.get("chapter",{}).get("url")!=ch["url"]:
+    if data and data.get("chapter",{}).get("url")!=ch.get("url"):
         raise ValueError("Thư mục này đã chứa chương khác.")
     valid={}
-    for key,name in data.get("page_files",{}).items():
-        if key.isdigit() and Path(name).name==name and not (folder/name).is_symlink() and QImageReader(str(folder/name)).canRead():
+    mapping=data.get("page_files") or {str(n):name for n,name in enumerate(data.get("files",[]),1)}
+    if not isinstance(mapping,dict):raise ValueError("Danh sách trang không hợp lệ.")
+    for key,name in mapping.items():
+        if key.isdigit() and 0<int(key)<=data.get("total",0) and isinstance(name,str) and Path(name).name==name and not (folder/name).is_symlink() and not QImageReader(str(folder/name)).read().isNull():
             valid[key]=name
     total=data.get("total",0)
     if total and all(str(n) in valid for n in range(1,total+1)) and data.get("status")=="Hoàn tất":
         notify(total,total)
         return folder
-    urls=pages(ch)
-    if valid and total!=len(urls):
+    legacy="source" not in ch or "url" not in ch
+    if legacy:
+        dex=data.get("mangadex_chapter")
+        urls=links if links is not None else (pages(dict(source=1,url=dex)) if dex else saved_links(data))
+        meta=direct_links(urls)
+        if valid and data.get("source_signature") and data["source_signature"]!=meta["source_signature"]:
+            raise ValueError("Liên kết khác chương đã lưu. Đã giữ nguyên chương.")
+        if links is not None:data.pop("mangadex_chapter",None)
+        data.update(meta)
+    else:
+        urls=pages(ch)
+    if total and total!=len(urls):
         raise ValueError("Số trang đã đổi. Đã giữ nguyên bản đang tải.")
     data.update(book=b,chapter=ch,total=len(urls),page_files=valid)
     def persist(status):
@@ -117,15 +157,23 @@ def download(root,b,ch,stop,notify):
             if stop.is_set():
                 persist("Đã dừng")
                 return folder
-            raw=image_bytes(ch,url)
+            raw=direct_image(url) if legacy else image_bytes(ch,url)
             image=QImage.fromData(raw)
             if image.isNull():
                 raise ValueError(f"Trang {n} không phải ảnh hợp lệ.")
             ext="jpg" if raw.startswith(b"\xff\xd8") else "png" if raw.startswith(b"\x89PNG") else "webp" if raw[8:12]==b"WEBP" else "img"
             name=f"{n:04}.{ext}"
-            temp=folder/(name+".part")
-            temp.write_bytes(raw)
-            temp.replace(folder/name)
+            if name in valid.values():
+                raise ValueError("Tên ảnh trùng với trang đã tải.")
+            import tempfile
+            with tempfile.NamedTemporaryFile(dir=folder,suffix=".part",delete=False) as tmp:
+                temp=Path(tmp.name)
+                try:
+                    tmp.write(raw)
+                    tmp.close()
+                    temp.replace(folder/name)
+                finally:
+                    temp.unlink(missing_ok=True)
             valid[str(n)]=name
             persist("Hoàn tất" if len(valid)==len(urls) else "Đang tải")
     except Exception:

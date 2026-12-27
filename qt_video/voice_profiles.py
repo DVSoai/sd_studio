@@ -12,7 +12,7 @@ from PySide6.QtMultimedia import (QMediaPlayer,QAudioOutput,QAudioInput,QMediaRe
     QMediaCaptureSession,QMediaFormat,QMediaDevices)
 
 ROOT=Path(os.environ["LOCALAPPDATA"])/"SD Studio"/"TTS"/"create voice"
-BASE=Path(sys.executable).resolve().parents[3] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
+BASE=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
 
 def profiles():
     result=[]

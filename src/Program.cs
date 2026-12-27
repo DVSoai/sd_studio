@@ -1,10 +1,9 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using System.Speech.Synthesis;
 using System.Threading.Tasks;
 
 internal static class Program {
@@ -61,16 +60,12 @@ internal static class Program {
             QtVideoBridge.Run(args[1],args[2]);
             return 0;
         }
-        if(args.Length==3 && args[0]=="--subtitle-translate") {
-            SubtitleProcessing.Run(args[1],args[2]);
-            return 0;
-        }
-        if(args.Length==3 && args[0]=="--timeline-review-write") {
-            ReviewNarration.Run(args[1],args[2]);
-            return 0;
-        }
-        if(args.Length==2 && args[0]=="--timeline-dub-translate") {
-            DubbingTranslation.Run(args[1]);
+        // Old editor launchers can still point to the service. Qt owns speech commands.
+        if(args.Length>0 && new[]{"--test-subtitle-editor","--subtitle-translate","--tts-export-check","--stt-srt","--timeline-voices","--timeline-speak"}.Contains(args[0])) {
+            var exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SD Studio.exe");
+            var reply=SpeechProcess.Execute(exe,args,System.Threading.CancellationToken.None);
+            var encoded=System.Text.Encoding.UTF8.GetBytes(reply);
+            using(var pipe=Console.OpenStandardOutput())pipe.Write(encoded,0,encoded.Length);
             return 0;
         }
         if(args.Length==4 && args[0]=="--manga-ocr") {
@@ -83,51 +78,7 @@ internal static class Program {
             File.WriteAllText(args[7],new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(result));
             return 0;
         }
-        if(args.Length==1 && args[0]=="--timeline-voices") {
-            using(var synth=new SpeechSynthesizer()) {
-                var voices=synth.GetInstalledVoices().Where(voice=>voice.Enabled)
-                    .Select(voice=>new { name=voice.VoiceInfo.Name, language=voice.VoiceInfo.Culture.Name,
-                        gender=voice.VoiceInfo.Gender.ToString().ToLowerInvariant() }).ToArray();
-                var json=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(voices);
-                var bytes=System.Text.Encoding.UTF8.GetBytes(json);
-                using(var output=Console.OpenStandardOutput())output.Write(bytes,0,bytes.Length);
-            }
-            return 0;
-        }
-        if(args.Length==5 && args[0]=="--timeline-speak") {
-            if(!string.Equals(Path.GetExtension(args[2]),".wav",StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Đường dẫn lồng tiếng cần có đuôi WAV.");
-            var text=File.ReadAllText(args[1],System.Text.Encoding.UTF8);
-            if(string.IsNullOrWhiteSpace(text))throw new ArgumentException("Chưa có văn bản để lồng tiếng.");
-            var rate=int.Parse(args[4],System.Globalization.CultureInfo.InvariantCulture);
-            if(rate < -10 || rate > 10)throw new ArgumentOutOfRangeException("rate");
-            VoiceExport.Speak(new VoiceJob{Text=text,Path=Path.GetFullPath(args[2]),Voice=args[3],Rate=rate});
-            return 0;
-        }
-        if((args.Length==5||args.Length==6) && args[0]=="--tts-export-check") {
-            var text=File.ReadAllText(args[1],System.Text.Encoding.UTF8).Trim();
-            if(text.Length==0)throw new ArgumentException("Chưa có văn bản để tạo giọng.");
-            bool local=args[3]=="vieneu" || args[3]=="chatterbox" || args[3]=="kokoro" || args[3]=="piper";
-            VoiceWorkbench.Export(new VoiceJob{Engine=args[3],Text=text,
-                Cues=Path.GetExtension(args[1]).Equals(".srt",StringComparison.OrdinalIgnoreCase)?SpeechCue.ParseForVoice(text):null,
-                Service=local?StudioClone.TtsModelDirectory(args[3]):"",
-                Tuning=new VoiceTuning{Speed=args.Length==6?Math.Max(50,Math.Min(150,int.Parse(args[5]))):StudioClone.TtsSpeed()},
-                Path=Path.GetFullPath(args[2]),Voice=args[4]},System.Threading.CancellationToken.None);
-            return 0;
-        }
         if(args.Length==2 && args[0]=="--test") return SmokeTests.Run(args[1]);
-        if(args.Length==2 && args[0]=="--install-whisper-base") {
-            Console.WriteLine(ResourcePackage.Base.Install(args[1],System.Threading.CancellationToken.None,null));return 0;
-        }
-        if(args.Length==4 && args[0]=="--stt-srt") {
-            SpeechDetectionPage.Subtitle(args[1],args[2],args[3]);return 0;
-        }
-        if(args.Length==3 && args[0]=="--auto") {
-            SpeechProcess.Execute(SpeechProcess.StudioPython,new[]{"-B","-X","utf8",
-                System.IO.Path.Combine(SpeechProcess.ProjectRoot,"editor","auto_worker.py"),args[1],args[2]},
-                System.Threading.CancellationToken.None);
-            return 0;
-        }
         if(args.Length==3 && args[0]=="--download") {
             VideoDownloadPage.Download(args[1], args[2]);
             return 0;
@@ -137,21 +88,6 @@ internal static class Program {
             MangaDownloadPage.DownloadChapter(args[1], args[2], args.Skip(3).ToArray());
             return 0;
         }
-        if(args.Length==5 && args[0]=="--trim") {
-            MediaPage.ConvertVideo(args[1],args[2],decimal.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture),
-                decimal.Parse(args[4],System.Globalization.CultureInfo.InvariantCulture));
-            return 0;
-        }
-        if(args.Length==2 && args[0]=="--test-mcp") {
-            try {
-                var client=new McpHttpClient(args[1]);
-                if(!client.Connect().Contains("echo"))return 2;
-                return client.Call("echo","{\"text\":\"Rinachi MCP probe\"}").Contains("Rinachi MCP probe")?0:3;
-            } catch(Exception error) {
-                Console.Error.WriteLine(error.Message);
-                return 4;
-            }
-        }
         if(args.Length==2 && args[0]=="--test-update"){
             try {return UpdateCheck.IsNewer(UpdateCheck.Read(args[1]))?0:2;}
             catch {return 3;}
@@ -159,24 +95,6 @@ internal static class Program {
         if(args.Length==4 && args[0]=="--test-comic"){
             File.WriteAllText(args[2],ComicTranslationPage.ReadText(args[1]));
             ComicTranslationPage.Export(args[1],args[3],"Xin chào thế giới truyện tranh");
-            return 0;
-        }
-        if(args.Length==3 && args[0]=="--test-subtitle-editor"){
-            var cues=SubtitlePage.Read("1\n00:00:00,100 --> 00:00:00,600\nXin chào\nRinachi");
-            cues[0].End=TimeSpan.FromMilliseconds(800);
-            var output=SubtitlePage.Write(cues);
-            if(SubtitlePage.Read(output)[0].End!=TimeSpan.FromMilliseconds(800))return 2;
-            SubtitlePage.Capture(args[1],TimeSpan.FromMilliseconds(120),Path.Combine(args[2],"Khung-hinh.png"));
-            File.WriteAllText(Path.Combine(args[2],"Phu-de.srt"),output);
-            return 0;
-        }
-        if(args.Length==3 && args[0]=="--test-video-project"){
-            string projectPath=Path.Combine(args[2],"Du-an-mau"+VideoProject.Extension);
-            var project=new VideoProject{Name="Dự án mẫu",Source=Path.GetFullPath(args[1]),Trim=true,Start=0.12m,End=0.72m};
-            project.Save(projectPath);
-            var reloaded=VideoProject.Load(projectPath);
-            if(reloaded.Name!=project.Name || reloaded.Source!=project.Source || reloaded.End!=project.End || !reloaded.Trim)return 2;
-            reloaded.Export(Path.Combine(args[2],"Du-an-mau.mp4"));
             return 0;
         }
         if(args.Length==2 && args[0]=="--test-media-studio"){
@@ -234,10 +152,10 @@ internal static class Program {
             return found.Count>0?0:2;
         }
         Application.EnableVisualStyles();
-        var window=new StudioClone();
-        if(args.Length==2 && args[0]=="--open-project")
-            window.Shown += delegate { window.OpenVideoProject(Path.GetFullPath(args[1]), null); };
-        Application.Run(window);
+        if(args.Length!=2 || args[0]!="--desktop-service")return 2;
+        using(var service = new StudioClone()) {
+            service.RunService(new IntPtr(long.Parse(args[1])));
+        }
         return 0;
     }
 }

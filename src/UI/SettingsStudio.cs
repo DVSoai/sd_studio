@@ -1,11 +1,10 @@
-using System.Text;
+﻿using System.Text;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Speech.Synthesis;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -94,81 +93,10 @@ partial class StudioClone {
         workspace.Publish(new{openSettings=initialPage});
     }
 
-    static Uri CapCutServiceUri(string address) {
-        Uri uri;
-        if(!Uri.TryCreate(address,UriKind.Absolute,out uri)||(uri.Scheme!="https"&&uri.Scheme!="http")||
-            uri.UserInfo.Length>0||uri.Query.Length>0||uri.Fragment.Length>0)
-            throw new ArgumentException("Nhập URL gốc HTTP hoặc HTTPS của dịch vụ CapCut.");
-        return uri;
-    }
-
     static void SettingsSelect(WorkspaceButton button,bool active) {
         button.BackColor=active?SettingsSelection:SettingsField;
         button.FlatAppearance.BorderColor=active?Color.FromArgb(99,131,182):SettingsBorder;
         button.Invalidate();
     }
 
-    KeyValuePair<string,string>[] FetchCapCutVoices(Uri url,bool ttsCatalog=false) {
-        var voices=FetchCapCutVoiceRecords(url,ttsCatalog);
-        if(!ttsCatalog)return voices.Select(item=>VoiceChoice(item["id"],item["name"])).ToArray();
-        return voices.Select(item=>VoiceChoice(item["id"],item["name"]+" · "+item["language"]))
-            .OrderBy(item=>CapCutVoiceOrder(item.Value)).ThenBy(item=>item.Value,StringComparer.OrdinalIgnoreCase)
-            .GroupBy(item=>item.Key,StringComparer.Ordinal).Select(group=>group.First()).ToArray();
-    }
-
-    static KeyValuePair<string,string>[] VieNeuDubbingVoices(string locale) {
-        var defaults=new[]{VoiceChoice("","Giọng mặc định của VieNeu")};
-        if(locale!="vi")return defaults.Concat(new[]{VoiceChoice("__vieneu_preset__:Adam","Adam")}).ToArray();
-        var path=Path.Combine(SpeechProcess.ProjectRoot,"editor","vieneu_voice_catalog.json");
-        if(!File.Exists(path))return defaults;
-        var metadata=new JavaScriptSerializer().Deserialize<VieNeuVoiceMetadata>(File.ReadAllText(path));
-        return defaults.Concat(metadata.styles.Select(item=>VoiceChoice("__vieneu_style__:"+item.id,item.label)))
-            .Concat(metadata.presets.Select(item=>VoiceChoice("__vieneu_preset__:"+item[0],item[0]+" · "+item[1]))).ToArray();
-    }
-    sealed class SettingsValue {internal Func<string> Read;}
-    static void ValidateSettings(string key,string value,HashSet<string> folders,Dictionary<string,SettingsValue> values) {
-        if((key=="voiceover-capcut-private"||key=="voiceover-capcut-url")&&values["voiceover-capcut-private"].Read()=="1")
-            CapCutServiceUri(values["voiceover-capcut-url"].Read());
-        if((key=="tts-capcut-private"||key=="tts-capcut-url")&&values["tts-capcut-private"].Read()=="1")
-            CapCutServiceUri(values["tts-capcut-url"].Read());
-        if(value.Length==0) {
-            if(key=="review-capcut-url" && values["review-voice-engine"].Read()=="capcut")throw new ArgumentException("Nhập URL dịch vụ CapCut TTS.");
-            return;
-        }
-        if(folders.Contains(key) && !Directory.Exists(value))throw new IOException("Thư mục chưa tồn tại: "+value);
-        if((key==DownloadPreferences.ExportKey ||
-            (key==DownloadPreferences.VideoKey&&value!=DownloadPreferences.VideoDefault) ||
-            (key==DownloadPreferences.MangaKey&&value!=DownloadPreferences.MangaDefault))&&!Directory.Exists(value))
-            throw new IOException("Thư mục chưa tồn tại: "+value);
-        if(AssistantSource.Options.Any(source=>source.EditableEndpoint&&source.EndpointKey==key))AssistantSource.ValidateUrl(value);
-        if(key=="review-capcut-url" || (key=="review-voice-engine" && value=="capcut"))
-            CapCutServiceUri(values["review-capcut-url"].Read());
-        int speed;
-        if((key=="voice-rate" || key=="voiceover-rate") && (!int.TryParse(value,out speed)||speed < -10||speed > 10))
-            throw new ArgumentException("Tốc độ giọng đọc phải từ -10 đến 10.");
-    }
-
-    sealed class VieNeuVoiceMetadata {
-        public sealed class StyleOption {
-            public string id {get;set;}
-            public string label {get;set;}
-        }
-        public StyleOption[] styles {get;set;}
-        public string[][] presets {get;set;}
-    }
-
-    Dictionary<string,string>[] FetchCapCutVoiceRecords(Uri url,bool ttsCatalog) {
-        string helper=Path.Combine(ProjectFolder,"editor","review_providers.py");
-        string python=Path.Combine(ProjectFolder,".venv","Scripts","python.exe");
-        if(!File.Exists(python))python="python.exe";
-        var start=new ProcessStartInfo(python,"-B -X utf8 \""+helper+"\" \""+url.AbsoluteUri+"\""+(ttsCatalog?" --tts-catalog":"")){
-            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
-            StandardErrorEncoding=Encoding.UTF8,StandardOutputEncoding=Encoding.UTF8};
-        using(var process=Process.Start(start)) {
-            process.StandardInput.Close();
-            var error=process.StandardError.ReadToEndAsync();string output=process.StandardOutput.ReadToEnd();process.WaitForExit();
-            if(process.ExitCode!=0)throw new IOException(error.GetAwaiter().GetResult().Trim());
-            return new JavaScriptSerializer().Deserialize<Dictionary<string,string>[]>(output);
-        }
-    }
 }

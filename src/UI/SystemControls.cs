@@ -31,7 +31,7 @@ partial class StudioClone {
                 StartPosition = FormStartPosition.CenterParent }) {
                 dialog.Controls.Add(new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
                     ScrollBars = ScrollBars.Vertical, Text = File.ReadAllText(file), Font = Font });
-                dialog.ShowDialog(this);
+                dialog.ShowDialog(DesktopOwner);
             }
         };
         var updates = Style(new WorkspaceButton { Text = "Cập nhật", BadgeAsset="version-history" });
@@ -52,7 +52,7 @@ partial class StudioClone {
                 settings.Click+=delegate{dialog.Close();ShowSettingsStudio();};
                 content.Controls.Add(settings);
                 dialog.Controls.Add(content);
-                dialog.ShowDialog(this);
+                dialog.ShowDialog(DesktopOwner);
             }
         };
         nav.Controls.Add(account);

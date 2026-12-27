@@ -42,6 +42,7 @@ def create(request):
     options = ReviewOptions("subtitle", "", run["Character"],
                             "\n".join(filter(None, (context, run["Plot"]))), voice, run["Language"],
                             engine, False, stage, model=model, api_key=key, capcut_url=capcut_url,
+                            review_mode="summary" if run.get("ReviewMode") in ("summary","Review tóm tắt") else "detailed",
                             pace=run["Pace"], style=run["Style"], genre=run["Genre"],
                             tone=run["Tone"], writer_mode=mode, writer_provider=provider, configured_pacing=bool(mode),
                             reference_audio=preference("review-reference") if preference("review-reference-enabled")=="1" else "",

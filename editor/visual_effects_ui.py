@@ -120,7 +120,10 @@ class VisualEffectDialog(QDialog):
         super().__init__(parent)
         effect = EFFECT_GROUPS["video"][key]
         self.setWindowTitle(f"Tinh chỉnh · {effect.name}")
-        self.resize(490, 420)
+        if hasattr(parent,"comic"):
+            self.resize(520,min(720,self.screen().availableGeometry().height()-60))
+        else:
+            self.resize(490,420)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(effect.name, objectName="title"))
         help_text = QLabel("Thay đổi hiện trên trình phát. Áp dụng để lưu hoặc Hủy để trở lại như cũ.")

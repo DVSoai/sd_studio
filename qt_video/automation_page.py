@@ -130,6 +130,7 @@ class AutomationPage(QFrame):
                         g["folder"]=plan["Output"]
                         self.db["plans"].append(dict(graph=g,options=plan["Schedule"],enabled=False,next="",output=""))
                     except (ValueError,KeyError,TypeError,StopIteration):continue
+        self.db.setdefault("schedule",any(p.get("enabled") for p in self.db["plans"]))
         for h in self.db["history"]:
             if h["status"]=="Đang chạy":h["status"]="Đã gián đoạn"
         self.g=self.selected=self.active=None
@@ -647,6 +648,7 @@ class AutomationPage(QFrame):
             field("Voice" if review else "voice","Mã giọng")
             field("Speed" if review else "speed","Tốc độ (%)",100).setRange(50,200)
             if review:
+                field("ReviewMode","Kiểu review","Review đầy đủ",["Review đầy đủ","Review tóm tắt"])
                 field("Writer","Nguồn viết lời","shared-review",["shared-review","local"])
                 field("Pace","Nhịp lời dẫn","normal",["brief","normal","detail"])
                 for key,label in [("Context","Ngữ cảnh"),("Character","Nhân vật"),("Plot","Cốt truyện"),("Genre","Thể loại"),("Style","Phong cách")]:field(key,label)
@@ -719,13 +721,20 @@ class AutomationPage(QFrame):
         else:
             self.btn(r,"Tiếp tục lượt đã chọn",self.resume,"play")
             self.btn(r,"Thư mục lượt",lambda:self.open_run(),"library")
+        if i==2:
+            controls=row(pane)
+            self.schedule=QCheckBox("Lịch tự động",checked=self.db["schedule"])
+            self.schedule.toggled.connect(lambda value:self.option("schedule",value))
+            controls.addWidget(self.schedule)
+            badge(controls,"Lịch chạy khi SD Studio đang mở và Auto được bật.").setStyleSheet(MUTED)
+            controls.addStretch()
+            self.btn(controls,"Bật / tắt lịch đã chọn",lambda:self.action(2,"switch"),"calendar")
         t=table(pane,["Quy trình","Loại","Trạng thái"] if i<3 else ["Thời gian","Quy trình","Trạng thái","Tệp/tập","Credit đã trả"])
         self.tables[i]=(b,t)
         r=row(pane)
         if i<3:
             self.btn(r,"Mở sơ đồ đã chọn",lambda:self.action(i,"load"),"library")
             self.btn(r,"Bỏ mục đã chọn",lambda:self.action(i,"remove"),"delete")
-            if i==2:self.btn(r,"Bật / tắt lịch đã chọn",lambda:self.action(i,"switch"),"calendar")
             r.addStretch()
             opts=row(l)
             for key,label in [("skip","Bỏ qua phần đã xử lý"),("keep","Tiếp tục các tập khác khi lỗi")]:
@@ -740,13 +749,14 @@ class AutomationPage(QFrame):
             count.valueChanged.connect(lambda v:self.option("retry",v))
             opts.addWidget(count)
             opts.addStretch()
-            badge(l,"Bật Auto để xử lý hàng đợi. Mỗi lượt giữ nguyên sơ đồ đã xếp hàng." if i==1 else "Lịch chạy khi SD Studio đang mở và Auto được bật.").setStyleSheet(MUTED)
+            badge(l,"Bật Auto để xử lý hàng đợi. Mỗi lượt giữ nguyên sơ đồ đã xếp hàng." if i==1 else "Lịch chỉ chạy khi SD Studio đang mở và Auto được bật.").setStyleSheet(MUTED)
         else:
             self.btn(r,"Làm mới",self.refresh,"refresh")
             self.btn(r,"Mở thư mục lượt chạy",lambda:self.open_run(),"library")
             t.currentCellChanged.connect(self.details)
             self.steps=table(l,["Khối","Tệp/tập","Trạng thái","Chi tiết"])
             self.steps.cellDoubleClicked.connect(self.open_step)
+            badge(l,"Kết quả đã hoàn tất và biên nhận được giữ theo lượt chạy. Chọn lượt để tiếp tục.").setStyleSheet(MUTED)
 
     def option(self,key,v):
         if self.db[key]==v:return
@@ -880,6 +890,7 @@ class AutomationPage(QFrame):
             except ValueError as e:return self.info(str(e))
             task.update(options=o,next=when.isoformat(" ",timespec="seconds"),enabled=enabled.isChecked())
             self.db["plans"].append(task)
+            if task["enabled"]:self.schedule.setChecked(True)
         self.save_db()
         self.show_tab(i)
 
@@ -898,6 +909,7 @@ class AutomationPage(QFrame):
                 self.enabled=False
                 self.refresh()
             return
+        if not self.db["schedule"]:return
         now=datetime.now()
         for plan in self.db["plans"]:
             if not plan["enabled"] or plan["next"]>now.isoformat(" ",timespec="seconds"):continue

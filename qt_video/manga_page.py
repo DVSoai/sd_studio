@@ -1,14 +1,13 @@
 """SD Studio manga discovery, chapter selection and offline reading."""
 from pathlib import Path
 import threading
-import base64
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import Qt, QSize, QRect, Signal, QUrl, QSettings, QTimer
-from PySide6.QtGui import QColor, QPixmap, QLinearGradient, QFont, QDesktopServices
+from PySide6.QtGui import QImageReader, QColor, QPixmap, QLinearGradient, QFont, QDesktopServices
 from PySide6.QtWidgets import (QDialog, QWidget, QFrame, QHBoxLayout, QVBoxLayout, QTabBar, QComboBox,
     QLineEdit, QMenu, QWidgetAction, QPushButton, QLabel, QListWidget, QListWidgetItem,
     QStyledItemDelegate, QStackedWidget, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView,
-    QMessageBox, QScrollArea, QFileDialog, QProgressBar, QAbstractItemView, QTextBrowser)
+    QInputDialog, QMessageBox, QScrollArea, QFileDialog, QProgressBar, QAbstractItemView, QTextBrowser)
 import manga_sources as source
 import manga_library as lib
 
@@ -635,7 +634,7 @@ class MangaPage(QWidget):
     def download_selected(self):
         self.start_download(self.book,[x.data(0,Qt.UserRole) for x in self.items() if x.checkState(0)==Qt.Checked])
 
-    def start_download(self,b,chapters):
+    def start_download(self,b,chapters,folder=None,links=None):
         if not chapters:
             QMessageBox.information(self,"Tải manga","Chọn ít nhất một chương.")
             return
@@ -643,6 +642,8 @@ class MangaPage(QWidget):
         if QMessageBox.question(self,"Xác nhận tải chương",f"Bạn có muốn tải {what} này không?")!=QMessageBox.Yes:
             return
         root=self.root
+        thumbnail=self.images.get(b.get("cover"))
+        thumbnail=thumbnail.toImage() if thumbnail else None
         if hasattr(self,"transfer"):
             self.transfer.deleteLater()
         self.transfer=ChapterProgress(self,b,chapters)
@@ -657,8 +658,12 @@ class MangaPage(QWidget):
                 def report(n,t):
                     self.progress.emit(title,n,t)
                 try:
-                    folder=lib.download(root,b,ch,self.stop,report)
-                    if lib.record(folder).get("status")=="Hoàn tất":
+                    destination=lib.download(root,b,ch,self.stop,report,folder,links)
+                    if thumbnail is not None and b.get("url") and destination.parent!=root:
+                        cache=destination.parent/".sd-cover.png"
+                        if not cache.exists() and not cache.is_symlink():
+                            thumbnail.save(str(cache),"PNG")
+                    if lib.record(destination).get("status")=="Hoàn tất":
                         count+=1
                 except Exception as e:
                     errors.append(title+" · "+str(e))
@@ -679,59 +684,172 @@ class MangaPage(QWidget):
     def library_ui(self):
         col=self.panel()
         head=layout()
-        head.addWidget(label("Thư viện đã tải","title"))
-        head.addStretch()
-        self.local_filter=entry("Tìm truyện / chương đã tải…")
-        self.local_filter.setFixedWidth(310)
+        self.local_filter=entry("Tìm bộ truyện đã tải…")
         self.local_filter.textChanged.connect(self.filter_library)
-        head.addWidget(self.local_filter)
-        head.addWidget(self.btn("Làm mới","refresh",self.library))
+        head.addWidget(self.local_filter,1)
+        head.addWidget(self.btn("Làm mới","refresh",lambda:self.library(self.series)))
         col.addLayout(head)
-        self.books=QTreeWidget()
-        self.books.setRootIsDecorated(False)
-        self.books.setAlternatingRowColors(True)
-        self.books.setHeaderLabels(["Truyện","Chương","Nguồn","Số trang","Trạng thái"])
-        self.books.header().setSectionResizeMode(0,QHeaderView.Stretch)
-        self.books.header().resizeSection(1,245)
-        self.books.header().resizeSection(2,170)
-        self.books.itemDoubleClicked.connect(lambda *_:self.local_action("read"))
-        col.addWidget(self.books)
-        foot=layout()
-        for name,icon,action in [("Đọc chương","play","read"),("Dựng / dịch chương","sidebar/outline/translation","edit"),
-                                 ("Tải tiếp chương","download-action","resume"),("Xuất CBZ","export","cbz")]:
-            foot.addWidget(self.btn(name,icon,lambda a=action:self.local_action(a)))
+        self.library_title=label("","title")
+        col.addWidget(self.library_title)
+        self.chapter_head=QWidget()
+        row=layout(self.chapter_head)
+        row.addWidget(self.btn("Các bộ truyện","back",self.library))
+        self.series_name=label("","title")
+        row.addWidget(self.series_name,1)
+        col.addWidget(self.chapter_head)
+        self.chapter_hint=label("Chọn chương · Bấm đúp để đọc hoặc xác nhận tải tiếp.","muted")
+        col.addWidget(self.chapter_hint)
+        self.series=None
+        self.books=QListWidget()
+        self.books.setViewMode(QListWidget.IconMode)
+        self.books.setMovement(QListWidget.Static)
+        self.books.setResizeMode(QListWidget.Adjust)
+        self.books.setSpacing(4)
+        self.books.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.books.setStyleSheet("""
+            QListWidget::item {background:#161e2c;border:2px solid #29354a;border-radius:10px}
+            QListWidget::item:hover {border-color:#807cc7}
+            QListWidget::item:selected {background:#252d3c;border-color:#ad92ec}
+            QListWidget[chapters="true"]::item:selected {background:#44385a}
+        """)
+        self.books.currentItemChanged.connect(self.chapter_status)
+        self.books.itemActivated.connect(self.open_entry)
+        col.addWidget(self.books,1)
+        self.chapter_info=label("","muted")
+        col.addWidget(self.chapter_info)
+        foot=layout(None,False,4,2)
+        self.library_actions={}
+        for name,action in [("Đọc chương","read"),("Dựng / dịch chương","edit"),
+                            ("Tải tiếp chương","resume"),("Xuất CBZ","cbz")]:
+            button=self.btn(name,"open",lambda a=action:self.local_action(a))
+            self.library_actions[action]=button
+            foot.addWidget(button)
         foot.addStretch()
         col.addLayout(foot)
 
-    def library(self):
+    def open_entry(self,item):
+        if not self.series:
+            QTimer.singleShot(0,lambda key=item.data(Qt.UserRole):self.library(key))
+        else:
+            self.local_action("read" if item.data(Qt.UserRole+1) else "resume")
+
+    def chapter_status(self,item=None,*_):
+        ready=bool(item and self.series)
+        self.chapter_info.setText(item.toolTip() if ready else "Chọn một chương để xem trạng thái.")
+        for action,button in self.library_actions.items():
+            button.setEnabled(ready or (action=="read" and bool(item)))
+
+    def library(self,series=None):
         self.show_panel(2)
-        self.books.clear()
+        groups={}
         for folder,data in lib.shelf(self.root):
-            b,ch=data.get("book") or {},data.get("chapter") or {}
-            if not isinstance(b,dict) or not isinstance(ch,dict):
-                continue
-            n=len(lib.files(folder,data))
-            total=data.get("total",0)
-            item=QTreeWidgetItem([b.get("title",folder.parent.name),ch.get("title",folder.name),
-                                  b.get("provider","Trên máy"),f"{n} / {total}",
-                                  "Hoàn tất" if n==total and n else "Chưa hoàn tất"])
-            item.setData(0,Qt.UserRole,str(folder))
-            self.books.addTopLevelItem(item)
+            book=data["book"]
+            key=book.get("url") or str((book.get("provider"),book["title"]))
+            count=len(lib.files(folder,data))
+            groups.setdefault(key,[]).append((folder,data,count,bool(count and count==data["total"])))
+        series=series if series in groups else None
+        if self.series!=series:self.local_filter.clear()
+        self.series=series
+        self.local_filter.setPlaceholderText("Tìm số hoặc tên chapter trong bộ…" if series else "Tìm bộ truyện đã tải…")
+        for widget in (self.chapter_head,self.chapter_hint,self.chapter_info):widget.setVisible(bool(series))
+        self.books.clear()
+        self.books.setProperty("chapters",bool(series))
+        self.books.style().unpolish(self.books)
+        self.books.style().polish(self.books)
+        if series:
+            rows=sorted(groups[series],key=lambda row:lib.natural(row[1]["chapter"]["title"]))
+            self.series_name.setText(rows[0][1]["book"]["title"])
+            self.library_title.setText(f"{len(rows)} chương · {sum(row[3] for row in rows)} đã tải đủ")
+            for folder,data,count,complete in rows:
+                name=data["chapter"]["title"]
+                state="Đã tải đủ" if complete else "Chưa hoàn tất"
+                item=QListWidgetItem()
+                item.setSizeHint(QSize(244,75))
+                item.setData(Qt.UserRole,str(folder))
+                item.setData(Qt.UserRole+1,complete)
+                item.setToolTip(f"{name} · {state} · {count}/{data['total']} trang")
+                self.books.addItem(item)
+                card=QWidget()
+                card.setAttribute(Qt.WA_TransparentForMouseEvents)
+                row=layout(card,False,10)
+                title=label(name)
+                title.setWordWrap(True)
+                row.addWidget(title,1)
+                dot=label("•")
+                dot.setStyleSheet("color:"+("#64d7bd" if complete else "#efb04f"))
+                row.addWidget(dot,0,Qt.AlignTop)
+                self.books.setItemWidget(item,card)
+        else:
+            self.library_title.setText(f"Thư viện của bạn · {len(groups)} bộ truyện · {sum(map(len,groups.values()))} chương")
+            for key,rows in groups.items():
+                folder,data,_,_=rows[0]
+                book=data["book"]
+                item=QListWidgetItem()
+                item.setSizeHint(QSize(244,446))
+                item.setData(Qt.UserRole,key)
+                item.setToolTip(book["title"])
+                self.books.addItem(item)
+                card=QWidget()
+                panel=layout(card,True,9,5)
+                cover=label()
+                cover.setFixedSize(226,288)
+                cover.setAlignment(Qt.AlignCenter)
+                cover.setStyleSheet("background:#0c111a")
+                paths=next((lib.files(f,d) for f,d,n,_ in rows if n),[])
+                cache=folder.parent/".sd-cover.png"
+                if cache.is_file() and not cache.is_symlink() and folder.parent!=self.root:
+                    paths=[cache]
+                if paths:
+                    reader=QImageReader(str(paths[0]))
+                    reader.setScaledSize(reader.size().scaled(cover.size(),Qt.KeepAspectRatioByExpanding))
+                    pix=QPixmap.fromImage(reader.read())
+                    cover.setPixmap(pix.copy((pix.width()-226)//2,(pix.height()-288)//2,226,288))
+                panel.addWidget(cover)
+                badge=label(f"{len(rows)} chương")
+                badge.setParent(cover)
+                badge.setStyleSheet("background:#217676;border-radius:4px;padding:3px 10px")
+                badge.adjustSize()
+                badge.move(7,7)
+                title=label(book["title"])
+                title.setWordWrap(True)
+                title.setFixedHeight(40)
+                title.setAlignment(Qt.AlignTop)
+                panel.addWidget(title)
+                done=sum(row[3] for row in rows)
+                panel.addWidget(label(f"{done} chương đã tải đủ · {len(rows)-done} tải dở","muted"))
+                panel.addWidget(label(book.get("provider") or "Trên máy","muted"))
+                row=layout()
+                row.addWidget(self.btn("Xem chương","",lambda k=key:self.library(k),True),1)
+                menu=self.btn("…")
+                menu.setFixedWidth(36)
+                actions=QMenu(menu)
+                actions.addAction("Xem chương",lambda checked=False,k=key:self.library(k))
+                actions.addAction("Mở thư mục",lambda checked=False,f=folder:QDesktopServices.openUrl(QUrl.fromLocalFile(str(f))))
+                menu.setStyleSheet("QPushButton::menu-indicator{image:none;width:0}")
+                menu.setMenu(actions)
+                row.addWidget(menu)
+                panel.addLayout(row)
+                self.books.setItemWidget(item,card)
         self.filter_library()
-        self.info.setText(f"{self.books.topLevelItemCount()} chương trong thư viện")
+        self.books.doItemsLayout()
 
     def filter_library(self):
         q=self.local_filter.text().strip().casefold()
-        for i in range(self.books.topLevelItemCount()):
-            x=self.books.topLevelItem(i)
-            x.setHidden(q not in (x.text(0)+" "+x.text(1)).casefold())
+        first=None
+        for i in range(self.books.count()):
+            x=self.books.item(i)
+            x.setHidden(q not in x.toolTip().casefold())
+            if not x.isHidden() and first is None:first=x
+        self.books.setCurrentItem(None if self.series else first)
+        self.chapter_status(self.books.currentItem())
 
     def local_action(self,action):
         x=self.books.currentItem()
         if not x or x.isHidden():
             self.info.setText("Hãy chọn chương trong thư viện.")
             return
-        folder=Path(x.data(0,Qt.UserRole))
+        if not self.series:return self.open_entry(x)
+        folder=Path(x.data(Qt.UserRole))
         data=lib.record(folder)
         if action=="read":
             self.read(folder)
@@ -741,14 +859,19 @@ class MangaPage(QWidget):
                 return
             self.host.comic.import_chapter(folder)
         elif action=="resume":
-            if data.get("total") and len(lib.files(folder,data))==data["total"]:
+            if data.get("total") and len(lib.files(folder,data))==data["total"] and data.get("status")=="Hoàn tất":
                 self.info.setText("Chương đã đủ trang.")
                 return
             ch=data["chapter"]
+            links=None
             if "source" not in ch or "url" not in ch:
-                self.send("manga-resume "+base64.b64encode(str(folder).encode()).decode())
-            else:
-                self.start_download(data["book"],[ch])
+                saved=data.get("mangadex_chapter") or lib.saved_links(data)
+                if not saved or QMessageBox.question(self,"Tải tiếp chương",
+                        "Nhập lại danh sách liên kết ảnh theo thứ tự trang?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+                    text,ok=QInputDialog.getMultiLineText(self,"Tải tiếp chương","Mỗi dòng một URL, bao gồm cả trang đã tải.")
+                    if not ok:return
+                    links=[url.strip() for url in text.splitlines() if url.strip()]
+            self.start_download(data["book"],[ch],folder,links)
         elif action=="cbz":
             dest=QFileDialog.getSaveFileName(self,"Xuất CBZ",str(folder)+".cbz","Comic Book (*.cbz)")[0]
             if dest:

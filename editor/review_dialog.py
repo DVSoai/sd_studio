@@ -77,6 +77,12 @@ class ReviewDialog(QDialog):
         name.setTextFormat(Qt.TextFormat.PlainText)
         names.addWidget(name)
         header.addLayout(names, 1)
+        if not dubbing:
+            self.review_kind=QComboBox()
+            self.review_kind.setAccessibleName("Kiểu review")
+            self.review_kind.addItem("Review đầy đủ","detailed")
+            self.review_kind.addItem("Review tóm tắt","summary")
+            header.addWidget(self.review_kind)
         setup_button = QPushButton("Thiết lập trước khi chạy")
         setup_button.setCheckable(True)
         header.addWidget(setup_button)
@@ -649,7 +655,7 @@ class ReviewDialog(QDialog):
             mode, preferred = review_defaults()
             if source is False:
                 mode, preferred = "local", "extract"
-            options = replace(options, **review_timing(), writer_mode=mode if not remote else "", configured_pacing=True,
+            options = replace(options, review_mode=self.review_kind.currentData(), **review_timing(), writer_mode=mode if not remote else "", configured_pacing=True,
                               writer_provider=preferred, reference_audio=preference("review-reference")
                               if preference("review-reference-enabled")=="1" else "")
         return clips, options

@@ -64,8 +64,15 @@ try:
     wait()
     print(m.info.text())
     m.library()
-    assert m.books.topLevelItemCount()==1
-    m.books.setCurrentItem(m.books.topLevelItem(0))
+    assert m.books.count()==1
+    pump()
+    m.grab().save(str(tmp/"library.png"))
+    m.open_entry(m.books.item(0))
+    pump()
+    assert m.series and m.books.count()==1
+    m.books.setCurrentRow(0)
+    assert "24/24" in m.chapter_info.text()
+    m.grab().save(str(tmp/"chapters.png"))
     m.local_action("read")
     pump()
     assert len(m.pages)==24 and not m.sheet.pixmap().isNull()

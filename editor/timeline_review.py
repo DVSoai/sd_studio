@@ -48,6 +48,7 @@ class ReviewOptions:
     review_density: int = 100
     reference_audio: str = ""
     configured_pacing: bool = False
+    review_mode: str = "detailed"
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,48 @@ def render_voice(words, options, directory):
     return output
 
 
+def clean_narration(text):
+    text=re.sub(r"(?im)^\s*(?:#{1,6}\s*|(?:lời dẫn|narration|phần \d+)\s*:\s*|[-•]\s+)","",text)
+    return re.sub(r"[*\x60]+","",text).strip()
+
+
+def write_review(lines,options,budget):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    summary=options.review_mode=="summary"
+    if not options.writer_mode and not options.api_key or options.writer_provider=="extract":
+        if summary and len(lines)>2:
+            n=min(len(lines),max(2,budget//12))
+            lines=[lines[round(i*(len(lines)-1)/(n-1))] for i in range(n)]
+        return local_narration(lines,options,budget)
+    count=min(8,max(1,(len(lines)+79)//80),max(1,budget//40))
+    def part(i):
+        start,end=i*len(lines)//count,(i+1)*len(lines)//count
+        context=dict(version="film-review-fast-v3",review_mode=options.review_mode,
+                     part=i+1,total=count,notes=options.context[:3600],
+                     previous=str(lines[max(0,start-3):start])[-700:],upcoming=str(lines[end:end+3])[:700])
+        guide=("Summarize only decisive turns and consequences." if summary else
+               "Tell the chronological story with motives and consequences.")
+        guide+=" Narrate only the current part, without headings or repeated introductions. "
+        guide+=f"Limit sentences to {28 if summary else 34} words. "
+        opts=replace(options,context=guide+json.dumps(context,ensure_ascii=False))
+        fn=configured_narration if opts.writer_mode else gemini_narration
+        result=clean_narration(fn(lines[start:end],opts,budget//count+int(i<budget%count)))
+        if not result:raise ValueError(f"Phần {i+1} thiếu lời dẫn.")
+        return result
+    if count==1:return part(0)
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return "\n\n".join(pool.map(part,range(count)))
+
+
+# Cache only measured rates for this process, never dialogue or credentials.
+_READING_RATES={}
+
+
+def rate_key(options):
+    return (options.engine,options.voice,options.voice_language,options.reference_audio)
+
+
 def prepare_review(clips, options, timeline_end, progress):
     clips = sorted(clips, key=lambda clip: clip.start)
     start = clips[0].start
@@ -266,12 +309,15 @@ def prepare_review(clips, options, timeline_end, progress):
     progress("Gemini đang viết lời dẫn…" if options.api_key else "Đang viết lời dẫn…")
     density = {"brief": .0016, "detail": .0027}.get(options.pace, .0022)
     if options.configured_pacing:
+        measured=_READING_RATES.get(rate_key(options))
+        if measured:
+            density=min(density,measured*.93)
         density *= options.review_density / 100 * options.voice_speed / 100
     budget = min(1800, max(4, round(span * density)))
-    if options.writer_mode:
-        words = configured_narration(lines, options, budget)
-    else:
-        words = gemini_narration(lines, options, budget) if options.api_key else local_narration(lines, options, budget)
+    if options.review_mode=="summary":
+        progress("Review tóm tắt…")
+        budget=max(4,round(budget*.6))
+    words=write_review(lines,options,budget)
     if not words.strip():
         raise ValueError("Không tạo được lời dẫn từ nguồn đã chọn.")
     return ReviewScript(start, span, lines, words)
@@ -335,6 +381,11 @@ def render_review_passages(script, options, workspace, output):
         fit_review_take(speech, pcm, options.voice_speed / 100, pcm=True)
         pcm_paths.append(pcm)
     frames = sum(pcm_frame_count(path) for path in pcm_paths)
+    count=sum(len(part.split()) for part in passages)
+    if count>=12 and options.voice_speed>0:
+        key=rate_key(options)
+        rate=count*24/frames*100/options.voice_speed
+        _READING_RATES[key]=(_READING_RATES.get(key,rate)+rate)/2
     gap_frames = pause * 24
     excess = frames + gap_frames * (len(pcm_paths)-1) - script.span * 24
     if len(pcm_paths)>1 and excess>0:
@@ -349,7 +400,7 @@ def render_review_passages(script, options, workspace, output):
             if index:
                 target.writeframesraw(bytes(gap_frames * 2))
             with wave.open(str(pcm), "rb") as source:
-                while data := source.readframes(24000):
+                while data := source.readframes(65536):
                     target.writeframesraw(data)
 
 

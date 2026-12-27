@@ -93,6 +93,22 @@ internal sealed class QtVideoSession : IDisposable {
         }
     }
 
+    StreamWriter desktop;
+    internal void Serve(){
+        started=true;
+        desktop=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true};
+        var input=new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
+        ready=true;
+        if(Ready!=null)Ready();
+        Task.Run(async delegate {
+            try {await ReadOutput(input);}
+            finally {
+                if(!disposed && !Surface.IsDisposed)
+                    Surface.BeginInvoke((Action)(()=>{if(!disposed && Command!=null)Command("disconnected");}));
+            }
+        });
+    }
+
     internal void SetActive(bool value){active=value;UpdateView();}
 
     void UpdateView(){
@@ -109,6 +125,10 @@ internal sealed class QtVideoSession : IDisposable {
         Send("state "+Convert.ToBase64String(Encoding.UTF8.GetBytes(json)));
     }
     bool Send(string command){
+        if(desktop!=null){
+            try{desktop.WriteLine(command);return true;}
+            catch(IOException){return false;}
+        }
         if(process==null||process.HasExited)return false;
         try{process.StandardInput.WriteLine(command);process.StandardInput.Flush();return true;}
         catch(IOException){return false;}

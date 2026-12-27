@@ -1,9 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Speech.Synthesis;
 using System.Windows.Forms;
 
 partial class StudioClone {

@@ -3318,7 +3318,7 @@ class Editor(QWidget, TimelineActions):
         if not self.project.clips or self.pending is not None or self.voice_job is not None or self.subtitle_job is not None:
             return
         self.pause()
-        dialog = ExportDialog(self, self.project, suggested_video_path(self.path), compact=True)
+        dialog = ExportDialog(self, self.project, suggested_video_path(getattr(self, "export_origin", self.path)), compact=True)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             path = dialog.destination()
             options = dialog.options()
@@ -3483,7 +3483,10 @@ def main():
     app.setStyleSheet(STYLE)
     try:
         path = Path(sys.argv[1])
-        window = Editor(path, TimelineProject.load(path))
+        project = TimelineProject.load(path)
+        if embedded:
+            print("timeline-loaded",flush=True)
+        window = Editor(path, project)
         if embedded:
             from editor_host import EditorHost
             host = EditorHost(window, int(sys.argv[3]))

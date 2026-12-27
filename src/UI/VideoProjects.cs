@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -192,7 +192,7 @@ partial class StudioClone {
         open.Click+=delegate{
             using(var input=new OpenFileDialog{Filter=fileFilter})if(input.ShowDialog(this)==DialogResult.OK)edit(input.FileName);
         };
-        if(!comic)videoProjectRefresh=refresh;else refreshChapters=refresh;
+        if(comic)refreshChapters=refresh;
         refresh();
         return host;
     }
@@ -221,49 +221,8 @@ partial class StudioClone {
         }
     }
 
-    VideoEditorSession videoEditor;
-    Action videoProjectRefresh;
-    bool closeAfterVideo;
-
-    internal async void OpenVideoProject(string file, Action refresh) {
-        if(videoEditor!=null) {
-            ShowVideoPage();
-            return;
-        }
-        var session=new VideoEditorSession(file);
-        session.CloseCancelled+=delegate{closeAfterVideo=false;};
-        videoEditor=session;
-        ShowVideoPage();
-        try {
-            await session.Run();
-            var refreshPage=refresh ?? videoProjectRefresh;
-            if(refreshPage!=null)refreshPage();
-        } catch(Exception error) {
-            if(!IsDisposed)MessageBox.Show(this,error.Message,"Edit Video");
-        } finally {
-            videoEditor=null;
-            if(!IsDisposed) {
-                if(currentPage==session.Surface)ShowVideoPage();
-                else body.Controls.Remove(session.Surface);
-                session.Surface.Dispose();
-                if(closeAfterVideo) {
-                    closeAfterVideo=false;
-                    BeginInvoke((Action)Close);
-                }
-            }
-        }
-    }
-
-    void CloseWithVideoEditor(object sender, FormClosingEventArgs args) {
-        if(args.Cancel || videoEditor==null || args.CloseReason==CloseReason.WindowsShutDown)return;
-        if(closeAfterVideo) {
-            args.Cancel=true;
-            return;
-        }
-        if(videoEditor.RequestClose()) {
-            closeAfterVideo=true;
-            args.Cancel=true;
-            ShowVideoPage();
-        }
+    // Old library dialogs may request a project. Qt owns its entire lifetime.
+    internal void OpenVideoProject(string file,Action refresh) {
+        workspace.Publish(new{openVideoProject=Path.GetFullPath(file)});
     }
 }

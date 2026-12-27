@@ -72,10 +72,14 @@ class TransitionCard(PresetButton):
 class TransitionDialog(QDialog):
     updated = Signal()
 
-    def __init__(self, parent, effect, duration, maximum, parameters):
+    def __init__(self, parent, effect, duration, maximum, parameters, category="transition"):
         super().__init__(parent)
         self.setWindowTitle(f"Tinh chỉnh · {effect.name}")
-        self.resize(495, 530)
+        self.default_duration = 1.2 if category == "object" else 1.5
+        if category == "object" or hasattr(parent,"comic"):
+            self.resize(520, min(720, self.screen().availableGeometry().height()-60))
+        else:
+            self.resize(495, 530)
         root = QVBoxLayout(self)
         root.addWidget(QLabel(effect.name, objectName="title"))
         hint = QLabel("Thay đổi hiện trên trình phát. Áp dụng để lưu hoặc Hủy để trở lại như cũ.")
@@ -98,7 +102,7 @@ class TransitionDialog(QDialog):
         form.addLayout(row)
         self.fields = {}
         self.defaults = {}
-        for key, label, low, high, step, default in effect_controls("transition", effect.id):
+        for key, label, low, high, step, default in effect_controls(category, effect.id):
             field = InspectorValue(label, low, high, step)
             field.set_value(parameters.get(key, default))
             field.committed.connect(lambda _: self.updated.emit())
@@ -122,7 +126,7 @@ class TransitionDialog(QDialog):
     def reset(self):
         for key, field in self.fields.items():
             field.set_value(self.defaults[key])
-        self.set_duration(min(1.5, self.duration.high))
+        self.set_duration(min(self.default_duration, self.duration.high))
 
     def values(self):
         return min(round(self.duration.high * 1000), round(self.duration.current * 1000)), {

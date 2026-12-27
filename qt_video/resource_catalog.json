@@ -1,0 +1,651 @@
+[
+  {
+    "id": "0-0",
+    "title": "Whisper Small · cân bằng",
+    "note": "Nhận dạng giọng nói cục bộ · khoảng 486 MB.",
+    "source": "https://huggingface.co/Systran/faster-whisper-small",
+    "pkgFolder": "whisper-small",
+    "pkgName": "Whisper Small",
+    "pkgMaximum": 490000000,
+    "pkgSource": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "config.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json",
+        "sha": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"
+      },
+      {
+        "path": "tokenizer.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json",
+        "sha": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+      },
+      {
+        "path": "vocabulary.txt",
+        "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt",
+        "sha": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+      },
+      {
+        "path": "model.bin",
+        "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin",
+        "sha": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+      }
+    ],
+    "required": [
+      "config.json",
+      "tokenizer.json",
+      "vocabulary.txt",
+      "model.bin"
+    ]
+  },
+  {
+    "id": "0-1",
+    "title": "M2M100 · dịch đa ngôn ngữ",
+    "note": "Model CTranslate2 INT8 cho dịch văn bản cục bộ.",
+    "source": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8",
+    "pkgFolder": "m2m100",
+    "pkgName": "M2M100 CT2 INT8",
+    "pkgMaximum": 500000000,
+    "pkgSource": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8/resolve/e205afefce2fd6933a1dca3b92b5063894f2f2bb/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "config.json",
+        "url": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8/resolve/e205afefce2fd6933a1dca3b92b5063894f2f2bb/config.json",
+        "sha": "8bd04aedb22d96036248d689d6dade821fb05876"
+      },
+      {
+        "path": "model.bin",
+        "url": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8/resolve/e205afefce2fd6933a1dca3b92b5063894f2f2bb/model.bin",
+        "sha": "137949450f9cf691f3c92084f14123e82d05ecb23ac3cd688308ce1a95214572"
+      },
+      {
+        "path": "sentencepiece.bpe.model",
+        "url": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8/resolve/e205afefce2fd6933a1dca3b92b5063894f2f2bb/sentencepiece.bpe.model",
+        "sha": "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a"
+      },
+      {
+        "path": "shared_vocabulary.json",
+        "url": "https://huggingface.co/auralmira/m2m100-418M-ct2-int8/resolve/e205afefce2fd6933a1dca3b92b5063894f2f2bb/shared_vocabulary.json",
+        "sha": "7fbe484413e3a8b90e20dade34d3519a8a324255"
+      }
+    ],
+    "required": [
+      "config.json",
+      "model.bin",
+      "sentencepiece.bpe.model",
+      "shared_vocabulary.json"
+    ]
+  },
+  {
+    "id": "0-2",
+    "title": "VieNeu TTS · tiếng Việt",
+    "note": "Bộ ONNX v3 Turbo và codec MOSS Nano.",
+    "source": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo",
+    "pkgFolder": "vieneu",
+    "pkgName": "VieNeu-TTS v3 Turbo",
+    "pkgMaximum": 650000000,
+    "pkgSource": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "config.json",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/config.json",
+        "sha": "aa9c4e4550e8b9cf06ee47ad16009ef9609c8928"
+      },
+      {
+        "path": "denoiser.onnx",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/denoiser.onnx",
+        "sha": "b7621953291cfe05e695a9c0ff4255aa2f93239fc17c26627e18b7b6b8f72f0b"
+      },
+      {
+        "path": "speaker_encoder.onnx",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/speaker_encoder.onnx",
+        "sha": "a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73"
+      },
+      {
+        "path": "onnx_update/config.json",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/config.json",
+        "sha": "9d6c81dbafafaf833371207f5efe35664cb917ba"
+      },
+      {
+        "path": "onnx_update/tokenizer.json",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/tokenizer.json",
+        "sha": "5c9785c19639481f69f407f8b96859f0ea0d65af"
+      },
+      {
+        "path": "onnx_update/vieneu_acoustic_cached.onnx",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/vieneu_acoustic_cached.onnx",
+        "sha": "f631e3387c788c3d8b9a5ac5df94952af5bc4c4d1049ff8a751e76a246fff2d4"
+      },
+      {
+        "path": "onnx_update/vieneu_backbone_shared.data",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/vieneu_backbone_shared.data",
+        "sha": "c7c072193db33d0542457e2612c7272c44c4279d1cafaf0aa4c379964911db2f"
+      },
+      {
+        "path": "onnx_update/vieneu_decode_step.onnx",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/vieneu_decode_step.onnx",
+        "sha": "bedc379cea61ea5d616312750d95ad3924e055856662d19187a889a5edc24ceb"
+      },
+      {
+        "path": "onnx_update/vieneu_prefill.onnx",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/vieneu_prefill.onnx",
+        "sha": "27f8b064f6b57b5448e95d095f1959588c005d614678045c2b97ecccf3b7a0f7"
+      },
+      {
+        "path": "onnx_update/vieneu_v3_heads.npz",
+        "url": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo/resolve/b5daee790bf7f94da74232259b4d8388dd2b80a7/onnx_update/vieneu_v3_heads.npz",
+        "sha": "fb22484baa424bbb775133a6e5f0d00d6299b2b256fbe3312a864b85b9aed01e"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/codec_browser_onnx_meta.json",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/codec_browser_onnx_meta.json",
+        "sha": "886953a56489516b847b7c1c953bde063eb78faa"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_full.onnx",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_full.onnx",
+        "sha": "0fbbafe3fd4afa2a019af5c5ced204af6e2d1db044fa40f021525d2aee95b4ac"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_shared.data",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_shared.data",
+        "sha": "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_step.onnx",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_step.onnx",
+        "sha": "9527c86a29e1837edec1f74db57d5eeaadb3a715af3382703566460afed25855"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.data",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.data",
+        "sha": "aa751265b2bab2887eac224484546b194875aa7494b607115439b3dc6b228a2c"
+      },
+      {
+        "path": "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.onnx",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.onnx",
+        "sha": "eadea4a645abdcf98714c7aead122ee2ce7da6e080f9f80b977cd1ca8e19473a"
+      }
+    ],
+    "required": [
+      "config.json",
+      "denoiser.onnx",
+      "speaker_encoder.onnx",
+      "onnx_update/config.json",
+      "onnx_update/tokenizer.json",
+      "onnx_update/vieneu_acoustic_cached.onnx",
+      "onnx_update/vieneu_backbone_shared.data",
+      "onnx_update/vieneu_decode_step.onnx",
+      "onnx_update/vieneu_prefill.onnx",
+      "onnx_update/vieneu_v3_heads.npz",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/codec_browser_onnx_meta.json",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_full.onnx",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_shared.data",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_step.onnx",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.data",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/snapshots/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_encode.onnx",
+      "hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/refs/main"
+    ]
+  },
+  {
+    "id": "1-0",
+    "title": "Bộ xử lý Manga Image Translator · CPU",
+    "note": "Python và thư viện xử lý ảnh cài trong môi trường riêng.",
+    "source": "https://github.com/zyddnys/manga-image-translator",
+    "pkgFolder": "manga-runtime",
+    "pkgName": "Bộ xử lý Manga CPU",
+    "pkgMaximum": 4200000000,
+    "pkgSource": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbf",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "python/python.exe",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfpython/python.exe",
+        "sha": ""
+      },
+      {
+        "path": "source/manga_translator/__init__.py",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfsource/manga_translator/__init__.py",
+        "sha": ""
+      },
+      {
+        "path": "site/torch/__init__.py",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfsite/torch/__init__.py",
+        "sha": ""
+      },
+      {
+        "path": "site/ctranslate2/__init__.py",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfsite/ctranslate2/__init__.py",
+        "sha": ""
+      },
+      {
+        "path": "site/sentencepiece/__init__.py",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfsite/sentencepiece/__init__.py",
+        "sha": ""
+      },
+      {
+        "path": "ready.json",
+        "url": "https://codeload.github.com/zyddnys/manga-image-translator/zip/89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbfready.json",
+        "sha": ""
+      }
+    ],
+    "required": [
+      "python/python.exe",
+      "source/manga_translator/__init__.py",
+      "site/torch/__init__.py",
+      "site/ctranslate2/__init__.py",
+      "site/sentencepiece/__init__.py",
+      "ready.json"
+    ]
+  },
+  {
+    "id": "1-1",
+    "title": "Phát hiện vùng chữ truyện tranh",
+    "note": "Xác định vị trí chữ và tạo mặt nạ trong ảnh truyện.",
+    "source": "https://github.com/zyddnys/manga-image-translator/releases",
+    "pkgFolder": "manga-detector",
+    "pkgName": "Phát hiện vùng chữ truyện tranh",
+    "pkgMaximum": 750000000,
+    "pkgSource": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "detect-20241225.ckpt",
+        "url": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/detect-20241225.ckpt",
+        "sha": "67ce1c4ed4793860f038c71189ba9630a7756f7683b1ee5afb69ca0687dc502e"
+      }
+    ],
+    "required": [
+      "detect-20241225.ckpt"
+    ]
+  },
+  {
+    "id": "1-2",
+    "title": "OCR 48px · chữ ngang và chữ dọc",
+    "note": "Đọc chữ trong khung thoại và vùng văn bản đã phát hiện.",
+    "source": "https://github.com/zyddnys/manga-image-translator/releases",
+    "pkgFolder": "manga-ocr48",
+    "pkgName": "OCR 48px",
+    "pkgMaximum": 300000000,
+    "pkgSource": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "ocr_ar_48px.ckpt",
+        "url": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/ocr_ar_48px.ckpt",
+        "sha": "29daa46d080818bb4ab239a518a88338cbccff8f901bef8c9db191a7cb97671d"
+      },
+      {
+        "path": "alphabet-all-v7.txt",
+        "url": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/alphabet-all-v7.txt",
+        "sha": "f5722368146aa0fbcc9f4726866e4efc3203318ebb66c811d8cbbe915576538a"
+      }
+    ],
+    "required": [
+      "ocr_ar_48px.ckpt",
+      "alphabet-all-v7.txt"
+    ]
+  },
+  {
+    "id": "1-3",
+    "title": "LaMa · xóa chữ và phục hồi nền",
+    "note": "LaMa MPE phục hồi nền sau khi bỏ chữ gốc.",
+    "source": "https://github.com/zyddnys/manga-image-translator/releases",
+    "pkgFolder": "manga-lama",
+    "pkgName": "LaMa MPE",
+    "pkgMaximum": 500000000,
+    "pkgSource": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "inpainting_lama_mpe.ckpt",
+        "url": "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/inpainting_lama_mpe.ckpt",
+        "sha": "d625aa1b3e0d0408acfd6928aa84f005867aa8dbb9162480346a4e20660786cc"
+      }
+    ],
+    "required": [
+      "inpainting_lama_mpe.ckpt"
+    ]
+  },
+  {
+    "id": "2-0",
+    "title": "Whisper Base · gọn nhẹ",
+    "note": "Faster-Whisper · nhận dạng nhanh, dùng ít bộ nhớ · khoảng 148 MB.",
+    "source": "https://huggingface.co/Systran/faster-whisper-base",
+    "pkgFolder": "whisper-base",
+    "pkgName": "Whisper Base",
+    "pkgMaximum": 150000000,
+    "pkgSource": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "config.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/config.json",
+        "sha": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"
+      },
+      {
+        "path": "tokenizer.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/tokenizer.json",
+        "sha": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+      },
+      {
+        "path": "vocabulary.txt",
+        "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/vocabulary.txt",
+        "sha": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+      },
+      {
+        "path": "model.bin",
+        "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/model.bin",
+        "sha": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+      }
+    ],
+    "required": [
+      "config.json",
+      "tokenizer.json",
+      "vocabulary.txt",
+      "model.bin"
+    ]
+  },
+  {
+    "id": "2-1",
+    "title": "Whisper Medium · chất lượng cao",
+    "note": "Faster-Whisper · nhận dạng lời thoại và tạo phụ đề · khoảng 1,53 GB.",
+    "source": "https://huggingface.co/Systran/faster-whisper-medium",
+    "pkgFolder": "whisper-medium",
+    "pkgName": "Whisper Medium",
+    "pkgMaximum": 1540000000,
+    "pkgSource": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "config.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/config.json",
+        "sha": "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807"
+      },
+      {
+        "path": "tokenizer.json",
+        "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/tokenizer.json",
+        "sha": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+      },
+      {
+        "path": "vocabulary.txt",
+        "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/vocabulary.txt",
+        "sha": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+      },
+      {
+        "path": "model.bin",
+        "url": "https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/model.bin",
+        "sha": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae"
+      }
+    ],
+    "required": [
+      "config.json",
+      "tokenizer.json",
+      "vocabulary.txt",
+      "model.bin"
+    ]
+  },
+  {
+    "id": "2-2",
+    "title": "Silero VAD v6",
+    "note": "Phát hiện khoảng có tiếng nói trong STT.",
+    "source": ""
+  },
+  {
+    "id": "3-0",
+    "title": "Chatterbox · đa ngôn ngữ",
+    "note": "Bộ trọng số đa ngôn ngữ khoảng 3,2 GB.",
+    "source": "https://huggingface.co/ResembleAI/chatterbox",
+    "pkgFolder": "chatterbox",
+    "pkgName": "Chatterbox đa ngôn ngữ",
+    "pkgMaximum": 3230000000,
+    "pkgSource": "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "grapheme_mtl_merged_expanded_v1.json",
+        "url": "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/grapheme_mtl_merged_expanded_v1.json",
+        "sha": "d27fb3f2fd38ca39b7bbfbf83a13b3c617e551df"
+      },
+      {
+        "path": "s3gen.pt",
+        "url": "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/s3gen.pt",
+        "sha": "9b9ff07e60b20c136e2b1b3d7563a24604e8d2c4c267888d1ee929dd0151d2a3"
+      },
+      {
+        "path": "t3_mtl23ls_v3.safetensors",
+        "url": "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/t3_mtl23ls_v3.safetensors",
+        "sha": "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"
+      },
+      {
+        "path": "ve.pt",
+        "url": "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/ve.pt",
+        "sha": "4b16d836bc598509860f6fa068165a8bb5e9ac84f05582dfcf278a5a372879f1"
+      }
+    ],
+    "required": [
+      "grapheme_mtl_merged_expanded_v1.json",
+      "s3gen.pt",
+      "t3_mtl23ls_v3.safetensors",
+      "ve.pt"
+    ]
+  },
+  {
+    "id": "3-1",
+    "title": "Piper · tiếng Việt",
+    "note": "Giọng VAIS1000 · tải model khoảng 63 MB, cần bộ chạy Piper để phát giọng.",
+    "source": "https://huggingface.co/rhasspy/piper-voices/tree/main/vi/vi_VN/vais1000/medium",
+    "pkgFolder": "piper-vi",
+    "pkgName": "Piper VAIS1000",
+    "pkgMaximum": 65000000,
+    "pkgSource": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/vi/vi_VN/vais1000/medium/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "MODEL_CARD",
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/vi/vi_VN/vais1000/medium/MODEL_CARD",
+        "sha": "30ddb0c918c28fea1af865c7b2e0b23b77a938734e5db8e667dc50b3b80e9993"
+      },
+      {
+        "path": "vi_VN-vais1000-medium.onnx.json",
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx.json",
+        "sha": "19240ab1eb13e5eb9c7dd00f9d1de5db08ff88d591c5008cbd24f1a25f51e13a"
+      },
+      {
+        "path": "vi_VN-vais1000-medium.onnx",
+        "url": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx",
+        "sha": "0567643f67b8329a46b3f0b549befc58e1e7e21ef558677768068d23a41d8471"
+      }
+    ],
+    "required": [
+      "MODEL_CARD",
+      "vi_VN-vais1000-medium.onnx.json",
+      "vi_VN-vais1000-medium.onnx"
+    ]
+  },
+  {
+    "id": "3-2",
+    "title": "Kokoro v1.1 INT8 · tiếng Anh và Trung",
+    "note": "Gói sherpa-onnx khoảng 147 MB trước khi giải nén.",
+    "source": "https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html",
+    "pkgFolder": "kokoro",
+    "pkgName": "Kokoro v1.1 INT8",
+    "pkgMaximum": 350000000,
+    "pkgSource": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
+    "pkgarchiveHash": "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
+    "pkgarchivePrefix": "kokoro-int8-multi-lang-v1_1",
+    "files": [
+      {
+        "path": "model.int8.onnx",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2model.int8.onnx",
+        "sha": ""
+      },
+      {
+        "path": "tokens.txt",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2tokens.txt",
+        "sha": ""
+      },
+      {
+        "path": "voices.bin",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2voices.bin",
+        "sha": ""
+      },
+      {
+        "path": "lexicon-us-en.txt",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2lexicon-us-en.txt",
+        "sha": ""
+      },
+      {
+        "path": "lexicon-zh.txt",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2lexicon-zh.txt",
+        "sha": ""
+      },
+      {
+        "path": "phone-zh.fst",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2phone-zh.fst",
+        "sha": ""
+      },
+      {
+        "path": "date-zh.fst",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2date-zh.fst",
+        "sha": ""
+      },
+      {
+        "path": "number-zh.fst",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2number-zh.fst",
+        "sha": ""
+      },
+      {
+        "path": "espeak-ng-data/phondata",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2espeak-ng-data/phondata",
+        "sha": ""
+      }
+    ],
+    "required": [
+      "model.int8.onnx",
+      "tokens.txt",
+      "voices.bin",
+      "lexicon-us-en.txt",
+      "lexicon-zh.txt",
+      "phone-zh.fst",
+      "date-zh.fst",
+      "number-zh.fst",
+      "espeak-ng-data/phondata"
+    ]
+  },
+  {
+    "id": "4-0",
+    "title": "RapidOCR · nhận dạng chữ trong ảnh",
+    "note": "Ba model ONNX nhận dạng chữ, chiều chữ và vùng chữ.",
+    "source": "https://github.com/RapidAI/RapidOCR",
+    "pkgFolder": "rapidocr",
+    "pkgName": "RapidOCR",
+    "pkgMaximum": 33000000,
+    "pkgSource": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "sha": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+      },
+      {
+        "path": "PP-OCRv6_det_small.onnx",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx",
+        "sha": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+      },
+      {
+        "path": "PP-OCRv6_rec_small.onnx",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
+        "sha": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+      }
+    ],
+    "required": [
+      "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+      "PP-OCRv6_det_small.onnx",
+      "PP-OCRv6_rec_small.onnx"
+    ]
+  },
+  {
+    "id": "5-0",
+    "title": "Python cục bộ",
+    "note": "Python 3.12.10 độc lập, dùng để chuẩn bị và giải nén các gói tài nguyên.",
+    "source": "https://www.python.org/downloads/release/python-31210/",
+    "pkgFolder": "python-runtime",
+    "pkgName": "Python cục bộ 3.12",
+    "pkgMaximum": 50000000,
+    "pkgSource": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "python/python.exe",
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zippython/python.exe",
+        "sha": ""
+      },
+      {
+        "path": "python/python312.dll",
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zippython/python312.dll",
+        "sha": ""
+      },
+      {
+        "path": "python/python312.zip",
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zippython/python312.zip",
+        "sha": ""
+      },
+      {
+        "path": "ready.json",
+        "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zipready.json",
+        "sha": ""
+      }
+    ],
+    "required": [
+      "python/python.exe",
+      "python/python312.dll",
+      "python/python312.zip",
+      "ready.json"
+    ]
+  },
+  {
+    "id": "6-0",
+    "title": "SmolVLM 500M · Đọc cảnh cục bộ",
+    "note": "Model đọc hình cho video không lời. SmolVLM 500M · Apache-2.0 · Khoảng 520 MiB. Cần bộ chạy llama.cpp riêng.",
+    "source": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF",
+    "pkgFolder": "ReviewVision",
+    "pkgName": "SmolVLM 500M",
+    "pkgMaximum": 546000000,
+    "pkgSource": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/",
+    "pkgarchiveHash": null,
+    "pkgarchivePrefix": null,
+    "files": [
+      {
+        "path": "SmolVLM-500M-Instruct-Q8_0.gguf",
+        "url": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/SmolVLM-500M-Instruct-Q8_0.gguf",
+        "sha": "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4"
+      },
+      {
+        "path": "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+        "url": "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/72e986006ef53e37cdd3f6d4241c90b0f01df376/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+        "sha": "d1eb8b6b23979205fdf63703ed10f788131a3f812c7b1f72e0119d5d81295150"
+      }
+    ],
+    "required": [
+      "SmolVLM-500M-Instruct-Q8_0.gguf",
+      "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf"
+    ]
+  }
+]

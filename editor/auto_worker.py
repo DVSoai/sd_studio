@@ -42,11 +42,20 @@ def caption(media,folder,options):
     if not target.read_text("utf-8-sig").strip():raise ValueError("Không nhận dạng được lời thoại.")
     return str(target)
 
-def translate(item,o,folder,local=False):
+def translate(item,o,folder,local=False,*,dubbing=False):
     from auto_subtitles import translate_cues
     from subtitle_tracks import parse_srt,write_cues
     cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,1000,item["t"])]
-    rows=translate_cues(cues,o.get("Source","") or ("zh" if local else ""),o.get("Target") or "vi","local" if local else "online")
+    source=o.get("Source","") or ("zh" if local else "")
+    target=o.get("Target") or "vi"
+    mode="local" if local else "online"
+    if dubbing:
+        from timeline_dubbing import translate_dialogue
+        config=SimpleNamespace(dubbing_target=target,dubbing_translation=mode,
+                               language=source,dubbing_male=False,dubbing_female=False)
+        rows=translate_dialogue(cues,config,folder,lambda msg:event(message=msg))
+    else:
+        rows=translate_cues(cues,source,target,mode)
     if item.get("s"):
         path=folder/"translation.srt"
         write_cues(path,rows)
@@ -65,6 +74,8 @@ def speech(item,o,folder):
         capcut_url=preference("tts-capcut-url"),configured_pacing=True,voice_speed=100,
         reference_audio=preference("tts-reference") if preference("tts-use-reference")=="1" else "")
     cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,None,item["t"])]
+    if o.get("skip_lyrics",False):
+        cues=[cue for cue in cues if not cue[2].lstrip().startswith(("♪","♫"))]
     if not cues:raise ValueError("Phụ đề không có lời đọc.")
     if engine not in ("google","edge","windows","capcut","vieneu","chatterbox","kokoro","piper"):
         raise ValueError("Chọn lại nguồn giọng đọc.")
@@ -111,7 +122,7 @@ def project(item,folder,dub=None,options=None):
 
 def review(item,o,folder):
     from workflow_review import create
-    opts=dict(Writer="shared-review",Engine=preference("review-voice-engine") or "windows",
+    opts=dict(ReviewMode="Review đầy đủ",Writer="shared-review",Engine=preference("review-voice-engine") or "windows",
         Voice=preference("review-voice-id"),Context=preference("review-context"),Style=preference("review-style") or "natural",
         Tone="genre",Character="",Plot="",Genre=preference("review-genre"),Pace=preference("review-pace") or "normal",
         Speed=int(preference("review-speed") or 100),Language=preference("review-online-language") or "vi-VN")
@@ -206,7 +217,8 @@ def execute(n,item,d,job):
                 o["voice"]=o.get("voice") or preference("voiceover-"+key)
             if o.get("translate",True):
                 o.setdefault("Target",preference("voiceover-target-language") or "vi")
-                translate(item,o,d,o.get("local",False))
+                translate(item,o,d,o.get("local",False),dubbing=True)
+            o.setdefault("skip_lyrics",preference("voiceover-translate-lyrics")!="1")
             speech(item,o,d)
             project(item,d,o.get("original_volume",30))
     elif k=="render":

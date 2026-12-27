@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
@@ -57,12 +57,9 @@ partial class StudioClone {
         body=new Panel{BackColor=Canvas,Visible=false};
         Controls.Add(body);
         body.BringToFront();
-        Disposed+=delegate{if(captionWork!=null)captionWork.Cancel();};
         commands["Phụ đề"]=()=>ShowPage(null,"Phụ đề");
         commands["STT"]=()=>ShowPage(null,"STT");
-        sttQueue.Changed+=()=>PublishQueue(sttQueue);
         commands["TTS"]=()=>ShowPage(null,"TTS");
-        ttsQueue.Changed+=()=>PublishQueue(ttsQueue);
         commands["Auto"]=()=>ShowPage(null,"Auto");
         commands["Edit Video"]=ShowVideoPage;
         commands["Tải video"]=()=>ShowPage(null,"Tải video");
@@ -79,8 +76,8 @@ partial class StudioClone {
         var title=new FlowLayoutPanel();
         var tools=new FlowLayoutPanel();
         var system=new FlowLayoutPanel();
-        commands["AI MCP"]=()=>ChatCommand("open");
-        Disposed+=delegate{StopChat();};
+
+        Disposed+=delegate{if(shelfRequest!=null)shelfRequest.Cancel();};
         AddSystemControls(tools,system);
         commands["Thiết lập chung"]=()=>ShowSettingsStudio();
         AddPreferences(title,tools);
@@ -93,33 +90,66 @@ partial class StudioClone {
             }
         Disposed+=delegate{title.Dispose();tools.Dispose();system.Dispose();workspace.Dispose();};
         workspace.Command+=WorkspaceCommand;
-        workspace.Ready+=delegate{PublishView();ReadProjects();};
-        videoProjectRefresh=ReadProjects;
-        SizeChanged+=delegate{LayoutContent();PublishView();};
-        Shown+=delegate{workspace.SetActive(true);workspace.Start();};
+        workspace.Ready+=delegate{PublishView();};
+    }
+
+    // This message loop owns legacy dialogs and services only. The top-level
+    // window, navigation and the native editor viewport belong to PySide6.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr GetAncestor(IntPtr child, uint flags);
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling=true)]
+    static extern int SetCurrentProcessExplicitAppUserModelID(string value);
+    sealed class QtOwner : IWin32Window {
+        internal QtOwner(IntPtr handle){Handle=handle;}
+        public IntPtr Handle {get;private set;}
+    }
+    IWin32Window desktopOwner;
+    IWin32Window DesktopOwner {get{return desktopOwner??this;}}
+    bool syncingPage;
+    internal void RunService(IntPtr target){
+        SetCurrentProcessExplicitAppUserModelID("SDStudio.Desktop.Services");
+        var root=GetAncestor(target,2);
+        if(root!=IntPtr.Zero)desktopOwner=new QtOwner(root);
+        ShowInTaskbar=false;
+        WindowState=FormWindowState.Normal;
+        var handle=Handle;
+        var dispatch=workspace.Surface.Handle;
+        using(var context=new ApplicationContext()){
+            FormClosed+=delegate{context.ExitThread();};
+            BeginInvoke((Action)workspace.Serve);
+            Application.Run(context);
+        }
     }
     void LayoutContent() {
         int top=selectedPage=="Edit Video"?89:127;
         body.SetBounds(sidebarWidth,top,Math.Max(1,ClientSize.Width-sidebarWidth),Math.Max(1,ClientSize.Height-top));
     }
     void PublishView(){
-        workspace.Publish(new{page=selectedPage,projectPath=videoEditor==null?null:videoEditor.ProjectPath,mangaRoot=DownloadPreferences.MangaFolder,editor=videoEditor!=null,maximized=WindowState==FormWindowState.Maximized,
+        if(syncingPage)return;
+        workspace.Publish(new{page=selectedPage,mangaRoot=DownloadPreferences.MangaFolder,editor=false,maximized=WindowState==FormWindowState.Maximized,
             assistant=AssistantSource.Enabled});
     }
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="PostMessageW")]
     static extern bool PostWorkspaceMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     void WorkspaceCommand(string command) {
-        if(command.StartsWith("caption ")){CaptionCommand(command.Substring(8));return;}
-        if(command.StartsWith("recognize ")){RecognitionCommand(command.Substring(10));return;}
-        if(command.StartsWith("speech ")){SpeechCommand(command.Substring(7));return;}
-        if(command.StartsWith("chat ")){ChatCommand(command.Substring(5));return;}
-        if(command.StartsWith("settings-probe ")){ProbeAi(command.Substring(15));return;}
-        if(command.StartsWith("resources ")){ResourceCommand(command.Substring(10));return;}
-        if(command=="settings-resources"||command=="settings-comic-resources"){
-            ShowResourceStudio(this,false,command=="settings-comic-resources"?1:-1);
+        if(command=="close" && Form.ActiveForm!=null && Form.ActiveForm.Modal){
+            Form.ActiveForm.Activate();
+            workspace.Publish(new{closeCancelled=true});
             return;
         }
-        if(command=="settings-get" || command.StartsWith("settings-save ") || command.StartsWith("settings-web ")){
+        if(command=="disconnected"){Application.ExitThread();return;}
+        if(command.StartsWith("nav ")){
+            string page=command.Substring(4);
+            syncingPage=true;
+            try{
+                if(page=="Edit Video")ShowVideoPage();
+                else ShowPage(null,page);
+            } finally {syncingPage=false;}
+            return;
+        }
+        if(command.StartsWith("assistant-task ")){AssistantTask(command);return;}
+
+        if(command=="settings-get" || command.StartsWith("settings-applied ")){
             QtPreferencesCommand(command);return;
         }
         try{
@@ -135,42 +165,40 @@ partial class StudioClone {
             if(commands.TryGetValue(command,out action)){action();PublishView();return;}
             switch(command){
                 case "drag":if(WindowState==FormWindowState.Normal)PostWorkspaceMessage(Handle,0x112,(IntPtr)0xF012,IntPtr.Zero);return;
-                case "close": Close();return;
+                case "close":
+                    Close();
+                    if(!IsDisposed)workspace.Publish(new{closeCancelled=true});
+                    return;
                 case "minimize": WindowState=FormWindowState.Minimized;return;
                 case "maximize":
                     if(WindowState==FormWindowState.Maximized)WindowState=FormWindowState.Normal;
                     else {MaximizedBounds=MaxArea(Screen.FromControl(this));WindowState=FormWindowState.Maximized;}
                     return;
                 case "fold":sidebarWidth=sidebarWidth==190?57:190;LayoutContent();return;
-                case "refresh":ReadProjects();return;
             }
-            if(command.StartsWith("open ")||command.StartsWith("new "))HandleProjectCommand(command);
         }catch(Exception e){MessageBox.Show(this,e.Message,"SD Studio");}
     }
     void ShowPage(Control view,string name) {
         selectedPage=name;
-        bool editing=videoEditor!=null && view==videoEditor.Surface;
-        if(videoEditor!=null && !editing)videoEditor.SetActive(false);
         if(currentPage!=null && currentPage!=view) {
             currentPage.Hide();
-            if(videoEditor==null || currentPage!=videoEditor.Surface)body.Controls.Remove(currentPage);
+            body.Controls.Remove(currentPage);
         }
         currentPage=view;
         LayoutContent();
         if(view==null){body.Hide();PublishView();return;}
         body.SuspendLayout();
         try {
-            body.Padding=editing?Padding.Empty:new Padding(13);
+            body.Padding=new Padding(13);
             if(view.Parent!=body)body.Controls.Add(view);
             view.Dock=DockStyle.Fill;
             body.Show();body.BringToFront();
             view.Show();view.BringToFront();
-            if(editing)videoEditor.SetActive(true);
             if(ReadPreference("appearance")=="contrast")ApplyContrast(view,true);
             ApplyStudioPalette(view);
         } finally {body.ResumeLayout(true);PublishView();}
     }
     void ShowVideoPage(){
-        ShowPage(videoEditor==null?null:videoEditor.Surface,"Edit Video");
+        ShowPage(null,"Edit Video");
     }
 }

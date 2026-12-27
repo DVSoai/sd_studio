@@ -103,7 +103,7 @@ partial class StudioClone {
     void ShowMediaStudio(Action browseDownloads,int initialKind=0,Action opened=null){
         using(var dialog=new ShelfWindow(initialKind)){
             if(opened!=null)dialog.Shown+=delegate{if(dialog.Visible)opened();};
-            dialog.Icon=Icon;dialog.ShowDialog(this);
+            dialog.Icon=Icon;dialog.ShowDialog(DesktopOwner);
             if(dialog.Download){browseDownloads();return;}
             if(dialog.ProjectSource==null)return;
             try{

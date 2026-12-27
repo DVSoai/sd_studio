@@ -1,14 +1,13 @@
-﻿param([ValidateSet('Release','Recovered','AutoProgress','AutoBoard','AutoReview','AutoWiring','AutoWireEdit','AutoReviewTrace','AutoCapCutWeb','TtsParity','CapCutParity','CapCutAudio','EditVideoLayout','EditVideoParity','VideoTransform','VideoPresets','VideoPresetParity','EditWaveParity','EditAudioLayer','EditTextParity','EditTextAdvanced','EditCropSubtitles','EditMusicWaveform','EditTransitions','StandaloneIcons','EditVisualEffects','EditVideoAudit','EditVideoAuditShort','EditVideoGroups','EditVideoTransformLayout','EditVideoPreviewToolbar','EditVideoSpeechSidebar','EditVideoRecording','EditVideoAutosave','EditVideoLayerOrder','ResourcesAudit','ResourceInstallers','MangaCpuLive','MangaPageLive','AiConfiguration','AiWebFallback','DubbingSettings','ComicSettings','DubbingForm','DubbingAudit','DubbingVieNeu','DubbingLogic','DubbingCapCutConnection','CapCutCatalog','CapCutVoiceCatalog','ComicSettingsV190','ReviewSettingsV190','TtsSettingsV190','SubtitleSettingsV190','DownloadSettingsV190','McpSettingsV190','McpWindowV190','KhoV190','MangaShelfV190','MangaChapterV190','RnvV190','RnvV191','RnvKey191','CapCutStream191','CapCutKuwacomV1','CapCutDirect192','CapCutDirect197','CapCutRoutes197')][string]$Configuration='Release')
+﻿param([ValidateSet('Release','Recovered','AutoProgress','AutoBoard','AutoReview','AutoWiring','AutoWireEdit','AutoReviewTrace','AutoCapCutWeb','TtsParity','CapCutParity','CapCutAudio','EditVideoLayout','EditVideoParity','VideoTransform','VideoPresets','VideoPresetParity','EditWaveParity','EditAudioLayer','EditTextParity','EditTextAdvanced','EditCropSubtitles','EditMusicWaveform','EditTransitions','StandaloneIcons','EditVisualEffects','EditVideoAudit','EditVideoAuditShort','EditVideoGroups','EditVideoTransformLayout','EditVideoPreviewToolbar','EditVideoSpeechSidebar','EditVideoRecording','EditVideoAutosave','EditVideoLayerOrder','ResourcesAudit','ResourceInstallers','MangaCpuLive','MangaPageLive','AiConfiguration','AiWebFallback','DubbingSettings','ComicSettings','DubbingForm','DubbingAudit','DubbingVieNeu','DubbingLogic','DubbingCapCutConnection','CapCutCatalog','CapCutVoiceCatalog','ComicSettingsV190','ReviewSettingsV190','TtsSettingsV190','SubtitleSettingsV190','DownloadSettingsV190','McpSettingsV190','McpWindowV190','KhoV190','MangaShelfV190','MangaChapterV190','RnvV190','RnvV191','RnvKey191','CapCutStream191','CapCutKuwacomV1','CapCutDirect192','CapCutDirect197','CapCutRoutes197')][string]$Configuration='Release',[switch]$ServicesOnly)
 $ErrorActionPreference='Stop'
 $compiler=Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$speech=Get-ChildItem (Join-Path $env:windir 'Microsoft.NET/assembly/GAC_MSIL/System.Speech') -Recurse -Filter System.Speech.dll |Select-Object -First 1
 $out=Join-Path $PSScriptRoot "bin/$Configuration"
 [IO.Directory]::CreateDirectory($out)|Out-Null
 $sources=@(Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs -Recurse |ForEach-Object FullName)
 $catalog=Join-Path $out 'capcut-voice-catalog.json'
 & python.exe -I -B (Join-Path $PSScriptRoot 'editor/capcut_voice_catalog.py') $catalog
 if($LASTEXITCODE){throw 'CapCut catalog generation failed'}
-& $compiler /nologo /target:winexe "/out:$out/SD Studio.exe" "/win32icon:$(Join-Path $PSScriptRoot 'assets/app-icon.ico')" "/resource:$catalog,CapCutVoiceCatalog.json" "/reference:$($speech.FullName)" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll $sources
+& $compiler /nologo /target:winexe "/out:$out/SDStudio.Services.exe" "/win32icon:$(Join-Path $PSScriptRoot 'assets/app-icon.ico')" "/resource:$catalog,CapCutVoiceCatalog.json"  /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll $sources
 if($LASTEXITCODE){throw 'Build failed'}
 Copy-Item (Join-Path $PSScriptRoot "assets/app-icon.ico") $out -Force
 $platformIcons=Join-Path $PSScriptRoot 'assets/platform-icons'
@@ -31,7 +30,7 @@ if($Configuration -eq 'Release'){
 if(Test-Path -LiteralPath $qtSource){
     $qtTarget=Join-Path $out 'qt_video'
     [IO.Directory]::CreateDirectory($qtTarget)|Out-Null
-    foreach($name in @('video_page.py','link_dialog.py','transfer_dialog.py','qt_host.py','studio_workspace.py','assistant_chat.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','tts_page.py','stt_page.py','automation_page.py','auto_canvas.py','auto_dialogs.py','subtitle_page.py','subtitle_document.py','subtitle_canvas.py','resource_center.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_engine.py','comic_brush.py')){
+    foreach($name in @('desktop_main.py','video_page.py','video_worker.py','video_sources.py','video_constants.py','video_library.py','video_merge.py','link_dialog.py','transfer_dialog.py','qt_host.py','edit_session.py','edit_ai.py','studio_workspace.py','assistant_chat.py','ai_agent.py','ai_api.py','web_sessions.py','translation_engine.py','speech_engine.py','speech_jobs.py','speech_catalog.py','mcp_tools.py','general_settings.py','dubbing_settings.py','review_settings.py','tts_settings.py','tts_page.py','stt_page.py','automation_page.py','auto_canvas.py','auto_dialogs.py','subtitle_page.py','subtitle_document.py','subtitle_canvas.py','resource_center.py','resource_catalog.json','model_store.py','preference_keys.py','profile_store.py','voice_profiles.py','gpu_monitor.py','manga_sources.py','manga_library.py','manga_page.py','comic_page.py','comic_production.py','comic_scroll.py','comic_engine.py','comic_brush.py')){
         Copy-Item -LiteralPath (Join-Path $qtSource $name) -Destination (Join-Path $qtTarget $name) -Force
     }
 }
@@ -87,13 +86,13 @@ if(Test-Path -LiteralPath $bridgeSource){
     Get-ChildItem -LiteralPath $bridgeSource -File |ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination $bridgeTarget -Force}
 }
 
-
-
-
-
-
-
-
-
-
-
+# Build the Python entry point even for a clean checkout.
+$desktop=Join-Path $out 'SD Studio.exe'
+$qtInputs=Get-ChildItem -LiteralPath $qtSource,"$PSScriptRoot/editor" -File | Where-Object { $_.Name -notlike 'test*' -and $_.Extension -in '.py','.ps1','.json' }
+if($ServicesOnly){return}
+$missingCatalogs='title_presets.json','music_presets.json','review_context_catalog.json','vieneu_voice_catalog.json' |
+    Where-Object { !(Test-Path -LiteralPath "$out/SDStudioRuntime/$_" -PathType Leaf) }
+if(!(Test-Path $desktop) -or $missingCatalogs -or
+    ($qtInputs | Where-Object LastWriteTimeUtc -gt (Get-Item $desktop).LastWriteTimeUtc)){
+    & "$qtSource/build_runtime.ps1" -Configuration $Configuration
+}

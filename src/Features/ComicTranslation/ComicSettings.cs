@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -61,8 +61,7 @@ internal sealed class ComicSettings {
         var result=settings.Translate(request.Lines,source,target,()=>{
             if(AutoAiOptions.ModelDirectory()==null)
                 throw new InvalidOperationException("Chưa cài M2M100. Mở Tài nguyên hoặc chọn nguồn cục bộ khác.");
-            return new AiTranslationRoute{Name="M2M100",Translate=(rows,lang,name,token)=>
-                new AutoAiOptions{Source=source,Target=target}.Translate(rows,token)};
+            return AiTranslationRouting.Local(source);
         });
         System.IO.File.WriteAllText(output,json.Serialize(result));
     }
@@ -75,69 +74,8 @@ internal sealed class ComicSettings {
 
     internal string[] Translate(string[] source,string language,string target,Func<AiTranslationRoute> localModel,Action<string> log=null) {
         if(source.Length==0)return source;
-        return TranslateWithGlossary(source,Context,lines=>{
-            if(language==target)return lines;
-            var routes=Order.Select(id=>id=="m2m100"?localModel():AiTranslationRouting.Route(id,false,Context))
-                .Where(route=>route!=null).ToArray();
-            var cues=lines.Select(text=>new SpeechCue{Text=text}).ToArray();
-            AiTranslationRouting.Translate(cues,routes,target,target,CancellationToken.None,log);
-            return cues.Select(cue=>cue.Text).ToArray();
-        });
-    }
-
-    static string TermPattern(string value) {
-        // Latin words require boundaries. Dictionary entries can also occur inside a CJK sentence.
-        return (LatinWordCharacter(value[0])?@"(?<![\p{L}\p{M}\p{Nd}])":"")+
-            Regex.Escape(value)+(LatinWordCharacter(value[value.Length-1])?
-            @"(?![\p{L}\p{M}\p{Nd}])":"");
-    }
-
-    internal static string[] TranslateWithGlossary(string[] lines,string context,Func<string[],string[]> translate) {
-        var terms=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        foreach(string note in context.Split('\n')) {
-            int separator=note.IndexOf("=>",StringComparison.Ordinal);
-            if(separator<=0)continue;
-            string from=note.Substring(0,separator).Trim(),to=note.Substring(separator+2).Trim();
-            if(from.Length>0&&to.Length>0)terms[from]=to;
-        }
-        if(terms.Count==0)return translate(lines);
-        var pattern=new Regex(string.Join("|",terms.Keys.OrderByDescending(term=>term.Length).Select(TermPattern)),
-            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-        var excerpts=new List<string>();
-        var parts=lines.Select(line=>{
-            var chunks=new List<Func<string[],string>>();
-            Action<string> addText=text=>{
-                if(!text.Any(char.IsLetterOrDigit)){chunks.Add(values=>text);return;}
-                int index=excerpts.Count;
-                string trimmed=text.Trim();
-                int indent=text.Length-text.TrimStart().Length, end=text.TrimEnd().Length;
-                excerpts.Add(trimmed);
-                chunks.Add(values=>text.Substring(0,indent)+values[index]+text.Substring(end));
-            };
-            int start=0;
-            foreach(Match match in pattern.Matches(line)) {
-                addText(line.Substring(start,match.Index-start));
-                string replacement=terms[match.Value];
-                chunks.Add(values=>replacement);
-                start=match.Index+match.Length;
-            }
-            addText(line.Substring(start));
-            return chunks;
-        }).ToArray();
-        var translated=excerpts.Count==0?new string[0]:translate(excerpts.ToArray());
-        return parts.Select(line=>{
-            var text=new StringBuilder();
-            foreach(var part in line) {
-                string value=part(translated);
-                if(value.Length>0&&text.Length>0&&LatinWordCharacter(text[text.Length-1])&&LatinWordCharacter(value[0]))
-                    text.Append(' ');
-                text.Append(value);
-            }
-            return text.ToString();
-        }).ToArray();
-    }
-
-    static bool LatinWordCharacter(char value) {
-        return (value<0x0250||(value>=0x1e00&&value<=0x1eff))&&char.IsLetterOrDigit(value);
+        var routes=language==target?new AiTranslationRoute[0]:Order.Select(id=>id=="m2m100"?localModel():AiTranslationRouting.Route(id,false,Context))
+            .Where(route=>route!=null).ToArray();
+        return AiTranslationRouting.Run(source,routes,target,target,CancellationToken.None,log,0,12,Context??"",language);
     }
 }

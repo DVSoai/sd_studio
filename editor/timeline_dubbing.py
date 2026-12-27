@@ -102,6 +102,9 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
             cues = [(clip.start, clip.end, clip.text) for clip in clips]
         cues = sorted((start, end, text.strip()) for start, end, text in cues
                       if text.strip() and 0 <= start < MAX_TIME and (end is None or end > start))
+        from studio_preferences import preference
+        if preference("voiceover-translate-lyrics")!="1":
+            cues=[cue for cue in cues if not cue[2].startswith(("♪","♫"))]
         if not cues:
             raise ValueError("Không tìm thấy lời thoại trong nguồn đã chọn.")
         if options.dubbing_male or options.dubbing_female:
@@ -112,7 +115,7 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
         stage = work / "result"
         stage.mkdir()
         originals, dubbed, tracks = [], [], []
-        for index, ((start, end, text), (_, _, translated)) in enumerate(zip(cues, dialogue), 1):
+        for index, ((start, end, text), (_, _, translated)) in enumerate(zip(cues, dialogue, strict=True), 1):
             progress(f"Đang tạo giọng đọc · {index}/{len(dialogue)}")
             scratch = work / str(index)
             scratch.mkdir()

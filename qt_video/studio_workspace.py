@@ -75,7 +75,11 @@ def label(text, role=""):
 
 
 def send(command):
-    print("ui " + command, flush=True)
+    route = getattr(QApplication.instance(), "desktop_command", None)
+    if route is None:
+        print("ui " + command, flush=True)
+    else:
+        route(command)
 
 
 class TitleBar(QFrame):
@@ -334,7 +338,9 @@ class Projects(QWidget):
             worker = QProcess(self)
             self.running[source] = worker
             def finish(*args,w=worker,key=source):
-                if self.running.pop(key,None) is None:return
+                if self.running.get(key) is not w:return
+                del self.running[key]
+                if self.stopping:return
                 picture = QPixmap()
                 if picture.loadFromData(w.readAllStandardOutput()):
                     if len(self.cache)>=48:self.cache.pop(next(iter(self.cache)))
@@ -684,6 +690,11 @@ class Workspace(QWidget):
             from general_settings import Settings
             self.prefs=Settings(self,state,send,getattr(self,"settings_index",0))
             self.prefs.finished.connect(lambda *_:setattr(self,"prefs",None))
+            owner=getattr(self,"comic_settings_owner",None)
+            self.comic_settings_owner=None
+            if owner is not None and owner.isVisible():
+                self.prefs.setParent(owner,self.prefs.windowFlags())
+                self.prefs.finished.connect(lambda *_:owner.configure())
             self.prefs.open()
         if "openResources" in state:self.open_resources(state["openResources"])
         center=getattr(self,"resource_center",None)
@@ -708,6 +719,9 @@ class Workspace(QWidget):
                 value.setText(str(state[key])+("%" if bar else ""))
                 if bar:bar.setValue(state[key])
         if "page" not in state:return
+        self.show_page(state)
+
+    def show_page(self, state):
         page = state["page"]
         self.project_path=state.get("projectPath")
         if page=="Auto" and not hasattr(self,"automation"):
@@ -749,7 +763,9 @@ class Workspace(QWidget):
             self.projects if page=="Edit Video" and not self.editor else self.placeholder)
 
     def closeEvent(self,event):
+        self.gpu.stop()
         self.manga.shutdown()
         self.projects.stop()
+        if hasattr(self,"comic"):self.comic.catalog.stop()
         self.video.close()
         super().closeEvent(event)

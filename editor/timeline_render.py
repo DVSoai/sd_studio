@@ -213,6 +213,10 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
         return
     local = position - clip.start
     x, y, scale, rotation, opacity = clip_transform(clip, local, motion)
+    reveal=property_value(clip,"reveal",local)
+    if opacity<=0.0001 or reveal<=0.0001:
+        return
+    rotation+=360*property_value(clip,"swirl",local)
     painter.save()
     try:
         painter.translate(x * width, y * height)
@@ -220,12 +224,16 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
         painter.scale(scale, scale)
         painter.setOpacity(opacity)
         if clip.kind == "text":
+            if reveal<1:
+                painter.setClipRect(QRectF(-width/2,-height/2,width*reveal,height),Qt.IntersectClip)
             paint_text(painter, clip, local, width, height)
         else:
             frame = frame_at(clip, local)
             if frame is None or frame.isNull():
                 return
             source, visible = crop_rectangles(clip, frame.width(), frame.height(), width, height)
+            if reveal<1:
+                painter.setClipRect(QRectF(visible.x(),visible.y(),visible.width()*reveal,visible.height()),Qt.IntersectClip)
             painter.drawImage(visible, frame, source)
     finally:
         painter.restore()
@@ -363,7 +371,10 @@ def clip_audio_filters(clip, mix_rate=48000, *, export_gain=None, layer_mp3=Fals
     effects = build_audio_filter_chain(list(clip.audio_effects), clip.duration / 1000,
                                        params=clip.audio_effects, tuning=clip.audio_tuning)
     rate = []
-    if clip.speed != 1 or export_gain is not None:
+    # Even at 1x, FFmpeg atempo shifts samples around speech transients.
+    # Keep PCM narration sample-aligned with its page cuts.
+    pcm_voice = clip.kind == "audio" and Path(clip.path).suffix.lower() == ".wav"
+    if clip.speed != 1 or (export_gain is not None and not pcm_voice):
         speed = clip.speed
         if speed < .5:
             rate.append("atempo=0.5")
@@ -430,7 +441,8 @@ class Decoder:
         self.raw, self.cover_active = None, None
         self.fps = project.fps
         self.process = stack.enter_context(ffmpeg_process(executable, [
-            "-ss", seconds(clip.trim), "-i", clip.path, "-map", "0:V:0", "-an",
+            "-ss", seconds(clip.trim), "-hwaccel", "none",
+            "-threads", str(max(2,min(4,(os.cpu_count() or 4)//2))), "-i", clip.path, "-map", "0:V:0", "-an",
             "-filter_threads", "1", "-vf", f"fps={self.fps},scale={self.width}:{self.height}",
             "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "pipe:1",
         ], stdout=subprocess.PIPE))
@@ -648,7 +660,7 @@ def mux(executable, project, audible, video, target, directory, audio_codec, opt
         channels = ["-ac", str(options.channels)] if options.channels else []
         with ffmpeg_process(executable, [
             "-y", *input_args, *graph_args, "-map", audio_map, *channels,
-            "-c:a", "pcm_f32le", "-t", seconds(project.duration), str(mixed),
+            "-c:a", "pcm_s16le", "-t", seconds(project.duration), str(mixed),
         ]) as process:
             process.wait()
         input_args = ["-i", str(video), "-i", str(mixed)]

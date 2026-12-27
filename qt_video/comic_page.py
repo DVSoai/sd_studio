@@ -194,9 +194,10 @@ class ComicPage(QWidget):
         self.setStyleSheet(STYLE)
         from PySide6.QtGui import QShortcut
         for key,action in [("Ctrl+S",self.save),("Ctrl+Z",lambda:self.undo(False)),("Ctrl+Y",lambda:self.undo(True))]:
-            QShortcut(key,self,activated=lambda fn=action:fn() if self.path and not self.busy else None)
+            QShortcut(key,self,activated=lambda fn=action:fn() if self.path and not self.busy else None,context=Qt.WidgetWithChildrenShortcut)
         self.cfg=QSettings("SD Studio","StoryTranslation")
         self.root=eng.ROOT.parent/"MangaLibrary"
+        self.production=None
         self.path=None
         self.data={"pages":[]}
         self.busy=self.sync=self.drawing=False
@@ -253,7 +254,7 @@ class ComicPage(QWidget):
         self.name=QLineEdit()
         self.name.setFixedHeight(34)
         self.name.setMaximumWidth(270)
-        self.name.textEdited.connect(lambda:self.timer.start())
+        self.name.textEdited.connect(lambda:(self.saved.setText("Chưa lưu thay đổi"),self.timer.start()))
         top.addWidget(self.name,1)
         top.addWidget(self.button("Quay lại dự án","back",self.back,130))
         self.project_menu=self.menu("…","",[
@@ -276,9 +277,20 @@ class ComicPage(QWidget):
         top.addWidget(self.stop_btn)
         top.addStretch()
         top.addWidget(self.button("Lưu","save",self.save,67))
-        top.addWidget(self.menu("Xuất truyện","save",[(t,lambda k=k:self.export(k)) for t,k in
-            [("Trang hiện tại","page"),("Toàn bộ ảnh PNG","png"),("Truyện CBZ","cbz"),("Lời thoại","txt")]],132))
-        top.itemAt(top.count()-1).widget().setObjectName("create")
+        self.export_menu=self.menu("Xuất truyện","save",[(t,lambda k=k:self.export(k)) for t,k in
+            [("Xuất ảnh trang / toàn bộ","images"),("Sản xuất video MP4","mp4"),("Truyện CBZ","cbz"),("Lời thoại","txt")]],132)
+        top.addWidget(self.export_menu)
+        self.video_button=self.button("Xuất video","save",lambda:self.production.export(),122,True)
+        self.video_button.hide()
+        top.addWidget(self.video_button)
+        self.export_menu.setObjectName("create")
+        self.editor_body=QWidget()
+        body=box(self.editor_body,True,(0,0,0,0),4)
+        self.body_stack=QStackedWidget()
+        self.body_stack.addWidget(self.editor_body)
+        layout.addWidget(self.body_stack,1)
+        outer=layout
+        layout=body
         self.toolbar,bar=self.strip(layout)
         self.toolbar.setFixedHeight(46)
         self.brush=Brush(self)
@@ -286,7 +298,7 @@ class ComicPage(QWidget):
 
 
         bar.addWidget(self.menu("Thêm truyện","image",[("Ảnh từ đĩa",self.disk),("Thư viện",self.library)],132))
-        bar.addWidget(self.menu("Ghép trang","image",[("Ghép dọc với trang sau",lambda:self.merge(True)),("Ghép ngang với trang sau",lambda:self.merge(False))]))
+        bar.addWidget(self.menu("Ghép trang","image",[("Ghép trái–phải",lambda:self.merge(False)),("Ghép trên–dưới",lambda:self.merge(True))]))
         for t,icon,fn,w in [("","undo",lambda:self.undo(False),38),("","redo",lambda:self.undo(True),38),
                 ("Thêm vùng","add",self.draw,110),("Gốc","",lambda:self.toggle(False),52),("Bản dịch","",lambda:self.toggle(True),83)]:
             if t=="Gốc":bar.addWidget(self.brush.button)
@@ -457,7 +469,7 @@ class ComicPage(QWidget):
         t.currentCellChanged.connect(lambda row,col,*_:self.pages.setCurrentRow(col) if col>=0 else None)
         layout.addWidget(t)
         foot=box(spacing=5)
-        layout.addLayout(foot)
+        outer.addLayout(foot)
         self.status=label("Tạo dự án hoặc thêm trang truyện để bắt đầu.","muted")
         self.status.setMinimumWidth(0)
         foot.addWidget(self.status,1)
@@ -531,6 +543,7 @@ class ComicPage(QWidget):
         except Exception as e:
             self.info(e)
             return False
+        if not self.end_video():return False
         self.path,self.data,self.assets=path,data,assets
         self.name.setText(data["title"])
         self.log.clear()
@@ -564,13 +577,14 @@ class ComicPage(QWidget):
     def save(self):
         self.timer.stop()
         if not self.path:return True
+        if self.production and (self.production.dirty or self.production.project.name!=self.name.text()) and not self.production.save():return False
         try:
             self.data.update(title=self.name.text().strip() or self.path.stem,current=max(self.pages.currentRow(),0))
             tmp=self.path.with_suffix(".rcomic.tmp")
             tmp.write_text(json.dumps(self.data,ensure_ascii=False,indent=2),encoding="utf8")
             if self.path.exists():
                 old=json.loads(self.path.read_text("utf-8-sig"))
-                if old["pages"]!=self.data["pages"] or old["title"]!=self.data["title"]:
+                if old["pages"]!=self.data["pages"] or old["title"]!=self.data["title"] or old.get("review_scripts")!=self.data.get("review_scripts"):
                     backup=self.path.with_suffix(".autosave.tmp")
                     shutil.copyfile(self.path,backup)
                     backup.replace(self.path.with_suffix(".autosave"))
@@ -583,7 +597,7 @@ class ComicPage(QWidget):
             return False
 
     def back(self):
-        if not self.busy and self.save():
+        if not self.busy and self.save() and self.end_video():
             self.path=None
             self.catalog.refresh()
             self.stack.setCurrentWidget(self.catalog)
@@ -698,6 +712,7 @@ class ComicPage(QWidget):
         self.future.clear()
 
     def undo(self,redo):
+        if self.production:return self.production.redo() if redo else self.production.undo()
         if self.busy:return
         source,dest=(self.future,self.history) if redo else (self.history,self.future)
         if source:
@@ -922,11 +937,40 @@ class ComicPage(QWidget):
             self.zoom.setValue(int(98*min(area.width()/self.source.width(),area.height()/self.source.height())))
 
 
+    def end_video(self):
+        video=self.production
+        if not video:return True
+        if video.pending or video.voice_job or video.subtitle_job:
+            self.info("Chờ tác vụ video hoàn tất.")
+            return False
+        if not video.save() or not video.close():return False
+        video.message.stop()
+        self.body_stack.removeWidget(video)
+        video.deleteLater()
+        self.production=None
+        return True
+
     def mode(self,i):
-        if i==2:
-            self.export("mp4")
-            self.modes[2].setChecked(False)
+        if i==2 and not self.production:
+            if not self.editable() or not self.save():
+                self.info("Thêm trang truyện và lưu dự án trước khi sản xuất video.")
+                self.modes[2].setChecked(False)
+                return
+            try:
+                from comic_production import Production,prepare
+                self.production=Production(self,*prepare(self))
+                self.body_stack.addWidget(self.production)
+                self.status.setText("Ảnh tĩnh mặc định · Tự thêm hiệu ứng khi cần.")
+            except Exception as exc:
+                self.modes[2].setChecked(False)
+                self.info(exc)
+                return
+        elif i!=2 and not self.end_video():
+            self.modes[i].setChecked(False)
             return
+        self.body_stack.setCurrentWidget(self.production if i==2 else self.editor_body)
+        self.export_menu.setVisible(i!=2)
+        self.video_button.setVisible(i==2)
         for n,b in enumerate(self.modes):b.setChecked(i==n)
         for w in [self.left,self.right,self.toolbar]:w.setVisible(i==0)
         self.timeline.setVisible(i==0 and self.collapse.text()=="Thu gọn")
@@ -1080,15 +1124,17 @@ class ComicPage(QWidget):
 
     def export(self,kind):
         if not self.editable():return
+        if kind=="mp4":return self.mode(2)
+        if kind=="images":
+            choice,ok=QInputDialog.getItem(self,"Xuất ảnh","Phạm vi",["Trang hiện tại","Toàn bộ ảnh PNG"],0,False)
+            if not ok:return
+            kind="page" if choice=="Trang hiện tại" else "png"
         if kind=="png":dest=QFileDialog.getExistingDirectory(self,"Thư mục xuất ảnh")
         else:
             ext="png" if kind=="page" else kind
             dest=QFileDialog.getSaveFileName(self,"Xuất truyện",str(self.path.with_suffix("."+ext)),f"{ext.upper()} (*.{ext})")[0]
         if not dest:return
         seconds=4
-        if kind=="mp4":
-            seconds,ok=QInputDialog.getInt(self,"Sản xuất video","Số giây mỗi trang",4,1,60)
-            if not ok:return
         try:
             scale=1
             if kind in ("png","cbz","page"):
@@ -1100,6 +1146,10 @@ class ComicPage(QWidget):
         except Exception as e:self.info(e)
 
     def write_export(self,kind,dest,seconds=4,scale=1):
+        if kind=="mp4":
+            from comic_production import prepare,export_timeline
+            if not self.save():raise OSError("Lưu dự án thất bại.")
+            return export_timeline(prepare(self)[1],dest)
         pages=self.data["pages"]
         if kind=="txt":
             dest.write_text("\n\n".join(f'Trang {n}\n'+"\n".join(r["original"]+" → "+r["translated"] for r in p["regions"]) for n,p in enumerate(pages,1)),encoding="utf8")
@@ -1116,9 +1166,6 @@ class ComicPage(QWidget):
             if kind=="cbz":
                 with zipfile.ZipFile(dest,"w") as archive:
                     for f in sorted(Path(tmp).glob("*.png")):archive.write(f,f.name)
-            if kind=="mp4":
-                subprocess.run([str(self.exe.parent/"HongguoBridge/ffmpeg.exe"),"-v","error","-nostdin","-y","-framerate",f"1/{seconds}","-i",str(Path(tmp)/"%04d.png"),"-vf","scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=24","-pix_fmt","yuv420p","-c:v","libx264","-preset","veryfast",str(dest)],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
-
     def import_chapter(self,folder):
         if self.busy:return self.info("Đang xử lý dự án khác.")
         data=lib.record(folder)

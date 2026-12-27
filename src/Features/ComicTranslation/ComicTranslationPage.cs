@@ -84,8 +84,7 @@ internal static class ComicTranslationPage {
                 string m2m=Path.Combine(modelRoot,ResourcePackage.M2m100.Folder);
                 result.translated=settings.Translate(result.original,result.language,target,()=>{
                     if(!ResourcePackage.M2m100.Ready(m2m))return null;
-                    return new AiTranslationRoute{Name="M2M100",Translate=(texts,language,name,token)=>
-                        serializer.Deserialize<string[]>(run(new{phase="translate",runtime,m2m,texts,source=result.language,target}))};
+                    return new AiTranslationRoute{id="m2m100",Name="M2M100",source=result.language,runtime=runtime,directory=m2m};
                 },log);
                 run(new{phase="render",runtime,clean=stagedClean,output=stagedOutput,target,
                     result.regions,result.translated,fontSize=settings.FontSize});

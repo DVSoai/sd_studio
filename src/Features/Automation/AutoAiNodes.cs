@@ -6,9 +6,6 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 internal sealed class AutoAiOptions {
-    public string Source {get;set;}
-    public string Target {get;set;}
-    static string Or(string value,string fallback){return string.IsNullOrWhiteSpace(value)?fallback:value.Trim();}
     internal static string ModelDirectory() {
         string explicitPath=Environment.GetEnvironmentVariable("RINACHI_M2M100_DIR");
         if(!string.IsNullOrWhiteSpace(explicitPath))return HasModel(explicitPath)?Path.GetFullPath(explicitPath):null;
@@ -32,17 +29,5 @@ internal sealed class AutoAiOptions {
         return File.Exists(Path.Combine(path,"config.json"))&&File.Exists(Path.Combine(path,"sentencepiece.bpe.model"))&&
             File.Exists(Path.Combine(path,"vocab.json"))&&new[]{"pytorch_model.bin","model.safetensors","pytorch_model.bin.index.json","model.safetensors.index.json"}
             .Any(name=>File.Exists(Path.Combine(path,name)));
-    }
-    internal string[] Translate(string[] rows,CancellationToken cancel) {
-        if(Source==Target)return rows;
-        string directory=ModelDirectory();
-        if(directory==null)throw new InvalidOperationException("Không tìm thấy bộ M2M100 đã cài.");
-        string python=Or(Environment.GetEnvironmentVariable("RINACHI_M2M100_PYTHON"),SpeechProcess.StudioPython);
-        var json=new JavaScriptSerializer{MaxJsonLength=int.MaxValue};
-        var translated=json.Deserialize<string[]>(SpeechProcess.Execute(python,
-            new[]{"-B","-X","utf8",Path.Combine(SpeechProcess.ProjectRoot,"editor","local_translation.py")},cancel,null,
-            json.Serialize(new{texts=rows,directory=directory,source=Source,target=Target})));
-        if(translated==null||translated.Length!=rows.Length)throw new IOException("Số đoạn dịch không khớp đầu vào.");
-        return translated;
     }
 }

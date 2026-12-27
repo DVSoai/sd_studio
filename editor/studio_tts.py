@@ -200,6 +200,23 @@ def synthesize(config):
     target = Path(config["target"])
     voice = config["voice"]
     engine = config["engine"]
+    if engine == "windows":
+        from win32com.client import Dispatch
+        speaker = Dispatch("SAPI.SpVoice")
+        if voice:
+            match = next((v for v in speaker.GetVoices() if v.GetDescription()==voice),None)
+            if match is None:
+                raise ValueError("Không tìm thấy giọng Windows đã chọn.")
+            speaker.Voice = match
+        stream = Dispatch("SAPI.SpFileStream")
+        stream.Open(str(target),3,False)
+        try:
+            speaker.AudioOutputStream = stream
+            speaker.Rate = int(config.get("windowsRate",0))
+            speaker.Speak(body,16)
+        finally:
+            stream.Close()
+        return
     if engine == "edge":
         try:
             import edge_tts
@@ -243,7 +260,10 @@ def synthesize(config):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--edge-voices"]:
+        if sys.argv[1:] == ["--capcut-voices"]:
+            from review_providers import capcut_voices
+            print(json.dumps(capcut_voices(sys.stdin.read(),True)))
+        elif sys.argv[1:] == ["--edge-voices"]:
             print(json.dumps(edge_voices(), ensure_ascii=False))
         else:
             synthesize(json.loads(sys.stdin.read().lstrip("\ufeff")))

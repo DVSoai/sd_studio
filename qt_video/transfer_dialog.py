@@ -1,5 +1,6 @@
 """Qt feedback for a single series download selection."""
 from pathlib import Path
+from PySide6.QtWidgets import QApplication
 import time
 import sys
 import re
@@ -434,13 +435,13 @@ def show_result(parent, icon, style, title, done, failed, errors, warnings, stop
     footer.addWidget(more)
     library = QPushButton(icon("toolbar-video-library"),"Xem kho video",objectName="primary")
     def view():
-        if "--workspace" in sys.argv:
+        if "--workspace" in sys.argv or hasattr(QApplication.instance(),"desktop_command"):
             from studio_workspace import send
             send("Kho")
         else:
             if folder: QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
         dialog.accept()
-    library.setEnabled(bool(folder) or "--workspace" in sys.argv)
+    library.setEnabled(bool(folder) or "--workspace" in sys.argv or hasattr(QApplication.instance(),"desktop_command"))
     more.setIconSize(QSize(18,18))
     library.setIconSize(QSize(20,20))
     more.setFixedSize(94,40)

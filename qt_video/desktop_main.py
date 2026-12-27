@@ -1,0 +1,416 @@
+"""SD Studio desktop. Qt owns the main window and navigation."""
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+from threading import Thread
+from queue import SimpleQueue
+import sys
+
+FROZEN = getattr(sys, "frozen", False)
+RELEASE = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parents[1]/"bin"/"Release"
+SERVICE = RELEASE/"SDStudio.Services.exe"
+if not FROZEN:
+    sys.path.insert(0,str(RELEASE.parents[1]/"editor"))
+
+
+def cli(args):
+    # A windowed PyInstaller executable has no Python stdio even when the
+    # calling process redirected handles. Forward those pipes to the service.
+    options = {}
+    if sys.platform == "win32":
+        import _winapi
+        import msvcrt
+        for name, number, flags in (("stdin", -10, os.O_RDONLY), ("stdout", -11, os.O_WRONLY),
+                                    ("stderr", -12, os.O_WRONLY)):
+            handle = _winapi.GetStdHandle(number)
+            if handle not in (None, 0, -1):
+                options[name] = msvcrt.open_osfhandle(handle, flags | os.O_BINARY)
+    if args[0] in ("--auto","--trim","--test-video-project"):
+        try:
+            from project import Project,export_mp4
+            from decimal import Decimal
+            src=Path(args[1]).resolve()
+            dest=Path(args[2]).resolve()
+            if args[0]=="--auto":
+                root=RELEASE.parents[1]
+                return subprocess.call(["python.exe","-B","-X","utf8",str(root/"editor/auto_worker.py"),str(src),str(dest)],
+                                       env=dict(os.environ,RINACHI_CLONE_EXE=str(RELEASE/"SD Studio.exe")),
+                                       creationflags=subprocess.CREATE_NO_WINDOW,**options)
+            if args[0]=="--test-video-project":
+                path=dest/"Du-an-mau.rncclone"
+                if path.exists():raise FileExistsError(path)
+                Project("Dự án mẫu",src,True,120,720).save(path)
+                export_mp4(Project.load(path),dest/"Du-an-mau.mp4")
+            else:
+                start,end=(round(Decimal(value)*1000) for value in args[3:])
+                export_mp4(Project(src.stem,src,True,start,end),dest)
+            return 0
+        except Exception as exc:
+            if "stderr" in options:os.write(options["stderr"],str(exc).encode())
+            return 1
+    if args[0] in ("--timeline-review-write","--timeline-dub-translate"):
+        try:
+            from edit_ai import run
+            response=run(RELEASE,args)
+            if response is not None:
+                with os.fdopen(options["stdout"],"wb") as stream:
+                    stream.write(json.dumps(response,ensure_ascii=False).encode())
+            return 0
+        except Exception as exc:
+            if "stderr" in options:os.write(options["stderr"],str(exc).encode())
+            return 1
+    if args[0] in ("--comic-translate","--manga","--manga-ocr","--manga-page"):
+        from comic_engine import manga_cli
+        try:
+            manga_cli(args,RELEASE)
+            return 0
+        except Exception as exc:
+            if "stderr" in options:
+                os.write(options["stderr"],str(exc).encode())
+            return 1
+    if args[0]=="--qt-video-query":
+        from video_worker import execute
+        return execute(RELEASE,Path(args[1]),Path(args[2]))
+    if args[0] in ("--test-subtitle-editor","--tts-export-check","--stt-srt","--subtitle-translate","--timeline-voices","--timeline-speak"):
+        try:
+            from speech_jobs import speech_cli
+            result=speech_cli(RELEASE,args)
+            if result is not None and "stdout" in options:
+                os.write(options["stdout"],json.dumps(result,ensure_ascii=False).encode())
+            return 0
+        except Exception as exc:
+            if "stderr" in options:
+                os.write(options["stderr"],str(exc).encode())
+            return 1
+    if args in (["--ai-inference"],["--translate-batch"]):
+        from ai_api import Provider
+        from profile_store import Profile
+        try:
+            with os.fdopen(options["stdin"],"rb") as pipe:
+                query=json.load(pipe)
+            profile=Profile(RELEASE.parent.parent)
+            if args[0]=="--translate-batch":
+                from translation_engine import translate, comic, dubbing
+                run=dubbing if "available" in query else comic if query.get("glossary") is not None else translate
+                answer=json.dumps(run(profile,query,RELEASE),ensure_ascii=False)
+            elif query["provider"] in ("gemini-web","chatgpt-web"):
+                from web_sessions import reply
+                answer=reply(profile,query["provider"],[query["prompt"]],RELEASE)[0]
+            else:
+                source=Provider(profile,query["provider"])
+                if not source.ready:
+                    raise ValueError("Kiểm tra lại model và khóa API.")
+                answer=source.call(query["prompt"])
+            with os.fdopen(options["stdout"],"wb") as pipe:
+                pipe.write(answer.encode())
+            return 0
+        except Exception as exc:
+            if "stderr" in options:
+                msg=str(exc) if type(exc) is ValueError else "Không nhận được phản hồi từ nguồn AI."
+                os.write(options["stderr"],msg.encode())
+            return 1
+    if len(args)==2 and args[0]=="--test-mcp":
+        from mcp_tools import Client
+        try:
+            client=Client(args[1]).connect()
+            if "echo" not in client.tools:
+                return 2
+            value="Rinachi MCP probe"
+            return 0 if value in json.dumps(client.call("echo",{"text":value})) else 3
+        except Exception:
+            return 4
+    if args[0] in ("--install-whisper-base","--task-resources"):
+        from model_store import resource_cli
+        return resource_cli(RELEASE.parent.parent, args, options.get("stdout"))
+    return subprocess.call([str(SERVICE), *args], **options)
+
+
+if FROZEN and sys.platform == "win32":
+    import ctypes
+    # Avoid passing the frozen interpreter's DLL search directory to workers.
+    if len(sys.argv)>1 and sys.argv[1] != "--open-project":
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] != "--open-project":
+    sys.exit(cli(sys.argv[1:]))
+
+from PySide6.QtCore import Qt, QEvent, QTimer, Signal
+from PySide6.QtGui import QIcon, QCursor
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from video_page import VideoPage, ACTION_DIR
+from studio_workspace import Workspace
+from profile_store import Profile
+from model_store import Models
+from ai_agent import Agent
+from ai_api import PROVIDERS, Provider, order
+
+
+class Desktop(Workspace):
+    packet = Signal(object)
+    exited = Signal(int)
+    speech_packet = Signal(object)
+
+    def __init__(self, project=None):
+        super().__init__(VideoPage(RELEASE/"SD Studio.exe"), ACTION_DIR, RELEASE/"SD Studio.exe")
+        self.setWindowTitle("SD Studio")
+        self.setWindowFlag(Qt.FramelessWindowHint)
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        self.setMinimumSize(min(1060,area.width()), min(690,area.height()))
+        self.resize(min(1390, area.width()), min(800, area.height()))
+        self.move(area.center() - self.rect().center())
+        self.winId()
+        self.host_window = self.windowHandle()
+        self.video.host_window = self.host_window
+        self.editor_panel = QWidget()
+        self.editor_panel.setObjectName("editorPanel")
+        self.stack.addWidget(self.editor_panel)
+
+        self.profile = Profile(RELEASE.parent.parent)
+        try:
+            self.profile.migrate_translation()
+        except (OSError,ValueError) as exc:
+            QMessageBox.warning(self,"Cập nhật thiết lập dịch",str(exc))
+        from web_sessions import WebChecks
+        self.web_checks = WebChecks(self.profile,self.packet.emit)
+        self.models = Models(RELEASE.parent.parent, self.profile, self.packet.emit)
+        from speech_jobs import SpeechJobs
+        self.speech_packet.connect(self.apply_state,Qt.QueuedConnection)
+        self.speech_jobs = SpeechJobs(RELEASE.parent.parent,self.profile,self.speech_packet.emit)
+        self.agent = Agent(self)
+        self.view = {}
+        self.pending = []
+        self.project = project
+        self.stopping = self.ended = False
+        self.packet.connect(self.apply_state)
+        self.exited.connect(self.finished)
+        self.outbox = SimpleQueue()
+        from edit_session import EditSession
+        self.edit_session=EditSession(self,RELEASE/"SD Studio.exe")
+        self.editor_panel.installEventFilter(self)
+        QApplication.instance().desktop_command = self.dispatch
+        self.stack.setCurrentWidget(self.projects)
+        self.nav["Edit Video"].setChecked(True)
+        try:
+            self.service = subprocess.Popen(
+                [str(SERVICE), "--desktop-service", str(int(self.editor_panel.winId()))],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError:
+            QTimer.singleShot(0, lambda: self.finished(-1))
+            return
+        Thread(target=self.receive, daemon=True).start()
+        Thread(target=self.transmit, daemon=True).start()
+
+    def transmit(self):
+        try:
+            with self.service.stdin as stream:
+                while (command := self.outbox.get()) is not None:
+                    stream.write(("ui " + command + "\n").encode("utf8"))
+                    stream.flush()
+        except OSError:
+            pass
+
+    def receive(self):
+        with self.service.stdout as stream:
+            for line in stream:
+                if line.startswith(b"state "):
+                    self.packet.emit(json.loads(base64.b64decode(line[6:])))
+        self.outbox.put(None)
+        self.exited.emit(self.service.wait())
+
+
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "editor_panel", None) and event.type() in (QEvent.Resize, QEvent.Show):
+            self.viewport()
+        return super().eventFilter(obj, event)
+
+    def viewport(self):
+        self.edit_session.viewport()
+
+    def write(self, command):
+        if not self.view:
+            self.pending.append(command)
+        elif not self.ended:
+            self.outbox.put(command)
+
+    def dispatch(self, command):
+        if command=="refresh":
+            self.edit_session.refresh()
+            return
+        if command.startswith(("open ","new ")):
+            try:
+                action,encoded=command.split(" ",1)
+                self.edit_session.open(Path(base64.b64decode(encoded,validate=True).decode()),action=="new")
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                QMessageBox.warning(self,"Edit Video",str(exc))
+            return
+        if command.startswith(("speech ","recognize ","caption ")):
+            self.speech_jobs.command(command)
+            return
+        if command in ("Kho","Kho video","Kho âm thanh","Kho ảnh","Kho phụ đề"):
+            from video_library import Library
+            kind={"Kho âm thanh":1,"Kho ảnh":2,"Kho phụ đề":3}.get(command,0)
+            self.library_dialog=Library(self,RELEASE,kind)
+            self.library_dialog.open()
+        elif command=="AI MCP":
+            self.agent.command("open")
+        elif command.startswith("chat "):
+            self.agent.command(command[5:])
+        elif command.startswith("settings-web "):
+            self.web_checks.command(command)
+        elif command.startswith("settings-probe "):
+            self.agent.test(command.split(" ",1)[1])
+        elif command.startswith("settings-save "):
+            try:
+                changes = json.loads(base64.b64decode(command.split(" ",1)[1], validate=True))
+                self.profile.save(changes)
+                self.speech_jobs.reload(changes)
+            except (ValueError, OSError, TypeError) as exc:
+                self.packet.emit({"settingsError": str(exc)})
+                return
+            self.write("settings-applied " + ",".join(changes))
+        elif command in ("settings-resources", "settings-comic-resources"):
+            self.open_resources(1 if command == "settings-comic-resources" else -1)
+        elif command.startswith("resources "):
+            self.models.request(command[10:])
+        elif command == "close":
+            self.close()
+        elif command == "maximize":
+            self.showNormal() if self.isMaximized() else self.showMaximized()
+        elif command == "minimize":
+            self.showMinimized()
+        elif command == "drag":
+            self.windowHandle().startSystemMove()
+        elif command == "fold":
+            return
+        elif command == "Kho manga" or (command in self.nav and self.nav[command].isCheckable()):
+            if not self.view:
+                self.pending.append(command)
+                return
+            if command not in ("Auto","Edit Video"):self.write("nav " + command)
+            self.navigate(command)
+        else:
+            self.write(command)
+
+    def navigate(self, name):
+        self.view.update(editor=self.edit_session.proc is not None,
+                         projectPath=str(self.edit_session.path) if self.edit_session.path else None)
+        self.view["page"] = name
+        self.view["maximized"] = self.isMaximized()
+        self.show_page(self.view)
+        if name == "Edit Video" and self.editor:
+            self.stack.setCurrentWidget(self.editor_panel)
+        self.viewport()
+
+    def nativeEvent(self, event_type, message):
+        # Windows resize borders for the frameless workspace.
+        if sys.platform == "win32" and not self.isMaximized():
+            from ctypes.wintypes import MSG
+            msg = MSG.from_address(int(message))
+            if msg.message == 0x84:  # WM_NCHITTEST
+                pos = self.mapFromGlobal(QCursor.pos())
+                x = -1 if pos.x() < 5 else 1 if pos.x() >= self.width()-5 else 0
+                y = -1 if pos.y() < 5 else 1 if pos.y() >= self.height()-5 else 0
+                if x or y:
+                    return True, ((13,12,14),(10,1,11),(16,15,17))[y+1][x+1]
+        return super().nativeEvent(event_type, message)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "zoom"):
+            self.zoom.setIcon(self.icon("window/restore" if self.isMaximized() else "window/maximize", "#85e3cc"))
+
+    def apply_state(self, data):
+        if "openVideoProject" in data:
+            self.projects.file_command("open",data["openVideoProject"])
+            return
+        if "assistantResult" in data:
+            self.agent.task_result(data["assistantResult"])
+            return
+        if "engineDefaults" in data:
+            try:
+                self.speech_jobs.defaults(data)
+                data["providers"]=[Provider(self.profile,k).metadata() for k in PROVIDERS]
+                data["engineDefaults"]["ai-online-order"]=",".join(order(self.profile)) or "off"
+                data["engineDefaults"]["ai-local-order"]=",".join(order(self.profile,True))
+                self.profile.prepare(data)
+            except (ValueError, OSError) as exc:
+                data = {"settingsError": str(exc)}
+        if "page" in data:
+            first = not self.view
+            data["mangaRoot"]=str(self.profile.manga_folder())
+            self.view = data
+            self.navigate(data["page"])
+            if first:
+                self.edit_session.refresh()
+                if self.project:
+                    self.projects.file_command("open", self.project)
+                pending, self.pending = self.pending, []
+                for command in pending:
+                    self.dispatch(command)
+        else:
+            if "settingsSaved" in data and self.view:
+                self.agent.refresh()
+                self.view["assistant"] = data["settingsAssistant"]
+                self.view["mangaRoot"] = data["settingsManga"] = str(self.profile.manga_folder())
+            if data.get("closeCancelled"):
+                self.stopping = False
+            self.receive_state(data)
+
+    def finished(self, code):
+        if self.ended:
+            return
+        self.ended = True
+        if not self.stopping or code:
+            QMessageBox.critical(self, "SD Studio", "Dịch vụ SD Studio đã dừng. Hãy kiểm tra SDStudio.Services.exe.")
+            if self.view:
+                return
+        self.close()
+
+    def closeEvent(self, event):
+        if self.edit_session.proc:
+            event.ignore()
+            self.edit_session.close_editor()
+            return
+        if self.comic.production and not self.comic.end_video():
+            event.ignore()
+            return
+        if self.speech_jobs.cancel():
+            event.ignore()
+            QTimer.singleShot(150,self.close)
+            return
+        if not self.ended:
+            event.ignore()
+            if not self.stopping:
+                self.agent.invalidate()
+                self.stopping = True
+                self.write("close")
+            return
+        if self.models.thread and self.models.thread.is_alive():
+            self.models.stop.set()
+            event.ignore()
+            QTimer.singleShot(100, self.close)
+            return
+        super().closeEvent(event)
+        QApplication.quit()
+
+
+def main():
+    app = QApplication(sys.argv)
+    if FROZEN and sys.platform == "win32":
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+    app.setApplicationName("SD Studio")
+    app.setWindowIcon(QIcon(str(RELEASE/"app-icon.ico")))
+    app.setQuitOnLastWindowClosed(False)
+    project = str(Path(sys.argv[2]).resolve()) if len(sys.argv) == 3 else None
+    window = Desktop(project)
+    window.showMaximized()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -9,6 +9,9 @@ from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 HOME="https://gemini.google.com/app"
+EDITOR="""(()=>{const boxes=[...document.querySelectorAll('[contenteditable=true]')]
+ .filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden'&&!n.closest('model-response,[role=dialog]'));
+ return boxes.find(n=>n.matches('.ql-editor'))||(boxes.length===1?boxes[0]:null)})()"""
 STATE=r"""(()=>{
  if(location.origin!=='https://gemini.google.com')return {state:'wait'};
  const visible=n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
@@ -19,20 +22,28 @@ STATE=r"""(()=>{
  if(/verify you are human|security check|xác minh bạn là người/i.test(error))return {state:'verify'};
  const busy=!!find('button.stop-button,button[aria-label="Stop response"],button[aria-label="Dừng câu trả lời"]');
  const replies=document.querySelectorAll('model-response .markdown,model-response .response-content,.response-container message-content,.response-container .markdown');
- const reply=replies.length?replies[replies.length-1].innerText.trim():'';
+ let reply=replies.length?replies[replies.length-1].innerText.trim():'';
+ if(!reply){
+   const copy=find('article section button[aria-label="Copy response"],article section button[aria-label="Sao chép câu trả lời"]');
+   const section=copy?.closest('section');
+   if(section && !section.querySelector('[contenteditable=true]')){
+     const body=section.firstElementChild;
+     if(body && !body.contains(copy))reply=body.innerText.trim();
+   }
+ }
  if(/quota (exceeded|exhausted)|rate limit|usage limit|daily limit|hết hạn mức/i.test(error))return {state:'quota'};
  if(busy)return {state:'wait'};
  if(reply)return {state:'answer',reply};
  if(/maximum length.{0,40}(conversation|chat)|(conversation|chat|cuộc trò chuyện|hội thoại).{0,45}(full|too long|length limit|đã đầy|quá dài)/i.test(error))return {state:'full'};
  if(/reached.{0,50}limit|đã đạt.{0,40}giới hạn/i.test(error))return {state:'quota'};
  if(/session (has |is )?expired|phiên.{0,25}hết hạn/i.test(error))return {state:'expired'};
- return {state:find('.ql-editor[contenteditable=true]')?'ready':'wait'};
-})()"""
+ return {state:__EDITOR__?'ready':'wait'};
+})()""".replace("__EDITOR__",EDITOR)
 INSERT="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
-const n=document.querySelector('.ql-editor[contenteditable=true]');if(!n||n.innerText.trim())return false;
-n.focus();return document.activeElement===n&&document.execCommand('insertText',false,%s)})()"""
+const n=__EDITOR__;if(!n||n.innerText.trim())return false;
+n.focus();return document.activeElement===n&&document.execCommand('insertText',false,%s)})()""".replace("__EDITOR__",EDITOR)
 SEND="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
-const b=document.querySelector('button.send-button,button[aria-label="Send message"]');
+const b=document.querySelector('button.send-button,button[aria-label="Send message"],button[aria-label="Send"],button[aria-label="Gửi"]');
 if(!b||b.disabled||!b.getClientRects().length)return false;b.click();return true})()"""
 
 class Page(QWebEnginePage):

@@ -1,13 +1,15 @@
 # SD Studio
 
-**Chuẩn đối chiếu UI và logic từ nay là Rinachi 1.0.0.210.**
+**Chuẩn đối chiếu hiện tại là Rinachi 1.0.0.216.**
+
+Giai đoạn 1 dùng Python/PySide6 cho EXE chính, cửa sổ và điều hướng. Mở `bin/Release/SD Studio.exe`. Giữ `SDStudioRuntime` và `SDStudio.Services.exe` cạnh EXE. Dịch vụ .NET còn xử lý dữ liệu và các hộp thoại cũ. Xem [kiến trúc và kiểm thử](DESKTOP-QT.md).
 
 Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
 
 ## Dịch truyện Qt · DESIRES
 
 - Giao diện chính và đường vào từ Kho manga dùng qt_video/comic_page.py. Dự án .rcomic của SD Studio cần thư mục .assets cạnh tệp. Định dạng riêng, chưa đọc dự án của Rinachi. Có thể chuyển dự án .rcomicclone cũ có danh sách .pages.json.
-- Chạy build.ps1 trước qt_video/build_runtime.ps1. RapidOCR chạy ngoài tiến trình bằng Python 3.14 trên máy này, gói riêng ở bin/Release/ComicOCR. Windows OCR có thể chọn trong Nguồn dịch. Google Dịch nhận văn bản qua mạng khi người dùng xác nhận dịch.
+- Chạy build.ps1 để dựng bản Release. RapidOCR chạy ngoài tiến trình bằng Python 3.14 trên máy này, gói riêng ở bin/Release/ComicOCR. Windows OCR có thể chọn trong Nguồn dịch. Google Dịch nhận văn bản qua mạng khi người dùng xác nhận dịch.
 - Thử trực tuyến bằng python qt_video/test_comic_live.py với tham số là thư mục 24 ảnh DESIRES. Bài thử gửi chữ tới Google Dịch. Đã kiểm tra 24/24 trang, trang 23 trống, mở lại sau lưu và giải mã ảnh CBZ. Bản mẫu trong %LOCALAPPDATA%/SD Studio/StoryTranslation/Projects đã chỉnh thủ công một số câu và giữ hiệu ứng âm thanh gốc.
 - Đã cài tài nguyên của Rinachi 210 và chạy đủ 24 trang DESIRES trên cả hai ứng dụng. So sánh cục bộ tại bin/DESIRES-compare/index.html. Bản tự động SD trong bin/manga-frame-g6xwhw21, bản hiệu đính xuất 2× tại bin/DESIRES-HQ.cbz. Không xóa thư mục thử này hoặc dự án Rinachi khi còn dùng bảng so sánh.
 - Qt dùng Timeline ba hàng. Lớp cọ, nền sạch và bản .autosave nằm cạnh dự án hoặc trong .assets. Kiểm tra bằng python qt_video/test_comic_brush.py và python qt_video/test_comic_layers.py. Mặc định dùng OpenCV. LaMa cần runtime và models/inpainting trong %LOCALAPPDATA%/{SD Studio hoặc Rinachi Studio}/StoryTranslation/Manga. SD đọc trực tiếp bộ đã cài ở máy này. Không đóng gói bộ LaMa với EXE.
@@ -65,7 +67,7 @@ Mở `bin/Release/SD Studio.exe` → Tải video → BiliBili. Mục Tất cả 
 - Kênh công khai có thể gặp HTTP 412. Thử space.bilibili.com/2 đọc được 16 video trên SD Studio, Rinachi không lấy được danh sách trong lần thử. Chưa xác nhận mọi link rút gọn, bộ nhiều phần hoặc kênh bị giới hạn. Sáu biểu tượng thể loại được vẽ lại trong thư mục assets/studio/desktop/assets/icons.
 - BiliBili đã quét BV13gU6zzE7K thành 2 phần 01:45 và 01:30. Douyin thử Ẩm thực trong 17 chủ đề, lần cuối qua Qt hiện 12 video (bin/dyfoodqt6.log, bin/dy-qt-edf1epq1/food.png). Một số lần trước nguồn trả rỗng khi truy cập công khai.
 - TV có thêm Supervideo khi Dropload không trả danh sách phát phù hợp. Bluey S01E01 có hai tuyến công khai. Đã thử cả hai, đối chiếu SHA-256 trùng nhau tại bin/bi-drop và bin/bi-super. Các phim thiếu IMDb vẫn báo lỗi như bản 210.
-- Chạy build.ps1 và qt_video/build_runtime.ps1 để cập nhật cả EXE chính lẫn Qt. Giữ cấu trúc thư mục tools và bin/Release.
+- Chạy build.ps1 để cập nhật dịch vụ và EXE Qt. Giữ cấu trúc thư mục tools và bin/Release.
 
 ## Bàn giao Douyin và Phim truyền hình · 23/12/2026
 
@@ -82,7 +84,6 @@ Cần .NET Framework 4.8, Windows PowerShell và Python. Chạy từ thư mục 
 ```powershell
 python -m pip install -r editor/requirements.txt pyinstaller
 .\build.ps1 -Configuration Release
-.\qt_video\build_runtime.ps1 -Configuration Release
 python -B qt_video/test_download_flow.py
 ```
 
@@ -100,7 +101,7 @@ Mốc bàn giao ngày 23/12/2026 là Phim truyền hình. Mở `bin/Release/SD S
 
 ## Anime trong Tải video Qt
 
-Đã triển khai Anime. Mở `bin/Release/SD Studio.exe` và chọn Tải video → Anime. Sau khi sửa Qt, chạy cả `./build.ps1` và `./qt_video/build_runtime.ps1`.
+Đã triển khai Anime. Mở `bin/Release/SD Studio.exe` và chọn Tải video → Anime. Sau khi sửa Qt, chạy `./build.ps1`.
 
 - Danh mục, tìm kiếm và danh sách tập lấy từ HiAnime. Trong bản 210, Anime có lựa chọn Sub/Dub, các bộ lọc chủ đề và thể loại bị vô hiệu hóa. Đã đối chiếu tìm kiếm One Piece và số tập. Hai trang đầu bên SD có 32 mã phim khác nhau.
 - Khi tải, ứng dụng dùng Microsoft Edge với hồ sơ tạm để đọc danh sách phát công khai của ZokoAnime. Cần cài Edge. Lần build đầu cần npm để cài playwright-core theo tools/Anime/package-lock.json. Không cam kết mọi tập đều có cả hai phiên bản. Không tải tệp phụ đề riêng.
@@ -128,3 +129,7 @@ Mốc bàn giao ngày 23/12/2026 là Phim truyền hình. Mở `bin/Release/SD S
 - Thêm hàng đợi chỉ lưu lựa chọn. Khi chạy hàng đợi, QueueDialog thu kết quả từng đợt rồi đọc lại các nhóm chưa hoàn tất và mở bảng tổng kết. Thử lại chỉ xử lý các đường dẫn lỗi đã chọn.
 - Đối chiếu Rinachi 1.0.0.210 bằng CPython 3.12. Khớp toàn bộ progress_dialog, result_dialog, transfer_metrics, shared_queue và 30 hàm ở 6 mô-đun khác. Xem [báo cáo](file:///C:/Users/MarshalDev/Documents/Codex/2026-12-08/a/progress210/DOI-CHIEU.md). Mạn kịch tải liên kết công khai tuần tự, kết thúc bằng thông báo và nhật ký. Đã build Qt và thử tải thật 2 tập Hongguo, xem bin/test-210-hg.log.
 - Kiểm tra bản Release bằng `python qt_video/test_transfer_feedback.py`, `python qt_video/test_download_flow.py` và `python qt_video/test_queue_groups.py`. Kiểm thử mạng `python qt_video/test_hongguo_qt_live.py` hoặc thêm `--huolong` để tải hai tập thật trong thư mục riêng, giữ tập 3 ở trạng thái chờ.
+
+### Giai đoạn 4
+
+TTS, STT và Phụ đề chạy trong Python Qt. Xem DESKTOP-QT.md để biết phạm vi kiểm thử. Windows SAPI cần pywin32 trong Python chạy editor/studio_tts.py. Cài editor/requirements.txt và đặt FFmpeg trên PATH. Các bộ nhận dạng, giọng cục bộ và dữ liệu hồ sơ vẫn nằm ngoài Git.
