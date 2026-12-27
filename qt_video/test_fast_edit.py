@@ -220,6 +220,21 @@ class FastProjectTest(unittest.TestCase):
         self.assertEqual(narration_windows([(0,"a"),(260000,"b")],390000),
                          [(0,130000,0,1),(260000,390000,1,2)])
 
+    def test_detailed_review_windows(self):
+        from timeline_review import narration_windows
+        plan=narration_windows([(i*102708+100,"sample") for i in range(11)],1129790,detailed=True)
+        self.assertEqual(len(plan),11)
+        self.assertEqual(plan[0],(0,102708,0,1))
+        self.assertEqual(plan[-1][1],1129790)
+
+    def test_web_dialogue_ids(self):
+        from translation_engine import parse, prompt
+        text=prompt({"id":"gemini-web"},["a","a"],"vi","Vietnamese")
+        self.assertIn("L001|a\nL002|a",text)
+        self.assertEqual(parse("L001|Xin chào\nL002|Xin chào",2),["Xin chào"]*2)
+        for broken in ("JSON","L001|a","L001|a\nL001|b","L001|a\nL002|"):
+            with self.assertRaises(ValueError):parse(broken,2)
+
     def test_stage_identity(self):
         from fast_artifacts import fingerprint
         x=dict(source=str(self.p),options=dict(mode="review",rate=100,filter="sepia"))

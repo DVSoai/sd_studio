@@ -183,7 +183,7 @@ def configured_narration(lines, options, budget):
         if options.review_mode=="summary":
             direction=f"Tóm tắt bằng {round(budget*.67)} đến {budget} tiếng Việt, chỉ giữ bước ngoặt và hệ quả."
         else:
-            direction=f"Kể lại đầy đủ, theo thứ tự diễn biến, cố gắng đạt {round(budget*.7)} đến {budget} tiếng Việt khi đủ dữ kiện."
+            direction=f"Kể lại đầy đủ, theo thứ tự diễn biến, cố gắng đạt {round(budget*.9)} đến {budget} tiếng Việt khi đủ dữ kiện."
         prompt=(direction+" Đếm theo khoảng trắng. Đi thẳng vào câu chuyện, không giới thiệu đoạn phim hoặc phân tích lời thoại. "
                 "Tôn trọng cách viết tên nhân vật trong ghi chú. Không thêm tình tiết, nhắc tài khoản hoặc hướng dẫn người dùng. "
                 "Chỉ trả về lời kể.\n"+prompt)
@@ -313,8 +313,8 @@ def write_review(lines,options,budget,part_done=None,windows=None):
         if windows and options.voice_language.lower().startswith("vi"):
             # Long films need a per-scene budget, not a fixed total for the entire film.
             seconds=(windows[i][1]-windows[i][0])/1000
-            pace=(observed or (.0046 if options.engine=="capcut" else .0034))*1000
-            coverage=(.27 if summary else .81)*options.review_density/100
+            pace=(observed or (.0046 if options.engine in ("capcut","capcut-web","capcut-direct") else .0034))*1000
+            coverage=(.27 if summary else 1.0)*options.review_density/100
             coverage*=dict(brief=.8,detail=1.08).get(options.pace,1)
             limit=max(12,min(580,round(seconds*pace*coverage*options.voice_speed/100)))
             opts=replace(opts,context=f"Aim for {round(limit*.85)} to {limit} Vietnamese words if supported by the scene. No invented details, filler, or repetition. "+opts.context)
@@ -395,10 +395,11 @@ def _save_global_pace(options,rate):
         settings.sync()
 
 
-def narration_windows(lines, span):
+def narration_windows(lines, span, *, detailed=False):
     from bisect import bisect_left
     # Split by source timestamps, not number of captions. Keep gaps with no speech.
-    count=max(1,(span+129999)//130000)
+    window_ms=110000 if detailed else 130000
+    count=max(1,(span+window_ms-1)//window_ms)
     edges=[round(i*span/count) for i in range(count+1)]
     times=[t for t,_ in lines]
     indices=[bisect_left(times,t) for t in edges]
@@ -433,7 +434,7 @@ def prepare_review(clips, options, timeline_end, progress,part_done=None):
         budget=max(4,round(budget*.6))
     windows=None
     if part_done and options.configured_pacing and options.writer_provider!="extract" and span>130000:
-        windows=narration_windows([(t-start,x) for t,x in lines],span)
+        windows=narration_windows([(t-start,x) for t,x in lines],span,detailed=options.review_mode=="detailed")
     words=sanitize_spoken_text(write_review(lines,options,budget,part_done,windows))
     if not words.strip():
         raise ValueError("Không tạo được lời dẫn từ nguồn đã chọn.")
@@ -493,17 +494,23 @@ def render_review_passages(script, options, workspace, output,part_done=None):
         raise ValueError("Không có lời dẫn để tạo âm thanh.")
     from review_guard import validate_script
     validate_script(script,options.voice_language if options.writer_provider!="extract" else "")
+    continuous=bool(script.windows and options.review_mode=="detailed" and options.review_density==100)
     pause = options.review_pause
     pcm_paths = []
     for index, text in enumerate(passages):
         take = workspace / f"part-{index}"
         take.mkdir()
         cache=getattr(part_done,"cache",None)
-        pcm=cache("review",index,[text,options.voice_speed,"master-v1"]) if cache else take/"converted.wav"
+        window_ms=script.windows[index][1]-script.windows[index][0] if continuous else None
+        pcm=cache("review",index,[text,options.voice_speed,window_ms,"master-v2"]) if cache else take/"converted.wav"
         if not pcm.is_file():
             speech=render_voice(text,options,take)
             tmp=take/"voice-fitted.wav"
-            fit_review_take(speech,tmp,options.voice_speed/100,pcm=True)
+            tempo=options.voice_speed/100
+            if window_ms:
+                duration=probe(speech)[1]
+                tempo=max(tempo,(duration+pause+60)/max(1,window_ms))
+            fit_review_take(speech,tmp,tempo,pcm=True)
             if part_done:
                 from speech_master import master_pcm
                 with wave.open(str(tmp),"rb") as src:
@@ -531,9 +538,12 @@ def render_review_passages(script, options, workspace, output,part_done=None):
         target.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
         cursor=0
         remaining=frames+gap_frames*(len(pcm_paths)-1)
+        source_windows = list(script.windows or [])
         for index, pcm in enumerate(pcm_paths):
             earliest=cursor+(gap_frames if index else 0)
             desired=script.windows[index][0]*24 if script.windows else earliest
+            if continuous and index and source_windows[index-1][1]==source_windows[index][0]:
+                desired=earliest
             begin=max(earliest,min(desired,script.span*24-remaining))
             gap=begin-cursor
             while gap:

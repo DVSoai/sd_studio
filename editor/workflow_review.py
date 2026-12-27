@@ -38,6 +38,8 @@ def create(request):
     mode, provider = review_defaults() if run["Writer"] == "shared-review" else ("", "")
     context = run["Context"] or (review_profile_notes(run["Style"]) if mode else "")
     timing = review_timing()
+    if request.get("part_done") and run.get("ReviewMode")=="detailed" and not preference("review-pause-ms"):
+        timing["review_pause"]=105
     timing["voice_speed"] = run["Speed"]
     if run.get("Density"):timing["review_density"]=max(25,min(100,int(run["Density"])))
     options = ReviewOptions("subtitle", "", run["Character"],
@@ -87,6 +89,9 @@ def create(request):
             return script.words
     if callable(request.get("on_voice")):request["on_voice"]()
     start, generated = finish_review(script, options, lambda _: None, Path(imported) if imported else None,request.get("part_done"))[0]
+    if steps and script.windows:
+        # Keep the source plan intact for retries and record the measured voice spans separately.
+        (stage/".review-timing.json").write_text(json.dumps(script.windows),"utf8")
     if not steps:checkpoint.unlink(missing_ok=True)
     audio = stage / "Review-phim.wav"
     generated.replace(audio)

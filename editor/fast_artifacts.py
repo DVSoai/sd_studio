@@ -30,8 +30,11 @@ def fingerprint(job):
         st=path.stat()
         return str(path.resolve()),st.st_mtime_ns,st.st_size
     settings={k:c[k] for k in INPUTS if k in c}
+    if c.get("autoOnly") or not (c.get("srt") or source.with_suffix(".srt").is_file()):
+        settings["recognition_revision"]=2
     engine,speaker=speech_source(c)
     settings.update(engine=engine,speaker=speaker)
+    if c.get("mode")=="review":settings["review_pacing_revision"]=3
     prefs=["stt-model","stt-language","tts-reference","tts-use-reference","voice-name","ai-online-order"]
     if c.get("mode")=="voiceover":
         prefs+=["voiceover-cast-presets","voiceover-context","voiceover-glossary","voiceover-speed","voiceover-translation","voiceover-target-language"]

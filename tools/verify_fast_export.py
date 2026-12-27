@@ -46,6 +46,7 @@ def inspect_project(folder):
     check_review(folder)
     check_review(folder, final=True)
     script = json.loads((folder / ".review-script.json").read_text("utf8"))
+    if (folder/".review-timing.json").is_file():script["windows"]=json.loads((folder/".review-timing.json").read_text("utf8"))
     result["words"] = len(script["words"].split())
     result["windows"] = []
     with wave.open(str(folder / "Review-phim.wav"),"rb") as wav:

@@ -130,7 +130,7 @@ def stamp(ms):
 def export_stt(ai, source, output, language, precise=False):
     """STT uses Faster-Whisper's native segments and adaptive seek across windows."""
     import tempfile
-    import types
+    import re, types
     sys.path.insert(0, str(ai / "lib"))
     import numpy as np
     # The lightweight installation only decodes with FFmpeg. PyAV is never
@@ -152,8 +152,12 @@ def export_stt(ai, source, output, language, precise=False):
         if raw.stat().st_size < 4:
             raise ValueError("Không tìm thấy âm thanh trong tệp.")
         resume=os.environ.get("SD_FAST_STT_RESUME")=="1" and not precise
+        threads = max(1, (os.cpu_count() or 2) - 1)
+        limit = os.getenv("SD_FAST_STT_THREADS", "")
+        if limit.isdecimal():
+            threads = max(1, min(threads, int(limit)))
         model = WhisperModel(str(model_directory(ai)), device="cpu", compute_type="int8",
-                             cpu_threads=max(1,(os.cpu_count() or 2)-1) if resume else 0,
+                             cpu_threads=threads if resume else 0,
                              local_files_only=True)
         if not hasattr(model.hf_tokenizer, "token_to_id"):
             model.hf_tokenizer = model.hf_tokenizer.compile()
@@ -162,7 +166,6 @@ def export_stt(ai, source, output, language, precise=False):
             offset_ms=0
             count=0
             if resume and output.is_file():
-                import re
                 raw_rows=output.read_bytes().decode("utf8","ignore").replace("\r\n","\n").split("\n\n")[:-1]
                 valid=[]
                 for block in raw_rows:
@@ -180,12 +183,20 @@ def export_stt(ai, source, output, language, precise=False):
                 from subtitle_timing import captions
                 segments, info = captions(model, audio, language)
             else:
+                # Keep the language stable on resume even when the next scene is music.
+                detection = {}
+                if resume and not language:
+                    detection = dict(language_detection_segments=5, language_detection_threshold=0.8)
+                    if offset_ms:
+                        language = model.detect_language(audio=audio, **detection)[0]
                 segments, info = model.transcribe(audio[offset_ms*16:], language=language or None,
-                                                  beam_size=5, vad_filter=False)
+                                                  beam_size=5, vad_filter=False, **detection)
             print("language", info.language, info.language_probability, flush=True)
             with output.open("a" if resume else "x", encoding="utf-8") as stream:
                 for segment in segments:
                     line = segment.text.strip()
+                    if resume and re.fullmatch(r"字幕\s*by\s*[\w.·-]+", line, re.I):
+                        continue
                     start, end = offset_ms+round(segment.start * 1000), offset_ms+round(segment.end * 1000)
                     if not line or end <= start:
                         continue

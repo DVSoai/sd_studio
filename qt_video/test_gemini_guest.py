@@ -5,6 +5,22 @@ from unittest.mock import Mock, patch
 import gemini_guest as guest
 
 class GuestTests(unittest.TestCase):
+    def test_timeout_keeps_completed_tabs(self):
+        from pathlib import Path
+        import web_sessions as web
+        for status in ("timeout","verify","quota"):
+            with self.subTest(status=status), patch.object(web,"exclusive"), patch.object(web.subprocess,"run") as launch:
+                launch.side_effect=[Mock(stdout=json.dumps([dict(status="ok",text="a"),dict(status=status,text="")])),
+                                    Mock(stdout=json.dumps([dict(status="ok",text="b")]))]
+                output=web.run_lane(Path("guest"),web.GEM,0,["first","second"],2,Path("."))
+                self.assertEqual(output[0],("ok","a"))
+                if status=="timeout":
+                    self.assertEqual(json.loads(launch.call_args.kwargs["input"]),["second"])
+                    self.assertEqual(output[1],("ok","b"))
+                else:
+                    self.assertEqual(launch.call_count,1)
+                    self.assertEqual(output[1],(status,""))
+
     def test_recovery(self):
         for reason in ("expired", "full"):
             with self.subTest(reason=reason), patch.object(guest.Task,"start") as start:

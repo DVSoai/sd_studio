@@ -287,13 +287,25 @@ def run_lane(path, key, slot, prompts, tabs, release):
     with exclusive(path.with_suffix(".lock"), 30000):
         if key == GEM and not slot:
             exe = release / "SDGeminiQt" / "SDGeminiQt.exe"
-            for i in range(0, len(prompts), tabs):
-                batch = prompts[i:i+tabs]
+            def request_group(batch):
                 data = subprocess.run([str(exe), str(path)+"-qt"], input=json.dumps(batch).encode()+b"\n",
                                       capture_output=True, timeout=330, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
                 items = json.loads(data.stdout)
                 if len(items) != len(batch):
                     raise ValueError("Thiếu phản hồi Gemini.")
+                return items
+            while len(output)<len(prompts):
+                batch=prompts[len(output):len(output)+tabs]
+                items=request_group(batch)
+                # Qt can stall one background tab under load. Keep the other replies,
+                # and never retry challenges, quota or login prompts here.
+                if len(batch)>1 and all(item["status"] in ("ok","timeout") for item in items):
+                    for index,item in enumerate(items):
+                        if item["status"]=="timeout":
+                            tabs=1
+                            items[index]=request_group([batch[index]])[0]
+                            if items[index]["status"]!="ok":
+                                break
                 output.extend((item["status"], item["text"]) for item in items)
                 if any(item["status"] != "ok" for item in items):
                     break

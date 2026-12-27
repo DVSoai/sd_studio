@@ -44,6 +44,7 @@ STATE=r"""(()=>{
  }
  if(/quota (exceeded|exhausted)|rate limit|usage limit|daily limit|hết hạn mức/i.test(error))return {state:'quota'};
  if(busy)return {state:'wait'};
+ if(reply && reply.toLowerCase()==='json')return {state:'wait'};
  if(reply)return {state:'answer',reply};
  if(/maximum length.{0,40}(conversation|chat)|(conversation|chat|cuộc trò chuyện|hội thoại).{0,45}(full|too long|length limit|đã đầy|quá dài)/i.test(error))return {state:'full'};
  if(/reached.{0,50}limit|đã đạt.{0,40}giới hạn/i.test(error))return {state:'quota'};

@@ -98,7 +98,7 @@ def process(job):
         audio=previous/("voice.wav" if dub else "Review-phim.wav")
         subtitles=previous/("translation.srt" if dub and c.get("translate",True) else "aligned.srt" if dub else "Review-phim.srt")
         import shutil
-        for file in [audio,subtitles,previous/"Loi-dan.txt",previous/".review-script.json",previous/"aligned.srt"]:
+        for file in [audio,subtitles,previous/"Loi-dan.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt"]:
             if file.is_file():shutil.copyfile(file,folder/file.name)
         if c.get("voice",True):
             item["a"]=str((folder/audio.name).resolve(strict=True))
