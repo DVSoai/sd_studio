@@ -80,15 +80,21 @@ def translate_checked(cues,run,target,steps=None,cast=False):
             if path.is_file():
                 text=path.read_text("utf8").strip()
                 if valid(text):rows[i]=(a,b,text)
-    for attempt in range(3):
-        missing=[i for i,row in enumerate(rows) if row is None]
+    # Retry only a failed multi-clause split, with the same cue boundaries.
+    split_retry=set()
+    for attempt in range(4):
+        missing=[i for i,row in enumerate(rows) if row is None and (attempt<3 or i in split_retry)]
         if not missing:break
         if attempt:event(message=f"Dịch lại {len(missing)} câu chưa đạt")
         chunks=[]
         groups=[]
         for i in missing:
             a,b,s=cues[i]
-            parts=re.split(r"(?<=[。！？；])\s*|\s+",s.strip()) if attempt==2 and not cast and len(s)>20 else [s]
+            parts=re.split(r"(?<=[。！？；])\s*|\s+",s.strip()) if attempt>=2 and not cast and len(s)>20 else [s]
+            # Keep short names with the neighbouring clause during a retry.
+            if len(parts)>1 and len(parts[0])<=4 and target.lower().startswith("vi"):
+                parts[:2]=[" ".join(parts[:2])]
+            if len(parts)>1:split_retry.add(i)
             first=len(chunks)
             chunks.extend((a,b,x) for x in parts if x)
             groups.append((i,first,len(chunks)))
@@ -123,7 +129,17 @@ def translate(item,o,folder,local=False,*,dubbing=False):
         names=o.get("names")
         config=SimpleNamespace(name_hint=names.hint if names else "",dubbing_target=target,dubbing_translation=mode,
                                language=source,dubbing_male=o.get("male",""),dubbing_female=o.get("female",""))
-        run=lambda batch:translate_dialogue(batch,config,folder,lambda msg:event(message=msg))
+        rejected={}
+        def run(batch):
+            hint=names.hint if names else ""
+            if target.lower().startswith("vi") and any((a,b) in rejected for a,b,_ in batch):
+                hint+="\nLượt trước còn chữ nước ngoài. Hãy chuyển đủ từng dòng sang chữ Quốc ngữ. Dùng âm Hán Việt cho tên riêng và dịch cả danh từ chỉ địa điểm. Không ghi nguyên ngữ trong ngoặc."
+            config.name_hint=hint
+            result=translate_dialogue(batch,config,folder,lambda msg:event(message=msg))
+            for a,b,text in result:
+                if any("一"<=ch<="鿿" for ch in text):
+                    rejected[a,b]=True
+            return result
         rows=translate_checked(cues,run,target,o.get("steps"),bool(config.dubbing_male or config.dubbing_female))
     else:
         rows=translate_cues(cues,source,target,mode)
@@ -183,7 +199,8 @@ def speech(item,o,folder):
             chain="atempo="+str(min(100,rate))
             if o.get("follow_audio") and steps:
                 from speech_master import dialogue_filter
-                if next_start is not None:room=min(room,next_start-start)
+                from timeline_dubbing import fast_speech_room
+                room=fast_speech_room(start,end,next_start,o.get("timeline_end") or end,o.get("gap",0))
                 chain=dialogue_filter(sound,room,o.get("speed",100)/100)
             pcm=command("ffmpeg","-v","error","-i",sound,"-af",chain,
                         "-ac",1,"-ar",24000,"-f","s16le","-")
@@ -234,7 +251,7 @@ def review(item,o,folder):
     opts.update({k:v for k,v in o.items() if k in opts and v})
     if o.get("Density"):opts["Density"]=o["Density"]
     if opts["Engine"]=="capcut-web" or (opts["Engine"]=="capcut" and not preference("review-capcut-url")):opts["Engine"]="capcut-direct"
-    create(dict(terms=o.get("terms",""),video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder),on_voice=o.get("on_voice"),steps=o.get("steps"),part_done=o.get("part_done")))
+    create(dict(ocr_names=o.get("ocr_names",[]),terms=o.get("terms",""),video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder),on_voice=o.get("on_voice"),steps=o.get("steps"),part_done=o.get("part_done")))
     item.update(p=str(folder/"Review-phim.rncclone"),s=str(folder/"Review-phim.srt"),t=(folder/"Loi-dan.txt").read_text("utf-8-sig"))
 
 def download(url,path,o,duration=0):

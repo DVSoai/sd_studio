@@ -198,10 +198,10 @@ class FastProjectTest(unittest.TestCase):
         write_cues(path,[(0,15000,first),(90000,110000,first)])
         with self.assertRaises(ValueError):check_review(folder,True)
 
-    def test_summary_soft_limit(self):
+    def test_summary_strict_limit(self):
         from timeline_review import write_review,ReviewOptions
         opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
-        text=" ".join(["giọng"]*120)
+        text=" ".join(["giọng"]*100)
         with patch("timeline_review._global_pace",return_value=.0042),patch(
                 "timeline_review.configured_narration",return_value=text) as writer:
             self.assertEqual(write_review([(0,"x")],opts,400,windows=[(0,25000,0,1)]),text)
@@ -265,6 +265,28 @@ class FastProjectTest(unittest.TestCase):
                 self.assertEqual(audio.getnframes(),2105*24)
                 audio.setpos(24000)
                 self.assertEqual(audio.readframes(105*24),bytes(105*48))
+
+    def test_review_pcm_budget(self):
+        import wave
+        from timeline_review import ReviewOptions,ReviewScript,render_review_passages
+        for factor in (.5,1.,1.3,2.):
+            with self.subTest(factor=factor),tempfile.TemporaryDirectory() as tmp:
+                base=Path(tmp)
+                opts=ReviewOptions("subtitle","","","","","vi","capcut",False,base,writer_mode="online",
+                                   configured_pacing=True,review_mode="summary")
+                phrase="Anh đi qua cánh đồng xanh rồi trở về ngôi nhà cũ."
+                script=ReviewScript(0,1000,[],phrase,[(0,1000,0,1)])
+                def fit(speech,path,speed,pcm):
+                    with wave.open(str(path),"wb") as f:
+                        f.setparams((1,2,24000,0,"NONE",""))
+                        f.writeframes(b"\x01\x00"*round(24000*(factor if speech==phrase else .8)))
+                with patch("timeline_review.render_voice",side_effect=lambda t,*args:t),patch(
+                     "timeline_review.fit_review_take",fit),patch("timeline_review._save_global_pace"),patch(
+                     "timeline_review.configured_narration",return_value="Anh về nhà.") as writer,patch("review_guard.validate_script"):
+                    render_review_passages(script,opts,base,base/"out.wav")
+                    self.assertEqual(writer.call_count,int(factor>1))
+                    with wave.open(str(base/"out.wav")) as f:self.assertLessEqual(f.getnframes(),24000)
+                    if factor>1:self.assertEqual(script.words,"Anh về nhà.")
 
     def test_summary_budget_219(self):
         from timeline_review import summary_limit,narration_windows
@@ -551,6 +573,18 @@ class FastProjectTest(unittest.TestCase):
         self.assertEqual(self.w.strip.voice_ms,1000)
         self.assertEqual(self.w.strip.rows[:4],["placeholder","sub","video","voice"])
 
+    def test_translation_retry_keeps_short_names_in_context(self):
+        from auto_worker import translate_checked
+        calls=[]
+        def run(batch):
+            calls.append(batch)
+            return batch if len(calls)<4 else [(a,b,"Nội dung") for a,b,_ in batch]
+        source=[(10,900,"长安城 这里有很漂亮的花园 今天我们一起过去看看")]
+        result=translate_checked(source,run,"vi")
+        self.assertEqual([len(x) for x in calls],[1,1,2,2])
+        self.assertEqual(calls[-1][0][2],"长安城 这里有很漂亮的花园")
+        self.assertEqual(result,[(10,900,"Nội dung Nội dung")])
+
     def test_partial_translation_resume(self):
         from auto_worker import translate_checked
         from fast_artifacts import Stages
@@ -576,6 +610,50 @@ class FastProjectTest(unittest.TestCase):
         self.assertFalse(select_reply(info,"new",True))
         info["echo"]="new"
         self.assertEqual(unpack(select_reply(info,"new",True),"vi")[0],"Lời kể.")
+
+    def test_screen_names_anchor_and_repetition(self):
+        from fast_ocr import resolve
+        src=["请进客厅","我们出发","王小明走了","请王小明进来","现在回家","今天晴天"]
+        rows=[[i*2000,i*2000+1200,72,83,t,.94,[t]] for i,t in enumerate(src)]
+        cues=[(i*2000,i*2000+1400,t) for i,t in enumerate(src)]
+        cues[2]=(4000,5400,"王小名走了")
+        fixed,names,changes=resolve(rows,cues,12000)
+        self.assertEqual(fixed[2],(4000,5400,"王小明走了"))
+        self.assertIn("王小明",names)
+        self.assertTrue(changes)
+        self.assertEqual(resolve(rows[:1],cues,12000),(cues,[],[]))
+        self.assertEqual(resolve([],cues,12000),(cues,[],[]))
+
+    def test_screen_variant_needs_independent_evidence(self):
+        from fast_ocr import resolve
+        rows=[[i*2000,i*2000+950,80,90,t,.91,[t]] for i,t in enumerate(
+            ["请快回来","李少快走","请李少进来","我们回去","马上出发","不要说话"])]
+        cues=[(a,b,t) for a,b,_,_,t,_,_ in rows]
+        rows[3][4:]=["回去回去",.78,["回去回去","李少回去"]]
+        self.assertNotIn("李少回去",[t for a,b,t in resolve(rows,cues,12000)[0]])
+        rows.insert(4,[7150,7150,80,90,"李少回去",.81,["李少回去"]])
+        self.assertIn("李少回去",[t for a,b,t in resolve(rows,cues,12000)[0]])
+
+    def test_quiet_command_survives_music_filter(self):
+        from fast_ocr import resolve
+        rows=[[i*2000,i*2000+1100,80,90,t,.95,[t]] for i,t in enumerate(
+              ["快点回来","不要说话","请你进来","走到门口","一起进去"]*2)]
+        cues=[(a,b,t) for a,b,_,_,t,_,_ in rows]+[(27000,27600,"快点")]
+        cues.extend((40000+i*2200,41900+i*2200,"唱歌") for i in range(4))
+        fixed,_,_=resolve(rows,cues,50000,True,[0.0]*1600)
+        self.assertIn((27000,27600,"快点"),fixed)
+        self.assertNotIn("唱歌",[s for _,_,s in fixed])
+        self.assertEqual(resolve(rows,cues,50000,False,[0.0]*1600)[0],cues)
+
+    def test_screen_names_recover_gap(self):
+        from fast_ocr import resolve
+        rows=[[i*3000,i*3000+1400,90,100,t,.9,[t]] for i,t in enumerate(
+            ["我叫李美玲","我们出发吧","请李美玲进来","不要说话了","快点出发吧","你们在哪里"])]
+        cues=[(a,b,t) for a,b,_,_,t,_,_ in rows if a!=6000]
+        fixed,names,_=resolve(rows,cues,18000)
+        self.assertIn("李美玲",names)
+        self.assertIn("请李美玲进来",[t for _,_,t in fixed])
+        self.assertTrue(all(x[1]<=y[0] for x,y in zip(fixed,fixed[1:])))
 
     def test_confirmed_cue_ranges(self):
         from fast_names import FilmNames
@@ -698,6 +776,15 @@ class FastProjectTest(unittest.TestCase):
         cues=[(0,6000,"A"),(6010,13000,"B")]
         self.assertEqual(connected_dialogue(cues),cues)
         self.assertEqual(connected_dialogue(cues,{0}),[(0,13000,"A B")])
+
+    def test_fast_speech_boundaries(self):
+        from timeline_dubbing import fast_speech_room as room
+        self.assertEqual(room(100,499,1800,3000,500),1199)
+        self.assertEqual(room(100,500,1800,3000,500),900)
+        self.assertEqual(room(100,499,600,3000,500),500)
+        self.assertEqual(room(100,499,None,750,500),650)
+        self.assertEqual(room(100,499,300,750,500),200)
+        self.assertEqual(room(100,600,None,3000,0),500)
 
     def test_speech_onset(self):
         from subtitle_timing import speech_onset

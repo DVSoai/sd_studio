@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,shutil,time
 from studio_preferences import preference
 
-INPUTS=set("terms start end speed voice lyrics srt autoOnly plot character target language model engine speaker translate local rate mode density gap gender".split())
+INPUTS=set("ocrNames terms start end speed voice lyrics srt autoOnly plot character target language model engine speaker translate local rate mode density gap gender".split())
 def speech_source(c):
     dub=c.get("mode","voiceover")=="voiceover"
     engine=c.get("engine") or preference("voiceover-engine" if dub else "review-voice-engine") or preference("tts-engine")
@@ -31,9 +31,16 @@ def fingerprint(job):
         return str(path.resolve()),st.st_mtime_ns,st.st_size
     settings={k:c[k] for k in INPUTS if k in c}
     if c.get("autoOnly") or not (c.get("srt") or source.with_suffix(".srt").is_file()):
-        settings["recognition_revision"]=9
+        settings["recognition_revision"]=10
+        if c.get("ocrNames",True):
+            settings["ocr_revision"]=4
+            deps=Path(__file__).resolve().parents[1]/"bin/Release/ComicOCR/ocrdeps"
+            if getattr(__import__("sys"),"frozen",False):
+                deps=Path(__import__("sys").executable).parent/"ComicOCR/ocrdeps"
+            settings["ocr_available"]=[(deps/lib).exists() for lib in ("rapidocr_onnxruntime","pypinyin")]
     engine,speaker=speech_source(c)
     settings.update(engine=engine,speaker=speaker)
+    if c.get("mode","voiceover")=="voiceover":settings["speech_timing_revision"]=2
     if c.get("mode")=="review":settings["review_pacing_revision"]=8
     if c.get("mode")=="review_summary":settings["review_pacing_revision"]=8
     prefs=["stt-model","stt-language","tts-reference","tts-use-reference","voice-name","ai-online-order"]

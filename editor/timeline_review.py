@@ -54,6 +54,7 @@ class ReviewOptions:
     review_mode: str = "detailed"
     package_request: bool = False
     terms: str = ""
+    ocr_names: tuple = ()
 
 
 @dataclass
@@ -334,6 +335,8 @@ def write_review(lines,options,budget,part_done=None,windows=None,package=None):
         guide+=f"Aim for {'1–25' if options.style=='street_food_south_asia' else '10–20'} words per Vietnamese sentence. Limit sentences to {28 if summary else 34} words. "
         from fast_names import FilmNames
         names=FilmNames(options.terms)
+        if options.ocr_names:
+            names.hint+=" Use these recurring Chinese names from on-screen subtitles only when mentioned. Prefer manual spellings. "+", ".join(options.ocr_names)
         if names.hint:guide=names.hint+" "+guide
         if names.hint:context["confirmed_names"]=names.hint
         opts=replace(options,context=guide+json.dumps(context,ensure_ascii=False))
@@ -348,7 +351,7 @@ def write_review(lines,options,budget,part_done=None,windows=None,package=None):
             limit=summary_limit(windows,i,options,observed)
             base_context=opts.context
             opts=replace(opts,context=f"Aim for {round(limit*.85)} to {limit} Vietnamese words if supported by the scene. No invented details, filler, or repetition. "+opts.context)
-        fragment=cache("part",i,[context,limit,lines[start:end],"scene-pace-v5"],"txt") if cache else None
+        fragment=cache("part",i,[context,limit,lines[start:end],"scene-pace-v6"],"txt") if cache else None
         minimum=10 if windows and end-start>=5 and windows[i][1]-windows[i][0]>=60000 and options.voice_language.lower().startswith("vi") else 1
         # Do not require filler for sparse or silent windows.
         if not summary and minimum>1:
@@ -360,7 +363,7 @@ def write_review(lines,options,budget,part_done=None,windows=None,package=None):
             from review_guard import validate_visual
             validate_visual(text,options.style)
             key=validate_part(text,options.voice_language,floor)
-            if windows and options.voice_language.lower().startswith("vi") and len(text.split())>max(24,round(limit*(1.3 if summary else 1.1))):
+            if windows and options.voice_language.lower().startswith("vi") and len(text.split())>(max(1,round(limit*1.05)) if summary else max(24,round(limit*1.1))):
                 raise ValueError(f"Lời dẫn vượt giới hạn {limit} tiếng.")
             with lock:
                 if key in accepted:raise ValueError("Lời dẫn trùng phần khác.")
@@ -555,7 +558,7 @@ def prepare_review(clips, options, timeline_end, progress,part_done=None):
     if options.configured_pacing:
         measured=_global_pace(options)
         if measured:
-            density=min(density,measured*.93)
+            density=min(density,measured*.95)
         density *= options.review_density / 100 * options.voice_speed / 100
     budget = min(1800, max(4, round(span * density)))
     if options.review_mode=="summary":
@@ -668,8 +671,10 @@ def render_review_passages(script, options, workspace, output,part_done=None):
             available=right-left-min((right-left)*.35,max(0,pause-gap))
             window_ms=max(1,round(available*options.review_density/100))
         for attempt in range(4):
-            pcm=cache("review",index,[text,options.voice_speed,window_ms,"master-v4"]) if cache else take/"converted.wav"
-            if pcm.is_file():break
+            pcm=cache("review",index,[text,options.voice_speed,window_ms,"master-v5"]) if cache else take/"converted.wav"
+            if pcm.is_file():
+                if not window_ms or pcm_frame_count(pcm)<=window_ms*24:break
+                pcm.unlink()
             trial=take/str(attempt)
             trial.mkdir()
             speech=render_voice(text,options,trial)
@@ -681,7 +686,8 @@ def render_review_passages(script, options, workspace, output,part_done=None):
                     cap=int(len(text.split())*window_ms*24/frames*.96)
                     if not cap or attempt==3:raise ValueError(f"Phần {index+1} quá dài ở tốc độ đọc đã chọn.")
                     shorter=""
-                    if attempt<2 and options.writer_mode and options.writer_provider!="extract":
+                    can_rewrite=options.writer_mode and options.writer_provider!="extract"
+                    if can_rewrite:
                         from dataclasses import replace
                         from review_guard import clean_web_reply,validate_part
                         opts=replace(options,package_request=False,context=(
@@ -694,7 +700,10 @@ def render_review_passages(script, options, workspace, output,part_done=None):
                             validate_part(shorter,options.voice_language)
                             if len(shorter.split())>cap:shorter=""
                         except ValueError:shorter=""
-                    text=shorter or short_take(text,cap,index==len(passages)-1)
+                    if can_rewrite and not shorter:
+                        if attempt==2:raise ValueError(f"Phần {index+1} không rút gọn được theo thời lượng giọng.")
+                        continue
+                    text=shorter if can_rewrite else short_take(text,cap,index==len(passages)-1)
                     if not text:raise ValueError(f"Không thể rút gọn phần {index+1} theo câu.")
                     continue
             if options.configured_pacing:

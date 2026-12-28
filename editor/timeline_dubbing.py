@@ -89,6 +89,13 @@ def speech_limit(start, end, next_start, duration, gap, speed):
     return min(MAX_TIME - start, end - start + min(gap, spare))
 
 
+def fast_speech_room(start, end, next_start, timeline_end, gap):
+    """Milliseconds available before the next cue or the end of the edited clip."""
+    boundary = min(t for t in (next_start, timeline_end) if t is not None)
+    allowance = max(gap, 800) if end - start < 400 else gap
+    return max(1, min(boundary, end + max(0, allowance)) - start)
+
+
 def create_dubbing(clips, options, manual, position, rate, keep_original, keep_dubbed, cover, progress):
     options.directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".dubbing-", dir=options.directory) as temporary:

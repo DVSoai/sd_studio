@@ -1669,6 +1669,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             choice("engine","Giọng đọc",{"":"Theo Thiết lập chung","google":"Google TTS","edge":"Microsoft Edge TTS","capcut":"CapCut","vieneu":"VieNeu","piper":"Piper","chatterbox":"Chatterbox","kokoro":"Kokoro","windows":"Windows"})
             field("speaker","Mã giọng · để trống dùng mặc định")
             num("rate","Tốc độ đọc (%)",50,200,100,1)
+            check("ocrNames","Tự nhận diện tên riêng từ phụ đề Trung trên phim (OCR)",True)
             names_btn=b("Tên riêng và lời thoại…" + (" ✓" if c.get("terms") else ""),self.edit_film_names)
             names_btn.setEnabled(bool(self.records))
             l.addWidget(names_btn)

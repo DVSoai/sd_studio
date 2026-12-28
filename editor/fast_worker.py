@@ -99,7 +99,7 @@ def process(job):
         subtitles=previous/("translation.srt" if dub and c.get("translate",True) else "aligned.srt" if dub else "Review-phim.srt")
         if dub and (previous/"spoken.srt").is_file():subtitles=previous/"spoken.srt"
         import shutil
-        for file in [audio,subtitles,previous/"translation.srt",previous/"Loi-dan.txt",previous/"review-script.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt"]:
+        for file in [audio,subtitles,previous/"translation.srt",previous/"Loi-dan.txt",previous/"review-script.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt",previous/"ocr-names.json"]:
             if file.is_file():shutil.copyfile(file,folder/file.name)
         if c.get("voice",True):
             item["a"]=str((folder/audio.name).resolve(strict=True))
@@ -109,6 +109,7 @@ def process(job):
     elif c.get("voice",True) or c.get("subtitles",True):
         report(0,"Đang đọc lời thoại")
         srt=Path(c["srt"]) if c.get("srt") else src.with_suffix(".srt")
+        recognized=False
         aligned=stages.restore("aligned","aligned.srt")
         if aligned:item["s"]=aligned
         elif not dub and preference("review-style")=="visual_scenes":
@@ -124,7 +125,10 @@ def process(job):
             import shutil
             if stages.previous and "recognizing" in stages.restorable and (stages.previous/"speech.srt").is_file():
                 shutil.copyfile(stages.previous/"speech.srt",folder/"speech.srt")
+                if (stages.previous/"speech-vad.json").is_file():
+                    shutil.copyfile(stages.previous/"speech-vad.json",folder/"speech-vad.json")
             stages.save("recognizing")
+            recognized=True
             item["s"]=auto.caption(media,folder,{"fast":True,"model":c.get("model"),"language":c.get("language"),"skip_lyrics":c.get("lyrics",True)})
         from timeline_project import probe
         limit=probe(media)[1]
@@ -135,6 +139,24 @@ def process(job):
             cues=[(a,b,t) for a,b,s in cues if (t:=mask_lyrics(s).strip())]
         from fast_names import FilmNames
         names=FilmNames(c.get("terms",""))
+        words=[]
+        if aligned and stages.previous and (stages.previous/"ocr-names.json").is_file():
+            saved=stages.restore("aligned","ocr-names.json")
+            if saved:words=json.loads(Path(saved).read_text("utf8")).get("words",[])
+        if recognized and c.get("ocrNames",True) and (c.get("language") or "auto").lower().split("-")[0] in ("zh","auto") and any(
+                "\u4e00"<=ch<="\u9fff" for _,_,t in cues for ch in t):
+            from fast_ocr import correct
+            import subprocess
+            report(16.9,"Đang đối chiếu tên riêng với phụ đề trên phim · RapidOCR")
+            try:
+                data=correct(media,cues,limit,folder,c.get("flipX",False),c.get("flipY",False),c.get("lyrics",True))
+                cues=data["cues"]
+                words=data["words"]
+                auto.event(message=f'OCR · {data["lines"]} dòng, {len(words)} tên gợi ý, {len(data["changes"])} thay đổi')
+            except (OSError,subprocess.SubprocessError,ValueError) as exc:
+                auto.event(message=f"Không chạy được OCR ({type(exc).__name__}). Kiểm tra RapidOCR trong Tài nguyên. Giữ nhận dạng âm thanh.")
+        if words:
+            names.hint+=" Use these recurring Chinese names from on-screen subtitles only when mentioned. For Vietnamese use their standard Sino-Vietnamese readings, not pinyin. Prefer manual spellings. "+", ".join(words)
         if not aligned:
             cues=list(names.align(cues,start,speed,limit))
         if not cues:raise ValueError("Không có lời thoại trong video.")
@@ -173,7 +195,7 @@ def process(job):
                 stages.save("translated")
             if c.get("voice",True):
                 report(29,"Đang tạo giọng lồng tiếng")
-                stages.attempt(lambda:auto.speech(item,dict(**cast,steps=stages,fast=True,follow_audio=generated_dialogue,gap=c.get("gap",500),engine=engine,voice=voice,speed=c.get("rate",100),skip_lyrics=c.get("lyrics",True)),folder))
+                stages.attempt(lambda:auto.speech(item,dict(**cast,steps=stages,fast=True,follow_audio=True,timeline_end=limit,gap=c.get("gap",500),engine=engine,voice=voice,speed=c.get("rate",100),skip_lyrics=c.get("lyrics",True)),folder))
         else:
             report(17,"Đang viết và đọc "+("Review tóm tắt" if mode=="review_summary" else "Review"))
             if stages.restore("script",".review-script.json"):
@@ -182,7 +204,7 @@ def process(job):
                 if stage=="write":report(17+11.9*n/total,f"Đã viết lời dẫn {n}/{total} phần")
                 else:report(29+10.9*n/total,f"Đã tạo giọng {n}/{total} phần")
             part_done.cache=stages.fragment
-            stages.attempt(lambda:auto.review(item,dict(terms=c.get("terms",""),steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
+            stages.attempt(lambda:auto.review(item,dict(ocr_names=words,terms=c.get("terms",""),steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
                         Engine=engine,Voice=voice,Plot=c.get("plot",""),Character=c.get("character",""),Speed=c.get("rate")),folder))
     if not dub and (item.get("s") or item.get("a")):check_review(folder)
     if ready(folder,c):stages.save("generated")

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from collections import Counter
 
-def scan(video):
+def scan(video,flip_x=False,flip_y=False):
     import cv2
     import numpy as np
     from rapidocr_onnxruntime import RapidOCR
@@ -22,6 +22,7 @@ def scan(video):
     center=w//2
     bands=Counter()
     def crop(frame):
+        if flip_x or flip_y:frame=cv2.flip(frame,-1 if flip_x and flip_y else 1 if flip_x else 0)
         if scale<1:frame=cv2.resize(frame,(w,h),interpolation=cv2.INTER_AREA)
         g=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
         k=max(3,round(w/140))|1
@@ -38,13 +39,13 @@ def scan(video):
             size=bt-top
             if not max(6,w*.012)<=size<=min(h*.14,w*.065):continue
             band=mask[top:bt]
-            x=np.flatnonzero(band.sum(axis=0)>=max(1,size*.14))
-            for run in np.split(x,np.flatnonzero(np.diff(x)>size*.92)+1):
+            x=np.flatnonzero(band.sum(axis=0)>=max(1,size*.09))
+            for run in np.split(x,np.flatnonzero(np.diff(x)>size*.62)+1):
                 if len(run)<size*.65 or not run[0]<=center<=run[-1]:continue
                 radius=min(center-run[0],run[-1]-center+1)
-                if radius<size*.35:continue
+                if radius<size*.29:continue
                 if abs(run[0]+run[-1]-w)>size*2.6 and radius<size:continue
-                if mask[top:bt,center-radius:center+radius].mean()<.17:continue
+                if mask[top:bt,center-radius:center+radius].mean()<.145:continue
                 half=round((run[-1]-run[0]+1)/2+size*.36) if abs(run[0]+run[-1]-w)<size*1.75 else round(radius+size*.44)
                 pad=max(2,round(size*.3))
                 if top<pad or bt+pad>h or half>=center:continue
@@ -96,10 +97,236 @@ def scan(video):
                         rows.append(row)
                         if row[5]>.68:bands[tuple(row[2:4])]+=1
                 group=[]
+        # A single surname may appear for just one frame between longer lines.
+        if rows and now-rows[-1][1]<=360 and len(rows[-1][4])==1 and (not current or current[2].shape[1]<2*(current[1]-current[0])):
+            top,bt=rows[-1][2:4]
+            size=bt-top
+            radius=round(size*.7)
+            pad=round(size*.3)
+            image=cv2.resize(frame,(w,h),interpolation=cv2.INTER_AREA)
+            g=cv2.cvtColor(image[top-pad:bt+pad,center-radius:center+radius],cv2.COLOR_BGR2GRAY)
+            if g.size and g.std()>24:current=(top,bt,g,g[pad:pad+size]>155)
         if current:group.append((now,*current))
+    if group:
+        row=read(group)
+        if row:rows.append(row)
     cap.release()
     return rows
 
+
+def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
+    """Require synchronized, recurrent captions before trusting any screen text."""
+    from difflib import SequenceMatcher
+    from functools import lru_cache
+    try:
+        from pypinyin import lazy_pinyin
+    except ImportError:
+        lazy_pinyin=list
+    @lru_cache(maxsize=8192)
+    def sound(s):
+        return tuple(lazy_pinyin(re.sub(r"[^\u4e00-\u9fff]","",s)))
+    if not rows or not cues:return cues,[],[]
+    band=Counter((r[2],r[3]) for r in rows).most_common(1)[0][0]
+    visible=[]
+    for a,b,y,z,t,q,variants in rows:
+        if abs(y-band[0])+abs(z-band[1])>4 or a>=limit or len(t)>65:continue
+        if visible and a-visible[-1][1]<460:
+            old=visible[-1]
+            if old[2]==t or (min(len(t),len(old[2]))>=3 and (t in old[2] or old[2] in t or
+                       SequenceMatcher(None,t,old[2]).ratio()>.69)):
+                old[1]=min(b+160,limit)
+                if q+.035*len(t)>old[3]+.035*len(old[2]):old[2:4]=t,q
+                old[4].extend(variants)
+                continue
+        visible.append([max(0,a-100),min(b+160,limit),t,q,variants[:]])
+    def nearby(a,b):
+        return "".join(s for x,y,s in cues if y>a and x<b)
+    anchors=sum(1 for a,b,t,q,_ in visible if q>=.74 and len(t)>=3 and
+                SequenceMatcher(None,sound(t),sound(nearby(a,b))).find_longest_match().size>=3)
+    if anchors<min(5,max(2,len(cues)//4)) or anchors<.035*len(visible):return cues,[],[]
+    # Candidate names must recur in different lines, not just adjacent frames.
+    grams={}
+    for a,b,text,q,_ in visible:
+        if q<.62:continue
+        for n in (2,3):
+            for i in range(len(text)-n+1):
+                word=text[i:i+n]
+                grams.setdefault(word,set()).add(text)
+    surnames=set("赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳唐罗薛伍余米贝姚孟顾尹江钟徐邱高夏蔡田胡霍万卢莫房董丁陆林邓曾肖程傅戴宋叶崔郭刘梁甘白龙萧侯卓楚段易黎乔方于温任杜穆路陆冉阮齐萧舒凌唐贺殷顾梅邵尉蓝季欧石季景苏谭卢")
+    words=[]
+    for word,contexts in sorted(grams.items(),key=lambda p:(-len(p[1]),-len(p[0]))):
+        if len(contexts)<2 or any(word in name for name in words):continue
+        if ((word[0] in surnames and (len(word)==3 or word in contexts or word[-1] in "家氏少"))
+            or word[-1] in "城镇巷村县府州山街国"):
+            if len(set(word))>1 and word not in ("大家","国家","回家","人家","我们","什么","自己","时候","有人","今天","现在","怎么","小姐","少爷"):
+                words.append(word)
+    words=words[:24]
+    families={w[0] for w in words if w[0] in surnames}
+    def adjust(text,screen):
+        for ch in sorted(families|{s for s in screen.split() if len(s)==1 and s in surnames}):
+            if ch in screen:
+                for i,old in enumerate(text):
+                    if old!=ch and sound(old)==sound(ch) and re.match(r"[\u4e00-\u9fff]?(家|氏|老|少|先|施|两)",text[i+1:]):
+                        text=text[:i]+ch+text[i+1:]
+        for name in sorted(words,key=len,reverse=True):
+            if name in text:continue
+            n=len(name)
+            for i in range(len(text)-n+1):
+                token=text[i:i+n]
+                if not re.fullmatch(r"[\u4e00-\u9fff]+",token):continue
+                p=sound(token)
+                target=sound(name)
+                if len(p)!=n:continue
+                seen=name in screen or (n==3 and name[1:] in screen)
+                same=p==target
+                close=n>=3 and p[0]==target[0] and all(x==y or (len(x)>=2 and len(y)>=2 and
+                      (x.startswith(y) or y.startswith(x) or SequenceMatcher(None,x,y).ratio()>=.8)) for x,y in zip(p,target))
+                if (same and (seen or name[-1] in "城镇巷县" or name[1:] in token)) or (close and seen):
+                    text=text[:i]+name+text[i+n:]
+                    break
+        return text
+    # Combine fragments of speech under a single clearly recognized subtitle.
+    for x,y,line,q,_ in visible:
+        if q<.73 or len(line)<3 or not any(w in line for w in words):continue
+        idx=[i for i,(a,b,t) in enumerate(cues) if x-160<=(a+b)/2<y+100]
+        if len(idx)>=2 and all(cues[i][1]-cues[i][0]<1250 for i in idx):
+            left,right=idx[0],idx[-1]
+            cues=cues[:left]+[(cues[left][0],cues[right][1],"".join(s for _,_,s in cues[left:right+1]))]+cues[right+1:]
+    # Assign each visual line to the overlapping speech with the largest time intersection.
+    buckets=[[] for _ in cues]
+    extra=[]
+    for a,b,t,q,v in visible:
+        if q<.62 or len(t)<2:continue
+        overlaps=[(min(b,y)-max(a,x),i) for i,(x,y,s) in enumerate(cues) if x<b and y>a]
+        has_name=any(w in t for w in words)
+        if overlaps and max(overlaps)[0]>=min(450,(b-a)*.35):
+            buckets[max(overlaps)[1]].append((a,b,t,q,v))
+        elif ((has_name and q>=.79) or (q>=.865 and len(t)>=5 and b-a>=700)) and (
+                any(x<=b+2200 and y>=a-2200 for x,y,s in cues) or has_name):
+            if overlaps:
+                for _,i in overlaps:
+                    x,y,_=cues[i]
+                    if x<=a:a=max(a,y)
+                    else:b=min(b,x)
+            if b-a>=240 and t not in nearby(a-650,b+650):extra.append((a,b,t))
+    result=[]
+    changes=[]
+    skip=set()
+    # Silence on the screen alone is not a reason to drop dialogue.
+    # Require several independent windows of very low speech probability.
+    def unsupported(a,b):
+        if not vad or not skip_lyrics or anchors<10:return False
+        if any(a<y+160 and b>x-160 and q>=.55 for x,y,t,q,_ in visible):return False
+        block=vad[a//32:(b+31)//32]
+        if not block:return False
+        if b-a>=2200 and max(block)<.18 and sum(block)/len(block)<.025:return True
+        lo,hi=max(0,a//32-160),(b+31)//32+160
+        context=vad[lo:hi]
+        return len(context)>240 and max(context)<.55 and sum(context)/len(context)<.075 and max(block)<.47
+    # Quiet, isolated commands are common in action scenes. Only remove an
+    # uncaptioned passage if weak evidence persists over a sequence of lines.
+    suppressed=set()
+    cluster=[]
+    def flush():
+        if len(cluster)>=4 and cues[cluster[-1]][1]-cues[cluster[0]][0]>=7000:
+            suppressed.update(cluster)
+        cluster.clear()
+    for i,(a,b,_) in enumerate(cues):
+        if cluster and a-cues[cluster[-1]][1]>6000:flush()
+        if unsupported(a,b):cluster.append(i)
+        else:flush()
+    flush()
+    for i,(a,b,raw) in enumerate(cues):
+        if i in skip:continue
+        if i in suppressed:
+            changes.append([a,raw,""])
+            continue
+        local=[r for r in visible if r[0]<b+220 and r[1]>a-220]
+        evidence=" ".join(w for r in local for w in r[4])
+        text=adjust(raw,evidence)
+        candidates=buckets[i]
+        if candidates:
+            best=max(candidates,key=lambda r:(any(w in r[2] for w in words),r[3]+.018*len(r[2])))
+            x,y,line,q,v=best
+            # OCR can group consecutive subtitles. Require an independent nearby
+            # reading and a matching spoken suffix before selecting a variant.
+            if len(candidates)==1 and q>=.75 and len(raw)>=4 and not any(w in raw for w in words):
+                alternatives={s for s in v if len(s)==len(raw) and s[-2:]==raw[-2:]
+                              and any(s.startswith(w) for w in words)
+                              and any(t==s and conf>=.75 and left!=x and left<=b+450 and right>=a-450
+                                      for left,right,t,conf,_ in visible)}
+                if len(alternatives)==1:
+                    line=next(iter(alternatives))
+            # Favour a confirmed surname over an inconsistent leading OCR character.
+            for surname in sorted(families):
+                if line and any(s.startswith(surname) for s in v) and sound(raw[:1])==sound(surname):
+                    line=surname+line[1:]
+                    break
+            for w in words:
+                if len(w)==3 and w in text and w[1:] in line and w not in line:
+                    k=line.index(w[1:])
+                    if k>0:line=line[:k-1]+w+line[k+2:]
+            name=any(w in line for w in words)
+            if (name or q>=.84) and q>=.76 and y-x>=800 and len(candidates)==1:
+                if result and result[-1][0]>=x-180 and result[-1][1]<=y and result[-1][1]<=a and not buckets[i-1]:
+                    a,_,prev=result.pop()
+                    raw=prev+raw
+                    text=adjust(raw,evidence)
+                # Whisper sometimes emits multiple tiny words for one subtitle.
+                j=i
+                while j+1<len(cues) and cues[j+1][1]<=y+170 and not buckets[j+1]:
+                    j+=1
+                    skip.add(j)
+                    b=cues[j][1]
+                    raw+=cues[j][2]
+                    text=adjust(raw,evidence)
+            ratio=SequenceMatcher(None,sound(text),sound(line)).ratio()
+            fitted=(len(line)>=.65*len(text) and len(line)<=max(5,2*len(text)))
+            if len(candidates)==1 and ((name and fitted and q>=.65 and (ratio>.35 or (y-x>=240 and x<=a+500)))
+                or (fitted and q>=.82 and ratio>=.48 and len(line)>=4)
+                or (q>=.86 and len(line)>=5 and x<=a+400 and y>=b-450 and len(line)>=len(text))):
+                if not any(w in text and w not in line for w in words):
+                    text=line
+            if len(candidates)==1 and name and q>.75 and (y-x)>=.75*(b-a) and len(line)>=len(raw)*.65 and not any(w in text and w not in line for w in words):
+                text=line
+            if len(candidates)>=2 and abs(candidates[0][0]-a)<500 and abs(candidates[-1][1]-b)<520:
+                combined="，".join(r[2] for r in candidates)
+                if min(r[3] for r in candidates)>.75 and len(combined)>=.8*len(text) and any(w in combined for w in words):
+                    text=combined
+        if text!=raw:changes.append([a,raw,text])
+        result.append((a,b,text))
+    for a,b,t in extra:changes.append([a,"",t])
+    merged=[]
+    for a,b,t in sorted(result+extra):
+        if merged and a<merged[-1][1]:
+            a=merged[-1][1]
+        if a<b:merged.append((a,b,t))
+    if not merged:return cues,[],[]
+    return merged,words,changes
+
+def correct(video,cues,limit,folder,flip_x,flip_y,skip_lyrics):
+    import subprocess
+    path=folder/"ocr-request.json"
+    out=folder/"ocr-names.json"
+    path.write_text(json.dumps([cues,limit,flip_x,flip_y,skip_lyrics]),"utf8")
+    try:
+        subprocess.run([sys.executable,"-B","-X","utf8",__file__,str(video),str(out),str(path)],
+                       stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                       creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),check=True,
+                       timeout=max(180,limit/1000))
+        return json.loads(out.read_text("utf8"))
+    finally:
+        path.unlink(missing_ok=True)
+
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bin/Release/ComicOCR/ocrdeps"))
-    Path(sys.argv[2]).write_text(json.dumps(scan(sys.argv[1]),ensure_ascii=False),"utf8")
+    rows=None
+    if len(sys.argv)>3:
+        cues,limit,fx,fy,lyrics=json.loads(Path(sys.argv[3]).read_text("utf8"))
+        rows=scan(sys.argv[1],fx,fy)
+        path=Path(sys.argv[2]).with_name("speech-vad.json")
+        vad=json.loads(path.read_text("utf8")) if lyrics and path.is_file() else None
+        result,words,changes=resolve(rows,cues,limit,lyrics,vad)
+        rows=dict(cues=result,words=words,changes=changes,lines=len(rows))
+    else:rows=scan(sys.argv[1])
+    Path(sys.argv[2]).write_text(json.dumps(rows,ensure_ascii=False),"utf8")

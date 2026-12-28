@@ -1,6 +1,44 @@
 # Fast Edit · đối chiếu 219 ngày 28/12/2026
 
-## Phạm vi
+## Bản Release OCR 4 · chờ duyệt Fast Edit
+
+Kết quả mới thay cho phần số liệu lịch sử phía dưới. Đã xuất phim ở cả ba chế độ. Chưa xác nhận tương đương toàn bộ với Rinachi 219. Chưa chuyển sang BACKLOG-219.md.
+
+- EXE D0073C2C9D21D1E65E95B7DBEDBB9B221A6DDC33B456F8B1EDAD939EEA3EDE40. Chạy từ bin/Release cùng worker Python ngoài EXE trong editor. Worker được bổ sung thử lại câu dài trong lúc chạy bộ thử. 64 ca Qt/Python qua, log bin/phase8/audit-ocr4-last.log. Chỉ thử trên máy này.
+- Phim 18 phút 50 giây, zh thủ công, Whisper small, Gemini Web khách, CapCut BV074_streaming tốc độ 100%. Đo Lồng tiếng từ spoken.srt, Review từ .review-timing.json và Loi-dan.txt. Âm lượng đo trên bản phối MP4. Mốc đối chứng từ dự án Rinachi 219 và video số 4, 5, 7, 8, 9. Số 9 xuất mới. Đọc thêm mã 212 và báo cáo thay đổi 219, chưa có toàn bộ mã nguồn 219.
+- Tệp SRT có sẵn khi tắt dịch đi thẳng đến CapCut. Lượt thử hai câu đo được 0,500–2,152 và 4,000–5,508 giây. Thử riêng này ở bản OCR 3. OCR chỉ chạy trên nhận dạng tự động có chữ Trung khi chọn zh hoặc auto. Khớp tên lặp theo thời gian và phiên âm. Có thể tắt. Nếu thiếu OCR thì giữ nhận dạng. Không có từ điển riêng của bộ phim trong mã.
+- Sửa khóa tệp audio.f32 trên Windows, bảo toàn khẩu lệnh ngắn bị bộ lọc nhầm, cập nhật thời lượng phụ đề theo giọng thực kể cả khi nhập SRT hoặc có phân vai. Khi còn khoảng trống, câu dưới 400 ms được phép dùng phần dư tới ít nhất 800 ms theo cấu hình, chặn theo câu kế và cuối video. Chưa kiểm thử nhiều giọng thật. Review tóm tắt thử rút gọn câu theo thời lượng đã đo.
+- Thư mục [dữ liệu trên máy](file:///C:/Users/MarshalDev/Documents/Codex/2026-12-08/a/work/review-repeat219/) có accepted-219.csv, names-219.csv và các thư mục accepted-*. MP4 chính trong accepted-autoocr-voiceover-retry, accepted-autoocr-review, accepted-autoocr-review_summary. Lượt khôi phục trong accepted-autoocr-voiceover-resume3. Các bản có bảng nằm ở accepted-withterms-*, đã bỏ @end. Không so trực tiếp bảng sửa với kết quả nguyên bản để kết luận chất lượng tự động.
+
+| Lượt không bảng | Câu hoặc phần | Từ | Đoạn hiển thị | Giây có giọng | LUFS | Đỉnh dBTP |
+|---|---:|---:|---:|---:|---:|---:|
+| SD Lồng tiếng chạy mới | 75 | 1123 | 160 | 252,788 | −14,3 | −1,9 |
+| SD Lồng tiếng chạy tiếp | 74 | 1121 | 157 | 243,752 | −14,4 | −1,9 |
+| Rinachi 9 | 80 | 1109 | — | 254,846 | −14,1 | −1,3 |
+| Rinachi 4 | 84 | 1181 | — | 269,834 | −13,8 | −1,7 |
+| SD Review | 11 | 4408 | 755 | 884,813 | −12,1 | −1,9 |
+| Rinachi 5 và 7 | 11 | 3879 / 5204 | — | 815,692 / 1057,998 | −12,2 / −12,0 | −1,8 / −1,7 |
+| SD Tóm tắt | 9 | 4053 | 689 | 806,880 | −12,1 | −2,0 |
+| Rinachi 8 | 9 | 4195 | — | 874,592 | −12,1 | −1,9 |
+
+### Đối chứng có bảng riêng và không có @end
+
+| Chế độ | Câu hoặc phần | Từ | Đoạn hiển thị | Giây có giọng | LUFS | Đỉnh dBTP |
+|---|---:|---:|---:|---:|---:|---:|
+| Lồng tiếng | 97 | 1144 | 172 | 249,586 | −14,3 | −1,8 |
+| Review | 11 | 3945 | 673 | 797,381 | −12,1 | −1,5 |
+| Tóm tắt | 9 | 3933 | 675 | 783,648 | −12,1 | −1,7 |
+
+### Điểm cần duyệt
+
+- Ghép một đối một theo thứ tự, chênh đầu tối đa 3 giây, độ giống từ ít nhất 0,55. So số 9 với lượt mới ghép 39 cặp, còn 41 câu gốc và 36 câu SD chưa ghép. Trung vị lệch tuyệt đối đầu/cuối là 200/260 ms. Lượt chạy tiếp ghép 41 cặp, còn 39/33 câu, trung vị 0/130 ms. Số câu chưa ghép gồm câu gộp, tách và dịch khác. Xem Dialogue.csv và Unpaired.csv. Các phần Review đối chiếu theo thứ tự, không suy ra nội dung giống nhau.
+- Lượt đầu bị từ chối dịch ở câu 71. Đã chạy tiếp với 73 câu đã lưu, tạo giọng mới và xuất đủ 74 câu. Thử lại từ đầu độc lập được 75 câu. Các lần chạy không đủ ba mẫu mỗi bên. Chưa nghe thủ công toàn phim.
+- Đã nghe mẫu chạy tiếp ở 01:40,460 và 01:44,604. Hai câu “Nhanh lên” và “Theo kịp” đều được giữ. 15:48,800 lượt chạy tiếp nhận 滚 và đọc “Cút”, còn lượt chạy mới nhận 快 và đọc “Nhanh”. Đây là lệch ở bước nhận dạng. Kiểm tra thêm lặp lời ở 03:53, họ Can/Cam, địa danh, câu 71 ở 17:05,740 và giọng hát cuối phim. Tên Hoắc Tuyết Niên và Phồn Thành đã có trong bốn đầu ra tự động.
+- Review tóm tắt ít hơn số 8 khoảng 67,7 giây giọng. Không ép kéo dài hoặc chèn câu. MP4 SD 1129,767 giây, Rinachi 1129,800 giây. Chưa xác nhận các tệp RNCX, dự án nhiều lớp thực, tài khoản đăng nhập hết phiên hay toàn bộ UI.
+
+## Số liệu lịch sử
+
+### Phạm vi
 
 Chạy bản Release bằng hàng đợi Qt trên film.mp4, 480 × 200, 18 phút 49 giây. Chọn zh thủ công, Whisper small, Gemini Web khách, CapCut BV074_streaming 100%, xuất H.264/AAC 30 fps. Mở giao diện Rinachi 219 và kiểm tra mã 219 trong bộ tài liệu người dùng cung cấp. Các mốc đối chứng là những lượt Rinachi đã xuất trên cùng phim trước đó, không phải lượt chạy đồng thời. Phim có luồng hình 1129,750 s và tiếng 1129,790 s. SD xuất 33893 khung hình, ít hơn đối chứng một khung.
 

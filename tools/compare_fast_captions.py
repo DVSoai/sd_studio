@@ -57,7 +57,7 @@ def dialogue_pairs(ref, other, master, test, out):
         writer=csv.writer(f)
         writer.writerow(["Rinachi","SD","Trùng từ","Đầu R","Đầu SD","Δ đầu ms","Cuối R","Cuối SD","Δ cuối ms","R dBFS","SD dBFS","Lời R","Lời SD"])
         writer.writerows(reversed(pairs))
-    return dict(count=len(pairs),median_abs_ms=[float(np.median([abs(row[k]) for row in pairs])) for k in (5,8)] if pairs else None)
+    return dict(count=len(pairs),median_similarity=float(np.median([p[2] for p in pairs])) if pairs else None,median_abs_ms=[float(np.median([abs(row[k]) for row in pairs])) for k in (5,8)] if pairs else None)
 
 
 def compare(ref,other,master,test,out):
@@ -92,14 +92,27 @@ if __name__=="__main__":
     d=json.loads(doc.read_text("utf-8-sig"))
     cues=next(o["cues"] for o in d["objects"] if o["kind"]=="captions")
     r=[(round(c["start"]*1000),round(c["end"]*1000),c["text"]) for c in cues]
-    s=parse_srt(sd)
-    video=sd.parent.parent/"film - Fast Edit.mp4"
-    a,b=audio(original),audio(video)
-    data=dict(rinachi=compare(r,s,a,b,output/"Rinachi.csv"),sd=compare(s,r,b,a,output/"SD.csv"))
+    screen=parse_srt(sd.parent/"Fast Edit.srt")
+    spoken=sd.parent/"spoken.srt"
     timing=sd.parent/".review-timing.json"
     if timing.is_file():
         spans=json.loads(timing.read_text("utf8"))
-        prose=(sd.parent/"Loi-dan.txt").read_text("utf-8-sig").strip().split("\n\n")
+        prose=re.split(r"\n\s*\n",(sd.parent/"Loi-dan.txt").read_text("utf-8-sig").strip())
+        if len(spans)!=len(prose):raise ValueError("Mốc và lời dẫn lệch số phần")
+        s=[(x,y,t) for (x,y,*_),t in zip(spans,prose)]
+    else:
+        s=parse_srt(spoken)
+
+    video=sd.parent.parent/"film - Fast Edit.mp4"
+    a,b=audio(original),audio(video)
+    data=dict(rinachi=compare(r,s,a,b,output/"Rinachi.csv"),sd=compare(s,r,b,a,output/"SD.csv"))
+    data["display_cues"]=len(screen)
+    data["comparison_source"]="review parts" if timing.is_file() else spoken.name
+    if timing.is_file():
+        paired=list(zip(r,s))
+        data["part_count_matched"]=len(r)==len(s)
+        data["part_similarity"]=[score(t,u) for (_,_,t),(_,_,u) in paired] if len(r)==len(s) else []
+        data["unmatched"]={"rinachi":max(0,len(r)-len(s)),"sd":max(0,len(s)-len(r))}
         if len(r)==len(spans)==len(prose):
             with (output/"Review-parts.csv").open("w",encoding="utf-8-sig",newline="") as f:
                 writer=csv.writer(f)
@@ -108,11 +121,18 @@ if __name__=="__main__":
                 for i,((x,y,ref),(left,right,*_),words) in enumerate(zip(r,spans,prose),1):
                     writer.writerow([i,x,y,left,right,left-x,right-y,level(a,x,y),level(b,left,right),ref,words])
     else:
-        spoken=sd.parent/"spoken.srt"
-        units=parse_srt(spoken) if spoken.is_file() else s
-        data["comparison_source"]=spoken.name if spoken.is_file() else sd.name
-        data["wording_pairs"]=dialogue_pairs(r,units,a,b,output/"Dialogue.csv")
+        units=s
+        data["wording_pairs"]=dialogue_pairs(r,s,a,b,output/"Dialogue.csv")
         data["unmatched"]={"rinachi":len(r)-data["wording_pairs"]["count"],"sd":len(units)-data["wording_pairs"]["count"]}
     data["videos"]=[inspect_video(p) for p in (original,video)]
+    for k,units,v in zip(("rinachi","sd"),(r,s),data["videos"]):
+        text=" ".join(t for _,_,t in units)
+        duration=round(float(next(x for x in v["streams"] if x["codec_type"]=="video")["duration"])*1000)
+        info=data[k]
+        info.pop("median_abs_ms",None)
+        info.update(last_ms=units[-1][1],spoken_ms=sum(b-a for a,b,_ in units),
+                    planned_ms=duration,unvoiced_tail_ms=max(0,duration-units[-1][1]),
+                    han=len(re.findall(r"[\u4e00-\u9fff]",text)),
+                    flags=re.findall(r"\b(?:hoàng thượng|họa hứa niên|hoắc hứa niên|tổ minh|phàm thành|solanya|giá giá|i['’]m coming)\b",text,re.I))
     (output/"metrics.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
     print(data["rinachi"],data["sd"],[(v["LUFS"],v["true_peak"]) for v in data["videos"]])

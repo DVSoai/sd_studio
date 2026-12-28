@@ -185,6 +185,17 @@ def export_stt(ai, source, output, language, precise=False):
                 sys.path.insert(0,str(Path(__file__).resolve().parent))
                 sys.path.append(str(ai / "voice-runtime" / "Lib" / "site-packages"))
                 from subtitle_timing import captions
+                if fast and os.getenv("SD_SKIP_LYRICS")=="1" and language=="zh":
+                    try:
+                        from faster_whisper.vad import get_vad_model
+                        vad=get_vad_model()
+                        scores=[]
+                        for pos in range(0,len(audio),512*2048):
+                            chunk=np.array(audio[pos:pos+512*2048],copy=True)
+                            scores.extend(np.asarray(vad(np.pad(chunk,(0,-len(chunk)%512)))).reshape(-1).tolist())
+                        output.with_name("speech-vad.json").write_text(json.dumps([round(s,4) for s in scores]),"utf8")
+                    except (ImportError,RuntimeError,OSError,ValueError):
+                        print("VAD unavailable, retaining unconfirmed dialogue",flush=True)
                 segments, info = captions(model, audio[offset_ms*16:], language, recheck_missing=precise,
                                           skip_lyrics=fast and os.getenv('SD_SKIP_LYRICS')=='1')
             else:
