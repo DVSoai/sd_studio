@@ -49,6 +49,15 @@ class RecognitionTests(unittest.TestCase):
         w.receive(dict(models=dict(base=True,medium=True)))
         self.assertEqual(w.model,"base")
 
+    def test_manual_extension(self):
+        w=self.w
+        w.source=__file__
+        w.export(True)
+        w.output.setText("sample.TXT")
+        self.assertTrue(w.formats["txt"].isChecked())
+        w.submit_button.click()
+        self.assertEqual(self.last()["extension"],"txt")
+
     def test_export(self):
         w=self.w
         w.source=__file__

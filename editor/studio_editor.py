@@ -1,7 +1,9 @@
+from parameter_widgets import DragSlider, SeekSlider, Number, Integer
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+import os
 import subprocess
 import sys
 from threading import Event
@@ -134,7 +136,7 @@ class PreviewLabel(QLabel):
 
     def fit(self):
         if self.frame is not None:
-            self.setPixmap(self.frame.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            self.setPixmap(self.frame.scaled(self.size()-QSize(32,32) if self.editor.host else self.size(), Qt.AspectRatioMode.KeepAspectRatio,
                                              Qt.TransformationMode.SmoothTransformation))
 
     def frame_rect(self):
@@ -207,6 +209,12 @@ class PreviewLabel(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
+
+
+class EditorStatus(QLabel):
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(text))
 
 
 class Editor(QWidget, TimelineActions):
@@ -324,7 +332,7 @@ class Editor(QWidget, TimelineActions):
         self.back_button = self.button(header, "Quay về", self.close, "back")
         self.back_button.setObjectName("editorBack")
         self.back_button.setIconSize(QSize(14, 14))
-        self.back_button.setMinimumHeight(30)
+        self.back_button.setMinimumHeight(28)
         self.back_button.setToolTip("Quay về danh sách dự án")
         title = QLabel(self.project.name)
         self.project_heading = title
@@ -383,7 +391,6 @@ class Editor(QWidget, TimelineActions):
         stage_header.addStretch()
         tools = (
             ("Vừa khung", self.fit_selected_media, "settings"),
-            ("Cắt khung", lambda: self.library_buttons["Cắt khung"].click(), "crop"),
             ("Logo", self.add_logo, "image"),
             ("Biến đổi", self.configure_export, "transform"),
         )
@@ -406,7 +413,8 @@ class Editor(QWidget, TimelineActions):
         self.picture = PreviewLabel(self)
         self.picture.text_double_clicked.connect(self.begin_inline_title)
         stage_layout.addWidget(self.picture, 1)
-        self.preview_scrub = QSlider(Qt.Orientation.Horizontal)
+        self.preview_scrub = SeekSlider(Qt.Orientation.Horizontal)
+        self.preview_scrub.setFixedHeight(14)
         self.preview_scrub.setAccessibleName("Vị trí phát")
         self.preview_scrub.valueChanged.connect(self.seek)
         transport = QHBoxLayout()
@@ -422,6 +430,7 @@ class Editor(QWidget, TimelineActions):
         self.button(transport, "+10s", lambda: self.seek(self.position + 10_000), "end")
         self.last_frame_button = self.button(transport, "Đến cuối", lambda: self.seek(self.project.duration), "end", True)
         transport.addStretch()
+        self.button(transport, "Chụp ảnh", self.save_preview_snapshot, "image")
         self.inspector_toggle = self.button(transport, "Ẩn Chi tiết", self.toggle_inspector, "panel-hide", True)
         self.inspector_toggle.setToolTip("Hiện hoặc ẩn bảng chi tiết (F4)")
         stage_layout.addLayout(transport)
@@ -470,10 +479,10 @@ class Editor(QWidget, TimelineActions):
         self.snap_button.setChecked(True)
         self.snap_button.toggled.connect(self.toggle_snap)
         playback.addWidget(QLabel("Zoom"))
-        self.zoom = QSlider(Qt.Orientation.Horizontal)
-        self.zoom.setRange(6, 300)
+        self.zoom = DragSlider(Qt.Orientation.Horizontal)
+        self.zoom.setRange(1, 1200)
         self.zoom.setValue(100)
-        self.zoom.setFixedWidth(94)
+        self.zoom.setFixedWidth(82)
         self.zoom.setAccessibleName("Thu phóng timeline")
         self.zoom.valueChanged.connect(self.zoom_changed)
         playback.addWidget(self.zoom)
@@ -512,9 +521,11 @@ class Editor(QWidget, TimelineActions):
         split.setSizes([530, 340])
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
-        self.status = QLabel()
+        self.status = EditorStatus()
+        self.status.hide()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
+        self.status.setMaximumHeight(24)
         layout.addWidget(self.status)
 
     def set_embedded_layout(self):
@@ -523,7 +534,7 @@ class Editor(QWidget, TimelineActions):
         self.layout().setContentsMargins(8, 5, 8, 5)
         self.setMinimumSize(745, 500)
         self.picture.setMinimumSize(210, 120)
-        self.timeline_area.setMinimumHeight(218)
+        self.timeline_area.setMinimumHeight(214)
         self.workspace_split.setSizes([650, 220])
         self.selected = ""
         self.selected_ids.clear()
@@ -561,7 +572,7 @@ class Editor(QWidget, TimelineActions):
         usable = self.workspace_split.height()
         if usable > 365:
             preview_height = round(self.picture.width() * self.project.height / self.project.width)
-            upper = min(usable - 218, max(round(usable * .55), preview_height + 61))
+            upper = min(usable - 214, max(round(usable * .55), preview_height + 61))
             self.workspace_split.setSizes([upper, usable - upper])
         self.fit_timeline()
 
@@ -571,7 +582,7 @@ class Editor(QWidget, TimelineActions):
         available -= margins.left() + margins.right() + (7 if self.inspector.isHidden() else 14)
         compact = available < 420
         icon_only = available < 560
-        for button, title in zip(self.stage_buttons, ("Vừa khung", "Cắt khung", "Logo", "Biến đổi")):
+        for button, title in zip(self.stage_buttons, ("Vừa khung", "Logo", "Biến đổi")):
             text = "" if icon_only else title
             if button.text() != text:
                 button.setText(text)
@@ -593,7 +604,7 @@ class Editor(QWidget, TimelineActions):
 
         def add_page(title, page):
             index = stack.addWidget(page)
-            button = QPushButton(title)
+            button = QPushButton("Bộ lọc" if title == "Bộ lọc màu" else title)
             icons = {"Media": "media", "Văn bản": "text", "Phụ đề": "subtitle", "Cắt khung": "crop",
                      "Âm thanh": "audio", "Chuyển cảnh": "transition", "Hiệu ứng": "effect", "Bộ lọc màu": "filter"}
             button.setIcon(editor_icon(icons[title]))
@@ -733,11 +744,11 @@ class Editor(QWidget, TimelineActions):
         for label in ("Cắt trái", "Cắt phải", "Cắt trên", "Cắt dưới"):
             column.addWidget(QLabel(f"{label} (%)"))
             row = QHBoxLayout()
-            slider = QSlider(Qt.Orientation.Horizontal)
+            slider = DragSlider(Qt.Orientation.Horizontal)
             slider.setAccessibleName(label + " · thanh trượt")
             slider.setRange(0, 950)
             slider.setTracking(False)
-            field = QDoubleSpinBox()
+            field = Number()
             field.setDecimals(1)
             field.setAccessibleName(label)
             field.setRange(0, 99)
@@ -1392,7 +1403,7 @@ class Editor(QWidget, TimelineActions):
         self.property = QComboBox()
         self.property.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.property.currentIndexChanged.connect(self.refresh_property)
-        self.value = QDoubleSpinBox()
+        self.value = Number()
         self.value.setDecimals(3)
         self.easing = QComboBox()
         self.easing.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1436,7 +1447,7 @@ class Editor(QWidget, TimelineActions):
         self.transition.addItem("Không áp dụng", "")
         for key in TRANSITION_IDS:
             self.transition.addItem(TRANSITION_NAMES[key], key)
-        self.transition_duration = QDoubleSpinBox()
+        self.transition_duration = Number()
         self.transition_duration.setRange(.001, 86400)
         self.transition_duration.setDecimals(3)
         self.transition_duration.setSuffix(" s")
@@ -1932,7 +1943,7 @@ class Editor(QWidget, TimelineActions):
             percent = float(self.layer_volume.text().strip().removesuffix("%").strip().replace(",", "."))
         except ValueError:
             percent = -1
-        if 0 <= percent <= 200 and percent / 100 != track.gain:
+        if 0 <= percent <= 1000 and percent / 100 != track.gain:
             self.snapshot()
             track.gain = percent / 100
             self.changed()
@@ -1983,13 +1994,61 @@ class Editor(QWidget, TimelineActions):
                 self.project.tracks.insert(target, self.project.tracks.pop(index))
                 self.changed()
 
+    def save_preview_snapshot(self):
+        from PySide6.QtCore import QSettings
+        from timeline_render import compose, apply_filter
+        self.pause()
+        position = min(self.position, max(0, self.project.duration - 1))
+
+        def frame_at(clip, local):
+            if clip.kind != "video":
+                return self.preview.frame_at(clip, local)
+            image = source_video_frame(clip.path, clip.source_position(local), full=True)
+            if image.isNull():
+                raise ValueError("Không đọc được khung video.")
+            return apply_filter(clip, image, not clip.cover or clip.cover.active_at(self.project, position))
+
+        try:
+            image = compose(self.project, position, frame_at)
+        except RUN_ERRORS as error:
+            self.status.setText(str(error))
+            return
+        prefs = QSettings("SD Studio", "Snapshots")
+        folder = Path(prefs.value("last_dir", str(self.path.parent)))
+        if not folder.is_dir():
+            folder = self.path.parent
+        filename = folder / f"{self.path.stem}-{position}ms.png"
+        dest, fmt = QFileDialog.getSaveFileName(self, "Lưu ảnh chụp khung hình", str(filename),
+                                               "Ảnh PNG (*.png);;Ảnh JPEG (*.jpg *.jpeg)")
+        if not dest:
+            return
+        path = Path(dest)
+        if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            path = path.with_suffix(".jpg" if "JPEG" in fmt else ".png")
+            if path.exists():
+                self.status.setText("Ảnh đã tồn tại. Hãy chọn tên khác.")
+                return
+        if image.save(str(path)):
+            prefs.setValue("last_dir", str(path.parent))
+            QApplication.clipboard().setImage(image)
+            self.status.setText(f"Đã lưu ảnh {path}")
+        else:
+            self.status.setText(f"Không lưu được ảnh {path}")
+
     def zoom_changed(self, value):
+        from PySide6.QtGui import QCursor
+        viewport = self.scroll.viewport()
+        point = viewport.mapFromGlobal(QCursor.pos())
+        bar = self.scroll.horizontalScrollBar()
+        x = point.x() if viewport.rect().contains(point) else viewport.width() // 2
+        anchor = self.timeline.time_at(x + bar.value())
         self.timeline.zoom = value
         self.timeline.resize_canvas()
+        bar.setValue(round(self.timeline.x_at(anchor) - x))
 
     def fit_timeline(self):
         seconds = max(self.project.duration / 1000, 1)
-        self.zoom.setValue(max(6, min(300, int((self.scroll.viewport().width() - HEADER - 23) / seconds))))
+        self.zoom.setValue(max(1, min(1200, int((self.scroll.viewport().width() - HEADER - 38) / seconds))))
         self.scroll.horizontalScrollBar().setValue(0)
 
     def toggle_inspector(self):
@@ -2035,15 +2094,11 @@ class Editor(QWidget, TimelineActions):
             return
         folder = ""
         if choice == 2:
-            import os
-            config = Path(os.environ.get("LOCALAPPDATA", "")) / "Rinachi Studio-clone" / "media-library.txt"
-            try:
-                folder = config.read_text(encoding="utf-8-sig").strip()
-            except OSError:
-                pass
-            if not folder or not Path(folder).is_dir():
-                QMessageBox.information(self, "Từ kho", "Mở Kho và chọn thư mục trước khi nhập phương tiện từ kho.")
-                return
+            from video_library import pick_media
+            release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
+            files=pick_media(self,release,(0,1,2))
+            if files:self.register_media(files)
+            return
         filenames, _ = QFileDialog.getOpenFileNames(self, "Chọn tệp phương tiện", folder, "Media (*.rnv *.mp4 *.mkv *.mov *.webm *.avi *.mp3 *.aac *.wav *.flac *.m4a *.ogg *.png *.jpg *.jpeg *.bmp *.webp);;Tất cả (*.*)")
         self.register_media(filenames)
 
@@ -2859,8 +2914,21 @@ class Editor(QWidget, TimelineActions):
             self.status.setText("Mở khóa layer hoặc tách nhóm Watermark để chỉnh sửa.")
             return
         frame = self.picture.frame
-        dialog = WatermarkDialog(self, clip, max(1000, self.project.duration), frame.toImage() if frame else QImage())
+        videos = sorted((item for item in self.project.clips if item.kind == "video"),
+                        key=lambda item: item is not selected)
+        dialog = WatermarkDialog(self, clip, max(1000, self.project.duration),
+                                 frame.toImage() if frame else QImage(), videos=videos)
         if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dialog.source_changed:
+            if any(self.project.find_track(item.track).locked for item in videos):
+                self.status.setText("Mở khóa các layer video trước khi thay vùng xóa watermark.")
+                return
+            self.snapshot()
+            self.project.watermark_removal = dialog.source_config
+            for video in videos:
+                video.watermark_removal = dialog.source_config
+            self.changed(seek=True)
             return
         self.snapshot()
         if dialog.remove_requested:
@@ -2871,7 +2939,7 @@ class Editor(QWidget, TimelineActions):
                 self.changed(seek=True)
             return
         details = dialog.values()
-        duration = max(1, self.project.duration or round(dialog.duration.value() * 1000))
+        duration = max(1, self.project.duration or 1000)
         if clip:
             clip.text, clip.font_family, clip.color = details
             if not self.project.fits(clip.track, 0, duration, clip.id):
@@ -3274,7 +3342,7 @@ class Editor(QWidget, TimelineActions):
             form = QFormLayout(dialog)
             axes = []
             for title, value in (("Chiều rộng", self.project.width), ("Chiều cao", self.project.height)):
-                field = QSpinBox()
+                field = Integer()
                 field.setAccessibleName(title)
                 field.setRange(2, 3840)
                 field.setSingleStep(2)
@@ -3327,24 +3395,36 @@ class Editor(QWidget, TimelineActions):
             if options.rate_control == "bitrate":
                 quality = f"{options.video_kbps / 1000:g} Mbps"
             settings = f"{path.suffix[1:].upper()} · {width} × {height} · {options.fps or self.project.fps} fps · {quality}"
-            cancel = Event()
-            progress = ExportProgress(self, path, settings, cancel)
-            progress.finished.connect(progress.deleteLater)
-            self.video_progress = progress
-            progress.show()
-            self.export_button.setEnabled(False)
-            self.status.setText("Đang xuất timeline…")
-            previous = None
+            self.start_video_export(deepcopy(self.project), path, options, settings)
 
-            def update(stage, percent, message):
-                nonlocal previous
-                if message or previous != (stage, percent):
-                    previous = stage, percent
-                    self.video_stage.emit(stage, percent, message)
+    def start_video_export(self, project, path, options, settings, retrying=False):
+        cancel = Event()
+        progress = ExportProgress(self, path, settings, cancel)
+        progress.finished.connect(progress.deleteLater)
+        self.video_progress = progress
+        def retry():
+            if self.pending is None and progress.finished_export:
+                progress.accept()
+                self.start_video_export(project, path, options, settings, retrying=True)
 
-            self.pending = self.executor.submit(export_timeline, deepcopy(self.project), path, options,
-                                                update=update, cancel=cancel)
-            self.poll_export.start()
+        progress.retry.clicked.connect(retry)
+        if retrying:
+            progress.append_log("Bắt đầu xuất lại với cấu hình trước đó.")
+        progress.show()
+        self.export_button.setEnabled(False)
+        self.status.setText("Đang xuất timeline…")
+        previous = None
+
+        def update(stage, percent, message):
+            nonlocal previous
+            if message or previous != (stage, percent):
+                previous = stage, percent
+                self.video_stage.emit(stage, percent, message)
+
+        self.pending = self.executor.submit(export_timeline, project, path, options,
+                                            update=update, cancel=cancel, journal=True)
+        self.poll_export.start()
+
 
     def update_video_progress(self, stage, percent, message):
         if self.video_progress is not None:
@@ -3391,7 +3471,8 @@ class Editor(QWidget, TimelineActions):
 
 
 STYLE = """
-QWidget { background: #1c222d; color: #e8edf7; font: 10pt "Segoe UI"; }
+QWidget { background: #111824; color: #edf3fc; font: 12px "Segoe UI"; }
+QLabel { background: transparent; }
 QLabel#title { font-size: 16pt; font-weight: 700; }
 QPushButton#titleCard { background: #222c3a; border: 1px solid #39475a; border-radius: 7px; padding: 0; }
 QPushButton#titleCard:hover, QPushButton#titleCard:focus { background: #2d3a4c; border-color: #7291b6; }
@@ -3427,7 +3508,7 @@ Editor[embedded="true"] QLabel#title { font-size: 14px; }
 QLabel#projectProfile { padding: 4px 8px; background: #242e3d; border: 1px solid #36445a; border-radius: 5px; }
 QLabel#playerHeading { font-size: 12px; font-weight: 700; }
 QPushButton#stageTool { font-size: 11px; padding: 2px 5px; }
-QPushButton#mediaImport { background: #a0b2dd; color: #192133; font-weight: 700; }
+QPushButton#mediaImport { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6766f6,stop:1 #5248dc); color:white; min-height:19px; border-color:#8980ff; font-weight: 700; }
 QListWidget#mediaGallery { padding: 2px; background: #151a23; }
 QListWidget#mediaGallery::item { padding: 3px; border-radius: 5px; background: #232c39; }
 QListWidget#mediaGallery::item:selected { background: #30415a; }
@@ -3439,7 +3520,12 @@ QLabel#layerCount { color: #a0afc4; font-size: 11px; }
 QLabel#audioInspectorHeading { color: #bcb8d4; font-size: 11px; font-weight: 700; }
 QLineEdit#layerVolume { background: #171c24; border: 1px solid #374254; border-radius: 6px; padding: 4px 6px; }
 QPushButton#removeLayer { color: #eba5a5; border-color: #80515d; }
-QPushButton#libraryTab:checked { background: #394b67; border-color: #91abdf; }
+QPushButton#libraryTab {font-size:11px; padding:4px 8px; border-radius:8px; background:#243047; border-color:#394964;}
+QPushButton#libraryTab:checked { background:#263457; border:2px solid #968bff; }
+QLabel#preview {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #122632,stop:1 #1e172f);border:none;}
+QPushButton#editorBack {padding:3px 7px;min-height:21px;}
+QPushButton#stageTool {padding:2px 7px;}
+QScrollArea {border:none;}
 QTabBar::tab { color: #b8c7dd; padding: 7px 8px; background: #222b3a; border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { color: #f1f5ff; background: #303c50; border-bottom-color: #a6bce8; }
 QTabWidget#clipInspectorTabs::pane { border: 0; }
@@ -3450,10 +3536,10 @@ QPushButton, QComboBox, QDoubleSpinBox, QListWidget {
 }
 QLineEdit#inspectorNumber { color: #e8edf7; background: #242d3c; border: 1px solid #4b5b71; border-radius: 5px; padding: 1px 5px; }
 QPushButton:hover { background: #343f51; }
-QPushButton#primary { background: #d4abba; color: #2d202c; font-weight: 700; }
-QPushButton#editorPlay { background: #9fb0db; color: #151d31; font-weight: 700; }
+QPushButton#primary { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #7160f7,stop:1 #3abde7); color: white; font-weight: 700; }
+QPushButton#editorPlay { background: #5651e2; color:white; font-weight: 700; }
 QPushButton#editorVoice { background:#284652; color:#e1f6ff; border-color:#69daeb; font-weight:700; }
-QPushButton#editorReview { background:#3f3151; color:#efdef6; border-color:#d6a1f5; font-weight:700; padding:5px 4px; }
+QPushButton#editorReview { background:#383782; color:#efdef6; border-color:#d6a1f5; font-weight:700; padding:5px 4px; }
 QPushButton#editorSnap:checked { background:#2d3b53; border-color:#819cce; }
 QPushButton#compactButton, QPushButton#mediaAddButton { padding: 3px; }
 QPushButton#mediaAddButton::menu-indicator { image: none; width: 0; }
@@ -3479,8 +3565,13 @@ def main():
     embedded = len(sys.argv) == 4 and sys.argv[2] == "--embed"
     if len(sys.argv) != 2 and not embedded:
         return 2
-    app = QApplication(["Rinachi Studio-clone", "-platform", "windows:dpiawareness=0"] if embedded else [])
+    os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",")
+    app = QApplication(["SD Studio", "-platform", "windows:dpiawareness=0"] if embedded else [])
     app.setStyleSheet(STYLE)
+    if getattr(sys,"frozen",False):
+        app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent/"app-icon.ico")))
+    else:
+        app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[1]/"assets/app-icon.ico")))
     try:
         path = Path(sys.argv[1])
         project = TimelineProject.load(path)

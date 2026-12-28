@@ -11,8 +11,8 @@ class Cue:
     text: str
 
     def __post_init__(self):
-        if not 0 <= self.start < self.end <= MAX_MS:
-            raise ValueError("Mốc Ra phải sau mốc Vào và thời gian phải nằm trong 00–99 giờ.")
+        if self.end-self.start<20 or not 0 <= self.start < self.end <= MAX_MS:
+            raise ValueError("Mốc Ra phải sau mốc Vào ít nhất 20 ms và thời gian phải nằm trong 00–99 giờ.")
 
 
 def stamp(ms, ass=False):
@@ -25,10 +25,11 @@ def stamp(ms, ass=False):
 
 
 def parse_time(text):
-    match = re.fullmatch(r'(\d{1,2}):([0-5]\d):([0-5]\d)[.,](\d{3})',text.strip())
+    match = re.fullmatch(r'(\d{1,2}):([0-5]\d):([0-5]\d)(?:[.,](\d{1,3}))?',text.strip())
     if not match:
         raise ValueError("Nhập mốc dạng 00:00:00.000")
-    h,m,s,f = map(int,match.groups())
+    h,m,s = map(int,match.groups()[:3])
+    f = int((match[4] or "").ljust(3,"0"))
     return ((h*60+m)*60+s)*1000+f
 
 
@@ -41,7 +42,10 @@ def read_srt(text):
         if len(lines)<2 or '-->' not in lines[0]:
             raise ValueError(f"Đoạn SRT thứ {i} bị thiếu thời gian hoặc nội dung.")
         a,b = lines[0].split('-->',1)
-        result.append(Cue(parse_time(a),parse_time(b),'\n'.join(lines[1:])))
+        start,end=parse_time(a),parse_time(b)
+        if end<=start:raise ValueError(f"Đoạn SRT thứ {i} có mốc kết thúc không hợp lệ.")
+        start=min(MAX_MS-20,start)
+        result.append(Cue(start,max(start+20,end),'\n'.join(lines[1:])))
     return sorted(result,key=lambda c:c.start)
 
 

@@ -1,3 +1,4 @@
+from parameter_widgets import DragSlider, SeekSlider, Number, Integer
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QSlider, QVBoxLayout, QWidget
@@ -18,7 +19,7 @@ class InspectorValue(QWidget):
         layout.addWidget(title)
         row = QHBoxLayout()
         row.setSpacing(7)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = DragSlider(Qt.Orientation.Horizontal)
         self.slider.setAccessibleName(label)
         self.slider.setRange(0, round((high - low) / step))
         self.number = QLineEdit()

@@ -96,7 +96,7 @@ class SubtitleDialog(QDialog):
     def clips(self, track_id):
         audio = self.kind.currentData() == "audio"
         return sorted((clip for clip in self.project.clips if clip.track == track_id and
-                       (clip.has_audio if audio else clip.kind == "text" and clip.watermark is None)),
+                       (clip.has_audio if audio else clip.kind == "text" and clip.watermark is None and getattr(clip, "logo", None) is None)),
                       key=lambda clip: clip.start)
 
     def refresh_source(self):

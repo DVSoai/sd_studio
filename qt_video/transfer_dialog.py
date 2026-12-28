@@ -182,11 +182,12 @@ class TransferDialog(QDialog):
         self.elapsed = QLabel()
         row.addWidget(self.elapsed, 1)
         row.addWidget(QLabel("Video tải xong được giữ lại."))
-        self.bubble = QPushButton(icon("download"), "Đang tải · 0%", queue.page)
+        self.bubble = QPushButton(icon("download"), "Đang tải · 0%", queue.page.window())
         self.bubble.setFixedSize(166, 40)
         self.bubble.setToolTip("Mở tiến độ tải video")
         self.bubble.setStyleSheet("QPushButton{background:#222a48;color:#edf5ff;border:1px solid #777ae6;border-radius:19px;font-weight:600} QPushButton:hover{background:#353f71}")
         self.bubble.clicked.connect(self.show)
+        self.destroyed.connect(self.bubble.deleteLater)
         self.bubble.hide()
         hide = QPushButton(icon("sidebar-collapse"), "Ẩn")
         hide.setToolTip("Ẩn cửa sổ và tiếp tục tải")
@@ -208,7 +209,7 @@ class TransferDialog(QDialog):
         self.done.setText(f"0 / {len(self.rows)}")
 
     def position_bubble(self):
-        page = self.parentWidget()
+        page = self.bubble.parentWidget()
         self.bubble.move(max(0,page.width()-184), max(0,page.height()-62))
         self.bubble.raise_()
 

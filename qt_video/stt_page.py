@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog,
     QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QWidget)
 from tts_page import SpeechWorkbench, STYLE, combo, label, layout, panel, row
 
-FILTER = "Âm thanh và video (*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov *.mkv *.webm *.avi *.wma *.opus);;Tất cả tệp (*)"
+FILTER = "Âm thanh và video (*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov *.mkv *.webm *.avi *.wma *.opus *.rnv);;Tất cả tệp (*)"
 SKIN = """
 QFrame#tabs {background:#161b25;border:1px solid #343d50;border-radius:9px}
 QPushButton#choice {background:transparent;border:none;padding:0 3px;color:#c6cfe0}
@@ -64,6 +64,7 @@ class RecognitionPage(SpeechWorkbench):
         self.path.setFixedHeight(38)
         line.addWidget(self.path,1)
         self.pick=self.button(line,"Chọn tệp",self.choose,"open",101)
+        self.shelf_pick=self.button(line,"Từ Kho",self.choose_library,"open",88)
         transport=row(opts,12)
         self.play=self.button(transport,"Phát âm thanh",self.toggle,"play",130)
         self.mute=self.button(transport,"Tắt tiếng",self.mute_audio,width=75,height=32)
@@ -144,9 +145,10 @@ class RecognitionPage(SpeechWorkbench):
         self.start.setEnabled(self.direct or (ready and not self.busy))
         self.start.setText("Dừng nhận dạng" if self.direct else "Nhận dạng và lưu tệp")
         self.start.setIcon(self.host.icon("stop" if self.direct else "play"))
-        self.add.setEnabled(ready and not self.busy and self.jobs.get("count",0)<5)
+        self.add.setEnabled(ready and not self.direct and self.jobs.get("count",0)<5)
         self.copy.setEnabled(bool(self.result.toPlainText()))
         self.pick.setEnabled(not self.direct)
+        self.shelf_pick.setEnabled(not self.direct)
         self.play.setEnabled(bool(self.source))
         self.mute.setEnabled(bool(self.source))
 
@@ -184,6 +186,20 @@ class RecognitionPage(SpeechWorkbench):
             if path:self.request("vad",source=self.source,output=path)
         menu.deleteLater()
 
+    def choose_library(self):
+        import sys
+        from video_library import pick_media
+        from PySide6.QtWidgets import QInputDialog,QMessageBox
+        if self.direct:return
+        kind,ok=QInputDialog.getItem(self,"Từ Kho","Loại tệp",["Video","Âm thanh"],0,False)
+        if not ok:return
+        release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
+        paths=pick_media(self,release,int(kind=="Âm thanh"))
+        if not paths:return
+        if len(paths)!=1:
+            return QMessageBox.information(self,"Nhận dạng","Chọn một video, tệp ghép ảo hoặc âm thanh.")
+        self.load(paths[0])
+
     def choose(self):
         path,_=QFileDialog.getOpenFileName(self,"Chọn tệp",self.source,FILTER)
         if path:self.load(path)
@@ -204,10 +220,22 @@ class RecognitionPage(SpeechWorkbench):
         self.path.setCursorPosition(0)
         self.result.clear()
         self.status.setText("Sẵn sàng nhận dạng.")
-        self.player.setSource(QUrl.fromLocalFile(path))
+        virtual=path.lower().endswith(".rnv")
+        self.player.setSource(QUrl() if virtual else QUrl.fromLocalFile(path))
+        self.seek.setEnabled(not virtual)
+        self.play.setText("Phát ghép ảo" if virtual else "Phát âm thanh")
+        if virtual:self.status.setText("Ghép ảo · Nhận dạng theo thời gian toàn bộ các tập.")
         self.enable()
 
     def toggle(self):
+        if self.source.lower().endswith(".rnv"):
+            from PySide6.QtCore import QProcess
+            from video_library import python_for
+            import sys
+            project=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
+            if not QProcess.startDetached(str(python_for(project)),["-B","-X","utf8",str(project/"editor/rnv.py"),"play",self.source]):
+                self.status.setText("Không mở được trình phát ghép ảo.")
+            return
         if self.player.isPlaying():self.player.pause()
         else:self.player.play()
 
@@ -259,6 +287,7 @@ class RecognitionPage(SpeechWorkbench):
         location=row(box,15)
         self.output=QLineEdit()
         self.output.setFixedHeight(44)
+        self.output.textChanged.connect(self.sync_extension)
         location.addWidget(self.output,1)
         self.button(location,"Duyệt tệp...",self.browse,"open",113,44)
         self.formats["srt"].setChecked(True)
@@ -272,6 +301,12 @@ class RecognitionPage(SpeechWorkbench):
         self.submit_button.setStyleSheet("QPushButton#primary:enabled{background:#8b5cf6;border:0}")
         d.finished.connect(lambda:setattr(self,"export_box",None))
         d.open()
+
+    def sync_extension(self,text):
+        suffix=Path(text.strip()).suffix.lower()[1:]
+        if suffix in self.formats:
+            self.extension=suffix
+            self.formats[suffix].setChecked(True)
 
     def change_format(self,ext):
         self.extension=ext
@@ -293,6 +328,8 @@ class RecognitionPage(SpeechWorkbench):
             self.formats.get(ext,self.formats[self.extension]).click()
 
     def submit(self,queued):
+        path=Path(self.output.text().strip())
+        if path.is_absolute() and path.parent.is_dir():self.folder=path.parent
         self.submit_button.setEnabled(False)
         self.request("add" if queued else "direct",source=self.source,output=self.output.text().strip(),
                      extension=self.extension,model=self.model,language=self.language.currentData(),
@@ -339,8 +376,9 @@ class RecognitionPage(SpeechWorkbench):
             if d.get("queued"):self.open_queue()
             else:
                 self.direct=True
-                self.player.setPosition(0)
-                self.player.play()
+                if not self.source.lower().endswith('.rnv'):
+                    self.player.setPosition(0)
+                    self.player.play()
         if d.get("started") or d.get("prepare"):
             self.result.clear()
             self.result.setReadOnly(True)

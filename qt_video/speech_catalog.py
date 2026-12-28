@@ -142,7 +142,7 @@ def catalog(root,profile):
     voices["profile"] = [[i,v[0]] for i,v in refs.items()]
     selected = {}
     for key,items in voices.items():
-        val = read("voice-name" if key=="windows" else "tts-voice-"+key)
+        val = read("tts-voice-"+key) or (read("voice-name") if key=="windows" else "")
         if key=="vieneu" and not val.startswith("__"):
             val = "__vieneu_preset__:"+(val or "Adam bựa")
         if key=="google" and not val.startswith("google:"):

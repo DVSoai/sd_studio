@@ -109,7 +109,13 @@ def main():
             from video_page import QApplication, VideoPage, QPushButton
             app = QApplication([])
             page = VideoPage(EXE)
-            page.request = lambda payload, callback: callback(query(**payload))
+            def request(payload,callback,progress=None):
+                if payload["action"]=="download-next":
+                    assert progress
+                    progress({"url":jobs[1]["Url"],"progress":"50 128 1024"})
+                    assert dialog.progress_rows[jobs[1]["Url"]].rate.text().endswith("/s")
+                callback(query(**payload))
+            page.request=request
             page.queue_loaded(query("queue"))
             dialog = page.queue_dialog
             row = dialog.items.itemAt(0).widget()

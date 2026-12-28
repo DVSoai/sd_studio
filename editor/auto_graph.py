@@ -142,6 +142,8 @@ def next_time(o,now=None):
     now=now or datetime.now()
     mode=o.get("Mode","daily")
     if mode=="interval":
+        if o.get("start_at") and not o.get("last_run_at"):
+            return datetime.fromisoformat(o["start_at"])
         unit=o.get("unit","minutes")
         return now+timedelta(**{unit:max(1,int(o.get("Minutes",60)))})
     if mode=="dates":

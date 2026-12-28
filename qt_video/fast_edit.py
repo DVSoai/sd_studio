@@ -97,17 +97,6 @@ from subtitle_tracks import write_cues,parse_srt
 from PySide6.QtWidgets import QFontComboBox
 
 
-class ShelfSignal(QObject):
-    done=Signal(list)
-
-class ShelfScan(QRunnable):
-    def __init__(self):
-        super().__init__()
-        self.events=ShelfSignal()
-
-    def run(self):
-        self.events.done.emit([str(item["path"]) for item in scan(state_folder(),0)])
-
 from fast_tools import Tools,StageGraph
 from fast_artifacts import INPUTS
 class FastEdit(QStackedWidget,Tools):
@@ -1026,7 +1015,12 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if not self.strip.cues:return self.warn("Chưa có lời thoại. Chọn SRT hoặc xử lý video trước.")
         f=QFileDialog.getSaveFileName(self,"Xuất phụ đề ra SRT","Fast Edit.srt","SRT (*.srt)")[0]
         if f:
-            try:write_cues(Path(f),self.strip.cues)
+            try:
+                from tempfile import TemporaryDirectory
+                with TemporaryDirectory(dir=Path(f).parent) as folder:
+                    tmp=Path(folder)/"captions.srt"
+                    write_cues(tmp,self.strip.cues)
+                    tmp.replace(f)
             except OSError as exc:self.warn(exc)
 
     def media_status(self,status):
@@ -1319,25 +1313,39 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.inspect(self.tool)
         if self.path:self.mark(self.dirty)
 
+    def snapshot_history(self,action):
+        from zlib import compress
+        data=[self.records,self.index,self.options,self.seek.value(),self.all.isChecked(),self.new_options]
+        return compress(json.dumps(data,ensure_ascii=False,separators=(",",":")).encode(),1),action
+
+    def trim_history(self):
+        total=sum(len(data) for data,_ in self.undo+self.redo)
+        while len(self.undo)+len(self.redo)>50 or total>8388608:
+            data,_=(self.undo or self.redo).pop(0)
+            total-=len(data)
+
     def remember(self,key=None,action="Chỉnh thiết lập"):
         import time
         now=time.monotonic()
-        if not key or key!=getattr(self,"last_key",None) or not self.undo or now-self.last_time>.5:
-            self.undo.append(deepcopy((self.records,self.index,self.options,self.seek.value(),self.all.isChecked(),self.new_options,action)))
-            cost=max(1,len(json.dumps(self.undo[-1],ensure_ascii=False).encode()))
-            self.undo=self.undo[-max(1,min(50,8388608//cost)):]
-        self.last_key,self.last_time=key,now
         self.redo.clear()
+        if not key or key!=getattr(self,"last_key",None) or not self.undo or now-self.last_time>=.5:
+            self.undo.append(self.snapshot_history(action))
+            self.trim_history()
+        self.last_key,self.last_time=key,now
         self.mark()
 
     def restore(self,forward):
         if self.busy:return
         a,b=(self.redo,self.undo) if forward else (self.undo,self.redo)
         if not a:return
-        action=a[-1][-1]
-        b.append(deepcopy((self.records,self.index,self.options,self.seek.value(),self.all.isChecked(),self.new_options,action)))
+        from zlib import decompress
+        data,action=a[-1]
+        current=self.snapshot_history(action)
+        self.records,i,self.options,pos,apply_all,self.new_options=json.loads(decompress(data))
+        a.pop()
+        b.append(current)
+        self.trim_history()
         self.last_key=None
-        self.records,i,self.options,pos,apply_all,self.new_options,_=a.pop()
         self.all.setChecked(apply_all)
         self.refresh(i)
         if pos:self.seek_to(pos)
@@ -1477,31 +1485,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.add([u.toLocalFile() for u in e.mimeData().urls()])
 
     def shelf(self,new_project=False):
-        d=QDialog(self)
-        d.setWindowTitle("Kho video")
-        d.resize(670,490)
-        l=box(d,12)
-        search=QLineEdit()
-        search.setPlaceholderText("Tìm video...")
-        l.addWidget(search)
-        items=QListWidget()
-        items.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        l.addWidget(items)
-        def populate(files):
-            items.addItems(files)
-            d.setWindowTitle(f"Kho video · {len(files)}")
-        def filt(text):
-            for i in range(items.count()):
-                it=items.item(i)
-                it.setHidden(text.casefold() not in it.text().casefold())
-        search.textChanged.connect(filt)
-        line(l,None,self.btn("Đóng",d.reject),self.btn("Thêm video",d.accept,"",True))
-        task=ShelfScan()
-        task.events.done.connect(populate,Qt.QueuedConnection)
-        QThreadPool.globalInstance().start(task)
-        if d.exec():
-            paths=[i.text() for i in items.selectedItems()]
-            if not paths:return self.warn("Chọn video trong Kho.")
+        from video_library import pick_media
+        paths=pick_media(self,self.exe.parent)
+        if paths:
             if new_project:self.create_from_library(paths)
             else:self.add(paths)
 
@@ -1986,7 +1972,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if not selected:return self.warn("Chọn ít nhất một video trong hàng đợi.")
             pending=[i for i in selected if not self.records[i].get("result") or not Path(self.records[i]["result"]).is_file()]
             if not pending and QMessageBox.question(self,"Fast Edit","Xuất lại toàn bộ sang tệp mới?")!=QMessageBox.Yes:return
-            self.begin(pending or selected)
+            if pending:self.begin(pending)
+            else:self.begin(selected,reuse=True)
         elif QMessageBox.question(self,"Fast Edit","Dừng xử lý? Các video hoàn thành sẽ được giữ lại.")==QMessageBox.Yes:
             self.cancelled=True
             self.pending.clear()

@@ -6,6 +6,10 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 
 ICON_ASSETS = Path(__file__).resolve().parent.parent / "assets" / "editor-icons"
+BUNDLED = Path(__file__).resolve().parent / "action-icons"
+ORIGINAL = ICON_ASSETS.parent / "studio" / "desktop" / "assets" / "icons"
+if (BUNDLED.parent / "editor-icons").is_dir():
+    ICON_ASSETS = BUNDLED.parent / "editor-icons"
 ASSET_NAMES = {
     "align_left": "text-align-left", "align_center": "text-align-center", "align_right": "text-align-right",
     "back": "back", "undo": "undo", "redo": "redo", "save": "save", "export": "export-dark", "split": "split",
@@ -15,10 +19,10 @@ ASSET_NAMES = {
     "volume": "editor-layer-sound", "mute": "editor-layer-muted", "up": "editor-layer-up", "down": "editor-layer-down",
     "fit": "editor-fit", "crop": "editor-crop", "text": "text", "subtitle": "captions", "image": "image",
     "media": "film", "transition": "overlay", "effect": "editor-effects", "filter": "editor-filters",
-    "transform": "settings", "help": "help", "play": "play-dark", "pause": "pause-dark",
+    "transform": "settings", "help": "help", "play": "play", "pause": "pause-dark",
     "start": "previous", "end": "next", "settings": "settings", "shield": "shield", "mask-sub": "mask-sub",
     "panel-hide": "panel-hide", "panel-show": "panel-show", "import": "import-dark", "search": "search",
-    "review": "review", "voice": "voice", "editor-color": "editor-color",
+    "review": "film", "voice": "voice", "editor-color": "editor-color",
 }
 
 # The coordinates share a 24px grid so neighbouring tools have the same stroke weight.
@@ -93,7 +97,8 @@ def editor_icon(name, color="#d5e0f3"):
     pixmap.fill(Qt.GlobalColor.transparent)
     asset = ASSET_NAMES.get(name)
     if asset is not None:
-        source = ICON_ASSETS / (asset + ".svg")
+        source = next((folder/(asset+".svg") for folder in (BUNDLED, ORIGINAL, ICON_ASSETS)
+                       if (folder/(asset+".svg")).is_file()), ICON_ASSETS/(asset+".svg"))
         renderer = QSvgRenderer(str(source)) if source.is_file() else None
         if renderer is not None and renderer.isValid():
             painter = QPainter(pixmap)

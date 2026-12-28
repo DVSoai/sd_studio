@@ -51,8 +51,22 @@ def validate(source,id,address,title):
 
 
 def run(cmd,timeout=70,report=None):
+    # Restrict bundled helpers to the downloader process. Never modify system PATH.
+    exe=Path(cmd[0])
+    if exe.name.lower()=="yt-dlp.exe":
+        with tempfile.TemporaryDirectory(prefix="sd-link-") as temp:
+            from link_profiles import cookie_options
+            options=cookie_options(str(cmd[-1]),Path(temp))
+            env=os.environ.copy()
+            if (exe.parent/"phantomjs.exe").is_file():
+                env["PATH"]=str(exe.parent)+os.pathsep+env.get("PATH","")
+            return _run([cmd[0],*options,*cmd[1:]],timeout,report,env)
+    return _run(cmd,timeout,report,None)
+
+
+def _run(cmd,timeout,report,env):
     with subprocess.Popen(list(map(str,cmd)),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT,encoding="utf8",errors="replace",creationflags=FLAGS) as proc:
+                          stderr=subprocess.STDOUT,encoding="utf8",errors="replace",creationflags=FLAGS,env=env) as proc:
         timer=Timer(timeout,proc.kill)
         timer.start()
         output=[]
@@ -320,17 +334,24 @@ class Catalog:
         return rows
 
     def scan_links(self,q):
-        if links(q)!=[q] or platform(q)=="Video":
+        if q.startswith("ytsearch:") and q[9:].strip():
+            q=f"ytsearch{min(self.scan,50)}:"+q[9:].strip()
+            source="YouTube"
+        elif links(q)!=[q] or platform(q)=="Video":
             raise ValueError("Liên kết kênh không được hỗ trợ.")
-        if platform(q)=="Facebook" and "/videos" in q:
-            text=run(node(self.release,"facebook",q.split("?")[0],self.scan),100)
+        else:source=platform(q)
+        if source=="Facebook" and re.search(r"/(?:videos|reels)/?$",q.split("?")[0]):
+            from link_profiles import cookie_options
+            with tempfile.TemporaryDirectory(prefix="sd-fb-") as temp:
+                profile=cookie_options(q,Path(temp))
+                text=run(node(self.release,"facebook",q.split("?")[0],self.scan,*profile),100)
         else:
             text=run(ytdlp(self.release)+["--yes-playlist","--flat-playlist","--playlist-end",self.scan,"-j","--",q],150)
         rows=[]
         for line in text.splitlines():
             item=json.loads(line)
             url=item.get("webpage_url") or item.get("url","")
-            if links(url)==[url] and platform(url)==platform(q) and not any(row["address"]==url for row in rows):
+            if links(url)==[url] and platform(url)==source and not any(row["address"]==url for row in rows):
                 rows.append(dict(id=item["id"],address=url,title=item.get("title") or url,
                             cover=item.get("thumbnail") or next((t["url"] for t in item.get("thumbnails") or [] if t.get("url")),""),author=item.get("uploader",""),
                             duration=int(item.get("duration") or 0),badge=platform(url),source=platform(url)))
@@ -362,7 +383,12 @@ class Catalog:
                     directory.mkdir(parents=True,exist_ok=True)
                     atomic(path,data)
                     entries=sorted(directory.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
-                    for stale in entries[128:]:stale.unlink(missing_ok=True)
+                    try:budget=max(1,min(4096,int((self.root/"catalog-cache-mb.txt").read_text("utf-8-sig"))))*1048576
+                    except (ValueError,OSError):budget=200*1048576
+                    used=0
+                    for i,entry in enumerate(entries):
+                        used+=entry.stat().st_size
+                        if i>=128 or used>budget:entry.unlink(missing_ok=True)
             except OSError:pass
         return obj
 
@@ -394,7 +420,19 @@ class Catalog:
         elif a=="huolong-page":
             data=huolong(q,r.get("genre",""),page)
         elif a=="mango-page":
-            data=mango(q,cat,topic,page,self.scan)
+            if q.startswith(("https://","http://")):
+                u=urlsplit(q)
+                match=re.fullmatch(r"/b/(\d+)/(\d+)\.html/?",u.path)
+                if not match or platform(q)!="MangoTV":
+                    raise ValueError("Dán liên kết tập MangoTV dạng /b/mã-bộ/mã-tập.html.")
+                sid,vid=match.groups()
+                address=f"https://www.mgtv.com/b/{sid}/{vid}.html"
+                episodes=mango_episodes(sid,address)
+                if not episodes:raise ValueError("Không tìm thấy tập trong bộ MangoTV.")
+                title=re.split(r"\s+第?\d+集",episodes[0]["title"] or "")[0] or "MangoTV "+sid
+                data=dict(series=[dict(id=sid,address=address,title=title,cover="",episodes=len(episodes))],hasNext=False)
+                q=""
+            else:data=mango(q,cat,topic,page,self.scan)
         elif a=="link-page":
             data=self.scan_links(q)
         elif a in ("xhs-page","douyin-page"):
@@ -432,6 +470,9 @@ class Catalog:
                     raise
                 data=self.read("bilibili","ids",",".join(dict.fromkeys(ids)),page,self.scan)
             data["direct"]=mode=="video"
+        elif a=="source-page" and source in ("Facebook","TikTok"):
+            from public_discovery import search_social
+            data=search_social(source,q,self.scan)
         elif a=="source-page" and source in ("Internet Archive","Wikimedia Commons"):
             data=public_archive(source,q,page)
         elif source in SERIES:
@@ -511,6 +552,56 @@ def direct_mp4(url,dest,result,report):
             return
     raise ValueError("Không thể tải tiếp. Hãy thử lại.")
 
+def fragment_folder(job):
+    import hashlib
+    target=Path(job["Path"])
+    tag=json.dumps([target.name,job["Url"],job.get("Quality") or "best"])
+    return target.parent/(".sd-fragments-"+hashlib.sha256(tag.encode()).hexdigest()[:32])
+
+
+def clear_fragments(job):
+    folder=fragment_folder(job)
+    if not folder.is_dir() or folder.is_symlink() or os.path.isjunction(folder):return
+    for entry in folder.iterdir():
+        if entry.is_file() and (entry.name=="manifest.sha256" or re.fullmatch(r"result[.][A-Za-z0-9_.-]+",entry.name)):
+            entry.unlink(missing_ok=True)
+    try:folder.rmdir()
+    except OSError:pass
+
+
+def fragment_options(job,media_url):
+    """Only resume a finite media playlist with an unchanged segment list."""
+    import hashlib
+    if not urlsplit(media_url).path.lower().endswith(".m3u8") or platform(job["Url"])=="Manju":return []
+    try:
+        with requests.get(media_url,stream=True,timeout=(5,10)) as response:
+            response.raise_for_status()
+            body=bytearray()
+            for chunk in response.iter_content(65536):
+                body.extend(chunk)
+                if len(body)>4194304:return []
+            if not body.startswith(b"#EXTM3U") or b"#EXT-X-ENDLIST" not in body or b"#EXT-X-STREAM-INF" in body:return []
+            digest=hashlib.sha256(response.url.encode()+b"\n"+body).hexdigest()
+    except requests.RequestException:return []
+    folder=fragment_folder(job)
+    if folder.is_symlink() or os.path.isjunction(folder):raise ValueError("Thư mục tải tiếp không hợp lệ.")
+    marker=folder/"manifest.sha256"
+    if folder.exists():
+        if any(p.is_symlink() or not p.is_file() or p.stat().st_nlink!=1 for p in folder.iterdir()):
+            raise ValueError("Tệp tải tiếp không hợp lệ.")
+        if not marker.exists() or marker.read_bytes()!=digest.encode():
+            clear_fragments(job)
+        else:
+            # Never reuse a final file left over after a failed validation.
+            for p in folder.glob("result.*"):
+                if not p.name.endswith((".part",".ytdl")):p.unlink()
+                elif p.name.endswith(".part") and not p.with_suffix(".ytdl").is_file():p.unlink()
+                elif p.name.endswith(".ytdl") and not p.with_suffix(".part").is_file():p.unlink()
+    folder.mkdir(exist_ok=True)
+    marker.write_bytes(digest.encode())
+    return ["--continue","--hls-prefer-native","--paths","temp:"+str(folder)]
+
+
 def transfer(release,j,report):
     url,dest=j["Url"],Path(j["Path"])
     source=platform(url)
@@ -542,6 +633,10 @@ def transfer(release,j,report):
         else:
             opts=ytdlp(release)+["--abort-on-unavailable-fragments","--no-playlist"]
             fmt="bv*+ba/b"
+            if source=="Manju":
+                from public_discovery import manju
+                url,referer=manju(url)
+                opts+=["--referer",referer]
             if source=="MangoTV":
                 if not expected:
                     expected=next((x["durationSeconds"] for x in mango_episodes(u.path.split("/")[2],url)
@@ -570,12 +665,15 @@ def transfer(release,j,report):
                     raise ValueError("Tập chưa có luồng phát công khai.")
                 url=media["url"]
                 expected=media.get("duration") or expected
+            resume=fragment_options(j,url)
             try:
-                run(opts+["--ffmpeg-location",release/"HongguoBridge","--newline","--progress","--progress-delta","0.25",
+                run(opts+resume+["--ffmpeg-location",release/"HongguoBridge","--newline","--progress","--progress-delta","0.25",
                       "--progress-template","download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s",
                       "-f",fmt,"-S",(f"res:{height}" if height else "res")+",vcodec:h264,acodec:aac","--merge-output-format","mp4",
                       "--remux-video","mp4","--paths",stage,"--output","result.%(ext)s","--",url],1800,report)
             except ValueError as exc:
+                if source=="Huolong" and re.search("not available in your (country|region)|geo.?restricted|region.?restricted|仅限中国大陆|所在地区",str(exc),re.I):
+                    raise ValueError("Giới hạn khu vực. Hỏa Long giới hạn phát tập này tại khu vực hiện tại.") from exc
                 if source!="BiliBili" or not re.search("unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",str(exc),re.I):
                     raise
                 bili_public(url,quality,result)
@@ -588,7 +686,10 @@ def transfer(release,j,report):
         if actual<=0 or actual+min(3,expected*.02)<expected:
             raise ValueError(f"Video tải chưa đủ thời lượng ({actual:.1f}/{expected:.1f} giây).")
         result.rename(dest)
-        return f"Chất lượng thực tế {video['height']}p" if height and max(video["width"],video["height"])<height else ""
+        try:clear_fragments(j)
+        except OSError:pass
+        actual=min(video["width"],video["height"])
+        return f"Chất lượng thực tế {actual}p" if height and actual<height else ""
 
 
 def public_archive(source,q,page):

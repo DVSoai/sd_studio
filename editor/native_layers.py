@@ -1,6 +1,6 @@
 """Single-pass FFmpeg compositor for supported SDR video stacks."""
 import math
-import subprocess
+from PySide6.QtGui import QImageReader
 from pathlib import Path
 from animation_curves import expression, points_for
 from timeline_project import probe
@@ -35,38 +35,53 @@ def _shift_fade(points,start):
     return f"fade=t={direction}:alpha=1:st={start+a['time']:.8f}:d={b['time']-a['time']:.8f}"
 
 
-def build(project,filters):
+def build(project, filters, input_offset=0):
     width,height,fps=project.width,project.height,project.fps
     if project.transitions or project.color_settings!=(0.,1.,1.):
         return None
     layers=[c for track in project.tracks if track.visible for c in project.clips
             if c.track==track.id and c.kind!="audio"]
-    if not 1<=len(layers)<=16:return None
+    if not layers or len(layers)>64 or sum(c.kind=="video" for c in layers)>16:return None
     count=(project.duration*fps+999)//1000
     sources={}
     args=[]
     graph=[f"color=c=black:s={width}x{height}:r={fps},format=rgb24[base0]"]
     for i,c in enumerate(layers):
-        if (c.kind!="video" or c.filters or c.motions or c.cover or c.watermark_removal or c.chroma or c.crop
+        if (c.kind not in ("video","image") or c.filters or c.motions or c.cover or c.watermark_removal or c.chroma or c.crop
             or any(c.crop_edges) or c.speed!=1 or c.waveform or c.watermark or c.logo
             or any(k not in ("opacity","swirl","reveal") and v for k,v in c.keys.items())
             or any(len(v)>24 or any(p.get("easing","linear") not in ("linear","hold") for p in v)
                    for v in c.keys.values())):
             return None
-        if c.path not in sources:sources[c.path]=probe(Path(c.path))
-        _,_,_,w,h,_=sources[c.path]
+        still = c.kind == "image"
+        if still:
+            if c.keys or Path(c.path).suffix.lower() not in (".png",".jpg",".jpeg"):
+                return None
+            reader = QImageReader(c.path)
+            size = reader.size()
+            if not size.isValid() or size.isEmpty() or reader.transformation().value:
+                return None
+            w,h = size.width(),size.height()
+        else:
+            if c.path not in sources:sources[c.path]=probe(Path(c.path))
+            _,_,_,w,h,_=sources[c.path]
         scale=min(width/w,height/h)*c.base_value("scale")
         w,h=round(w*scale),round(h*scale)
-        if (c.start*fps)%1000 or min(w,h)<2 or w*h>width*height*4:return None
+        if (not still and (c.start*fps)%1000) or min(w,h)<2 or w*h>width*height*4:return None
         start,end=c.start/1000,c.end/1000
-        args.extend(["-hwaccel","none","-threads","2","-ss",str(c.trim/1000),"-t",str(c.duration/1000),
+        if still:
+            # Overlay repeats this single decoded frame only inside its active range.
+            args.extend(["-threads","1","-i",str(Path(c.path).resolve())])
+        else:
+            args.extend(["-hwaccel","none","-threads","2","-ss",str(c.trim/1000),"-t",str(c.duration/1000),
                      "-i",str(Path(c.path).resolve())])
         def curve(key,t):
             return expression(c.keys.get(key,[]),c.base_value(key),t)
         opacity=points_for(c.keys.get("opacity",[]))
         fade=_shift_fade(opacity,start)
         dynamic=bool(c.keys.get("reveal") or c.base_value("reveal")!=1 or (opacity and not fade))
-        chain=f"[{i}:V:0]setpts=PTS-STARTPTS,fps={fps},scale={w}:{h},setsar=1,format=rgba"
+        rate = "" if still else f"fps={fps},"
+        chain=f"[{input_offset+i}:V:0]setpts=PTS-STARTPTS,{rate}scale={w}:{h},setsar=1,format=rgba"
         if dynamic:
             reveal=curve("reveal","T")
             alpha=curve("opacity","T") if not fade else "1"
@@ -82,28 +97,12 @@ def build(project,filters):
             enabled="1" if rotation else _active(swirl,c.duration/1000)
             chain+=f",pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=black@0"
             chain+=f",rotate=angle='({rotation}+90*({curve('swirl','t')}))*PI/180':c=black@0:enable='{enabled}'"
-        chain+=f",setpts=PTS-STARTPTS+{start:.8f}/TB"
+        if not still:chain+=f",setpts=PTS-STARTPTS+{start:.8f}/TB"
         if fade:chain+=","+fade
         graph.append(chain+f"[layer{i}]")
         x,y=c.base_value("x")*width,c.base_value("y")*height
         graph.append(f"[base{i}][layer{i}]overlay=x={x}-w/2:y={y}-h/2:format=rgb:"
                      f"enable='gte(t,{start})*lt(t,{end})':eof_action=repeat[base{i+1}]")
-    graph.append(f"[base{len(layers)}]"+",".join([*filters,"format=yuv420p"])+"[out]")
-    if len(str(args))+sum(map(len,graph))>24500:return None
+    graph.append(f"[base{len(layers)}]"+",".join([*filters,"format=yuv420p"])+"[finalv]")
+    if len(str(args))>24500:return None
     return args,graph,count
-
-
-def render(executable,plan,destination,encoder,progress,process):
-    args,graph,count=plan
-    cmd=["-y","-progress","pipe:1","-nostats","-filter_complex_threads","3",*args,
-         "-filter_complex",";".join(graph),"-map","[out]","-frames:v",str(count),
-         "-an","-c:v",*encoder,"-pix_fmt","yuv420p"]
-    if destination.suffix.lower() in (".mov",".mp4"):cmd+=["-movflags","+faststart"]
-    with process(executable,[*cmd,str(destination)],stdout=subprocess.PIPE) as child:
-        last=0
-        for line in child.stdout:
-            if line.startswith(b"frame="):
-                last=int(line.partition(b"=")[2])
-                if progress:progress(last,count)
-        child.wait()
-    if last!=count:raise RuntimeError("FFmpeg xuất thiếu khung hình.")

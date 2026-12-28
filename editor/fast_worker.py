@@ -90,6 +90,8 @@ def process(job):
     if cached and not dub:
         try:check_review(stages.previous)
         except (ValueError,OSError,AttributeError,TypeError,IndexError):cached=None
+    if job.get("exportOnly") and not cached and (c.get("voice",True) or c.get("subtitles",True)):
+        raise ValueError("Không thể xuất lại vì thiếu kết quả hoặc dữ liệu đã thay đổi. Hãy xử lý lại video trước.")
     if cached:
         previous=Path(cached).resolve(strict=True).parent
         if (previous/"fast-ai.json").exists():
@@ -97,7 +99,7 @@ def process(job):
             if saved["key"]!=stages.key or not ready(previous,c):raise ValueError("Kết quả AI đã thay đổi hoặc thiếu tệp. Hãy xử lý lại.")
         audio=previous/("voice.wav" if dub else "Review-phim.wav")
         subtitles=previous/("translation.srt" if dub and c.get("translate",True) else "aligned.srt" if dub else "Review-phim.srt")
-        if dub and (previous/"spoken.srt").is_file():subtitles=previous/"spoken.srt"
+        if dub and c.get("voice",True) and (previous/"spoken.srt").is_file():subtitles=previous/"spoken.srt"
         import shutil
         for file in [audio,subtitles,previous/"translation.srt",previous/"Loi-dan.txt",previous/"review-script.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt",previous/"ocr-names.json"]:
             if file.is_file():shutil.copyfile(file,folder/file.name)

@@ -20,6 +20,7 @@ if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
     --icon (Join-Path $project 'assets/app-icon.ico') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/tts/assets/audio-ready.png')+';action-icons') `
     --add-data ((Join-Path $project 'assets/app-icon.ico')+';.') `
+    --add-data ((Join-Path $project 'assets/editor-icons')+';editor-icons') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/download/assets/platforms')+';platform-icons') `
     --add-data ((Join-Path $project 'assets/platform-icons')+';platform-icons') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/download/assets/platforms/hongguo.webp')+';.') `

@@ -321,7 +321,7 @@ class TimelinePreview(QObject):
                     and (clip.filters or self.project.color_settings != (0., 1., 1.))):
                 self.request_filtered_still(clip, local)
             inside = clip.start <= self.position < clip.end
-            gain = property_value(clip, "volume", local) * track.gain if clip.has_audio and not clip.muted and not track.muted and inside else 0
+            gain = property_value(clip, "volume", local) * track.gain if clip.has_audio and not clip.muted and track.visible and not track.muted and inside else 0
             node.update(clip.source_position(local), playing and inside,
                         gain * transition_gain(self.project, clip, local), seek)
         self.schedule_draw()

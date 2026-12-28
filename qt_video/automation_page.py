@@ -4,7 +4,7 @@ import os
 import shutil
 from copy import deepcopy
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from PySide6.QtCore import Qt,QTimer,QProcess,QProcessEnvironment,QUrl,QSize,QSaveFile,QIODevice,QLockFile
 from PySide6.QtGui import QDesktopServices,QShortcut,QKeySequence
 from PySide6.QtWidgets import (QApplication,QFrame,QWidget,QScrollArea,QLineEdit,QComboBox,QDialog,QMenu,
@@ -808,7 +808,10 @@ class AutomationPage(QFrame):
         if action=="switch":
             p["enabled"]=not p["enabled"]
             if p["enabled"]:
-                when=next_time(p["options"])
+                options=p["options"]
+                when=next_time(options)
+                if options["Mode"]=="interval" and when<=datetime.now():
+                    when=datetime.now()+timedelta(seconds=1)
                 if not when or when<=datetime.now():
                     p["enabled"]=False
                     return self.info("Lịch đã hết hạn. Hãy tạo lịch mới.")
@@ -870,7 +873,7 @@ class AutomationPage(QFrame):
                 days.append(w)
                 r.addWidget(w)
             def sync(v):
-                dt.setVisible(v not in (2,4))
+                dt.setVisible(v!=4)
                 unit.setVisible(v==2)
                 dates.setVisible(v==4)
                 interval.setVisible(v==2)
@@ -887,6 +890,7 @@ class AutomationPage(QFrame):
                    At=dt.dateTime().toString("yyyy-MM-dd HH:mm"),MinuteOfDay=dt.time().hour()*60+dt.time().minute(),
                    Days=sum(1<<j for j,w in enumerate(days) if w.isChecked()))
             try:
+                if o['Mode']=='interval':o['start_at']=o['At']
                 when=next_time(o)
                 if not when or when<=datetime.now():raise ValueError("Chọn thời gian trong tương lai.")
             except ValueError as e:return self.info(str(e))
@@ -918,6 +922,7 @@ class AutomationPage(QFrame):
             if not plan["output"]:plan["output"]=self.folder(plan["graph"])
             if plan["options"]["Mode"]=="once":plan["enabled"]=False
             else:
+                if plan["options"]["Mode"]=="interval":plan["options"]["last_run_at"]=now.isoformat(timespec="seconds")
                 following=next_time(plan["options"],now)
                 if following:plan["next"]=following.isoformat(" ",timespec="seconds")
                 else:plan["enabled"]=False
@@ -994,7 +999,8 @@ class AutomationPage(QFrame):
         root=self.exe.parents[2]
         self.process.setWorkingDirectory(str(root))
         self.process.setProcessEnvironment(env)
-        self.process.start(shutil.which("python.exe") or "python.exe",["-X","utf8","-B",str(root/"editor/auto_worker.py")])
+        runtime=root/".venv/Scripts/python.exe"
+        self.process.start(str(runtime) if runtime.is_file() else shutil.which("python.exe") or "python.exe",["-X","utf8","-B",str(root/"editor/auto_worker.py")])
         job=dict(graph=g,output=output,retry=self.db["retry"],keep=self.db["keep"],skip=resume or self.db["skip"])
         if live:job.update(approved=n["id"],token=token,batch=batch)
         self.process.write(json.dumps(job).encode())

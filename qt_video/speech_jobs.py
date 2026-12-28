@@ -72,13 +72,16 @@ def transcript(audio, req, target, emit, queued):
             if len(fields)==3:
                 detected = fields[1]
                 confidence = f" · độ tin cậy {float(fields[2]):.0%}"
+        elif line.startswith(("Whisper ","CUDA ")):emit(message=line)
         elif line.startswith("["):
             emit(partial=line)
     emit(prepare=True,message="Đang nhận dạng "+Path(req["source"]).name+"…")
     with TemporaryDirectory(dir=target.parent,prefix=".sd-stt-") as tmp:
         raw = Path(tmp)/"source.srt"
+        audio.skip_lyrics=req.get("skip_lyrics",False)
         audio.recognize(req["source"],raw,lang,req["model"],stream=notify)
         rows = read_srt(raw.read_text(encoding="utf-8-sig"))
+        if not rows:raise ValueError("Không nhận dạng được lời thoại.")
         plain = [f"[{stamp(c.start)} – {stamp(c.end)}] "+c.text.replace("\n"," ") for c in rows]
         if req.get("routes") and dest!=lang:
             payload = dict(routes=req["routes"],rows=[c.text for c in rows],target=dest,name=LANG[dest])
@@ -164,6 +167,7 @@ class Queue:
                             self.emit(message=line)
                     try:
                         audio = Audio(self.owner.root,self.owner.profile,self.stop,report)
+                        audio.auto_speech_recovery=queued
                         j["work"](audio)
                         j.update(state="Hoàn tất",work=None)
                         message = "Đã lưu tệp "+j["output"] if j["output"] else "Đã phát câu mẫu."
@@ -258,7 +262,7 @@ class SpeechJobs:
                 return True
             if channel=="speech" and action=="select":
                 key = req["source"]
-                if key in ("edge","google","capcut","capcut-web") and req["voice"] in dict(self.data["catalog"].get(key,[])):
+                if key in ("edge","google","capcut","capcut-web",*LOCAL) and req["voice"] in dict(self.data["catalog"].get(key,[])):
                     voices.save(self.profile,"tts-voice-"+key,req["voice"])
                 return True
             if channel=="caption" and action in ("voices","voice","refresh"):
@@ -273,7 +277,7 @@ class SpeechJobs:
                 return True
             if channel=="recognize" and action in ("init","models"):
                 self.init_stt(action=="init")
-            elif q.busy:
+            elif q.busy and not (channel=="recognize" and action=="add"):
                 raise ValueError("Một tác vụ đang chạy.")
             elif action=="add" and q.count>=5:
                 raise ValueError("Hàng đợi đã đủ 5 mục.")
@@ -334,9 +338,11 @@ class SpeechJobs:
             except ValueError as exc:
                 q.emit(missing=local and bool(r["language"]),error=str(exc),finished=True)
                 return
+            r["skip_lyrics"]=self.profile.read("voiceover-translate-lyrics")!="1"
             desc += " → "+r["target"]+" · "+dict(providers(local))[r["provider"]]
         else:
             desc += " · Giữ nguyên"
+        voices.save(self.profile,"stt-output",str(path.parent))
         q.add(r,source.name,path,desc+"\n"+str(path),lambda a:transcript(a,r,path,q.emit,r["action"]=="add"))
 
     def speak(self,q,r):
@@ -373,7 +379,7 @@ class SpeechJobs:
             def play(audio):
                 with TemporaryDirectory() as tmp:
                     path = Path(tmp)/"preview.wav"
-                    audio.export(job,path)
+                    audio.export(dict(job,preview=True),path)
                     import wave
                     with wave.open(str(path)) as w:
                         duration = w.getnframes()/w.getframerate()

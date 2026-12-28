@@ -221,6 +221,8 @@ class TimelineProject:
     saturation: float = 1.
     media: dict = field(default_factory=dict)
     subtitle_cover: SubtitleCover | None = None
+    comic_scroll_state: dict = field(default_factory=dict)
+    watermark_removal: SubtitleCover | None = None
 
     @property
     def color_settings(self):
@@ -397,6 +399,7 @@ class TimelineProject:
                 self.width, self.height, self.fps = batch.width, batch.height, batch.fps
             for clip in batch.clips:
                 clip.track, clip.cover = track.id, self.subtitle_cover
+                clip.watermark_removal = self.watermark_removal
                 self.media.setdefault(clip.path, [clip.kind, clip.duration])
             self.clips.extend(batch.clips)
             return batch.clips[0]
@@ -412,6 +415,7 @@ class TimelineProject:
         clip = Clip(new_id(), track.id, str(path), kind, length, start, has_audio=audio)
         if kind == "video":
             clip.cover = self.subtitle_cover
+            clip.watermark_removal = self.watermark_removal
         self.clips.append(clip)
         return clip
 
@@ -472,6 +476,8 @@ class TimelineProject:
             return project
         try:
             data = json.loads(body)
+            if data.get("watermark_removal") is not None:
+                data["watermark_removal"] = SubtitleCover(**data["watermark_removal"])
             if data.get("subtitle_cover") is not None:
                 data["subtitle_cover"] = SubtitleCover(**data["subtitle_cover"])
             data["tracks"] = [Track(**row) for row in data["tracks"]]
@@ -495,6 +501,8 @@ class TimelineProject:
     def validate(self):
         if self.subtitle_cover is not None:
             self.subtitle_cover.validate()
+        if self.watermark_removal is not None:
+            self.watermark_removal.validate()
         for key, (_, minimum, maximum, _, _) in PROJECT_COLOR_CONTROLS.items():
             value = getattr(self, key)
             if type(value) not in (int, float) or not minimum <= value <= maximum:
@@ -513,7 +521,7 @@ class TimelineProject:
         if len(track_ids) != len(self.tracks) or len({clip.id for clip in self.clips}) != len(self.clips):
             raise ValueError("Timeline có mã lớp hoặc clip trùng.")
         if any(any(type(flag) is not bool for flag in (track.visible, track.muted, track.locked))
-               or type(track.gain) not in (float, int) or not 0 <= track.gain <= 2
+               or type(track.gain) not in (float, int) or not 0 <= track.gain <= 10
                or not isinstance(track.name, str)
                for track in self.tracks):
             raise ValueError("Lớp không hợp lệ.")

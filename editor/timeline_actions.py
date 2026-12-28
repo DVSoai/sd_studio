@@ -461,5 +461,6 @@ class TimelineActions:
         self.project.clips.remove(clip)
         for item in following:
             item.start -= max(0, gap)
+        self.selected_ids.clear()
         self.selected = ""
         self.changed(seek=True)

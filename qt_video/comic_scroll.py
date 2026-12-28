@@ -69,69 +69,165 @@ def plan(project,ids,continuous,up,timing,seconds,speed):
     return updated
 
 
+TRANSITIONS={"crossfade":"Hòa mờ nhẹ","blur_dissolve":"Chồng mờ êm","fade_black":"Mờ đen dịu",
+             "flash_white":"Chớp sáng nhẹ","wipe_left":"Quét sang trái","wipe_right":"Quét sang phải",
+             "wipe_up":"Mở từ dưới lên","vertical_push":"Đẩy dọc mượt"}
+
+
+def apply_project(project,action,*,continuous=True,up=False,speed=120,effect="crossfade",duration=400,
+                  scope="project",selected=None,timing="speed",seconds=8):
+    if action not in ("scroll","clear_scroll","transition","clear_transition"):raise ValueError("Chọn thao tác.")
+    updated=deepcopy(project)
+    previous=dict(updated.comic_scroll_state.get("images",{}))
+    def lane_of(c):
+        return previous.get(c.id,{}).get("track",c.track)
+    current=next((c for c in updated.clips if c.id==selected and c.kind=="image"),None)
+    initial_lane=lane_of(current) if current else None
+    if scope not in ("project","track","item") or (scope!="project" and current is None):
+        raise ValueError("Chọn một ảnh trên timeline.")
+    def targeted(c):
+        return scope=="project" or (scope=="track" and lane_of(c)==initial_lane) or c.id==selected
+    def images():
+        return [c for c in updated.clips if c.kind=="image" and targeted(c) and not updated.find_track(c.track).locked]
+    if not images():raise ValueError("Chưa có ảnh trên layer đã mở khóa.")
+    if action!="clear_transition" and updated.comic_scroll_state:
+        state=updated.comic_scroll_state
+        for c in updated.clips:
+            if c.id not in state["images"] or not targeted(c):continue
+            old=state["images"].pop(c.id)
+            if c.link_group or updated.find_track(c.track).locked or updated.find_track(old["track"]).locked:
+                raise ValueError("Mở khóa hoặc tách liên kết các ảnh cuộn trước khi thay đổi.")
+            for key in ("start","duration","track","keys","base","crop","crop_edges"):
+                setattr(c,key,old[key])
+        used={c.track for c in updated.clips}
+        updated.tracks[:]=[t for t in updated.tracks if t.id not in state["extra"] or t.id in used or t.locked]
+        state["extra"]=[t.id for t in updated.tracks if t.id in state["extra"]]
+        if not state["images"]:updated.comic_scroll_state={}
+        updated.validate()
+    if action=="clear_scroll":return updated
+    ids={c.id for c in images()}
+    for edge in list(updated.transitions):
+        if edge.incoming in ids or edge.outgoing in ids:
+            clip=next(c for c in updated.clips if c.id==edge.incoming)
+            if edge.centered:updated.set_centered_transition(clip,"",0)
+            else:updated.set_transition(clip,"",0)
+    if action=="clear_transition":
+        updated.validate()
+        return updated
+    lanes=[track.id for track in updated.tracks]
+    if action=="scroll":
+        if not 1<=speed<=3000:raise ValueError("Tốc độ cuộn phải từ 1 đến 3000 px/giây.")
+        if timing not in ("keep","seconds","speed") or (timing=="seconds" and not .25<=seconds<=86400):
+            raise ValueError("Thời lượng cuộn không hợp lệ.")
+        original={c.id:{k:deepcopy(getattr(c,k)) for k in ("track","duration","start","base","keys","crop","crop_edges")} for c in images()}
+    count=0
+    for lane in lanes:
+        candidates=updated.clips if action=="transition" and scope=="item" else images()
+        rows=sorted((c for c in candidates if c.track==lane and c.kind=="image"),key=lambda c:c.start)
+        if not rows:continue
+        if action=="scroll":
+            for c in rows:
+                c.visual_effects={}
+                c.motions=[]
+                c.effect=""
+            updated=plan(updated,[c.id for c in rows],continuous and scope!="item",up,timing,seconds,speed)
+        else:
+            for a,b in zip(rows,rows[1:]):
+                if scope=="item" and selected not in (a.id,b.id):continue
+                if not 0<=b.start-a.end<=1000 or updated.previous_clip(b)!=a:continue
+                updated.set_centered_transition(b,effect,min(duration,a.duration,b.duration))
+                count+=1
+    if action=="scroll":
+        original.update(updated.comic_scroll_state.get("images",{}))
+        extra=updated.comic_scroll_state.get("extra",[])+[t.id for t in updated.tracks if t.id not in lanes]
+        updated.comic_scroll_state=dict(images=original,extra=extra)
+    elif not count:raise ValueError("Cần ít nhất hai ảnh liền nhau trên một layer đã mở khóa.")
+    updated.validate()
+    return updated
+
+
 def scroll_dialog(video):
-    from PySide6.QtWidgets import QDialog,QFormLayout,QComboBox,QDoubleSpinBox,QLabel,QDialogButtonBox
+    from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QComboBox,QSpinBox,QLabel,QPushButton,QTabWidget,QWidget,QHBoxLayout
     dialog=QDialog(video)
-    dialog.setWindowTitle("Cuộn dọc · ảnh / layer")
-    form=QFormLayout(dialog)
-    def combo(label,choices):
-        box=QComboBox()
-        for text,key in choices:box.addItem(text,key)
-        form.addRow(label,box)
-        return box
-    current=video.clip()
-    image=current and current.kind=="image"
-    scope=combo("Áp dụng cho",[("Ảnh đang chọn","item"),("Cả layer","track")])
-    tracks=combo("Layer",[(t.name+(" · đang khóa" if t.locked else ""),t.id) for t in video.project.tracks
-                         if any(c.kind=="image" and c.track==t.id for c in video.project.clips)])
-    if current and tracks.findData(current.track)>=0:tracks.setCurrentIndex(tracks.findData(current.track))
-    if not image:scope.setCurrentIndex(1)
-    mode=combo("Chế độ",[("Cuộn liên tục · nối tiếp ảnh","continuous"),("Cuộn riêng từng ảnh","individual")])
-    order=combo("Thứ tự ảnh",[("Thứ tự trang / thêm ảnh","pages"),("Thứ tự trên timeline","timeline")])
-    direction=combo("Hướng cuộn",[("Cuộn xuống · từ đầu đến cuối","down"),("Cuộn lên · từ cuối về đầu","up")])
-    timing=combo("Thời gian",[("Giữ thời lượng timeline","keep"),("Tùy chỉnh thời lượng","seconds"),("Theo tốc độ cuộn","speed")])
+    dialog.setWindowTitle("Cuộn & Chuyển cảnh Manga")
+    dialog.setMinimumWidth(520)
+    layout=QVBoxLayout(dialog)
+    tabs=QTabWidget()
+    tabs.tabBar().setDrawBase(False)
+    tabs.setUsesScrollButtons(True)
+    layout.addWidget(tabs)
+    def tab(name):
+        page=QWidget()
+        tabs.addTab(page,name)
+        return QFormLayout(page)
+    form=tab("Cuộn dọc")
+    from PySide6.QtWidgets import QDoubleSpinBox
+    scope=QComboBox()
+    scope.addItems(["Cả dự án","Layer đang chọn","Ảnh đang chọn"])
+    form.addRow("Phạm vi",scope)
+    mode=QComboBox()
+    scope.currentIndexChanged.connect(lambda i:mode.setEnabled(i!=2))
+    mode.addItems(["Cuộn liền mạch (nối trang)","Cuộn riêng từng trang"])
+    form.addRow("Kiểu cuộn",mode)
+    direction=QComboBox()
+    direction.addItems(["Cuộn xuống","Cuộn lên"])
+    form.addRow("Hướng",direction)
+    timing=QComboBox()
+    timing.addItems(["Theo tốc độ","Thời lượng cố định","Giữ thời lượng"])
+    form.addRow("Cách tính",timing)
     seconds=QDoubleSpinBox()
     seconds.setRange(.25,86400)
-    seconds.setValue(current.duration/1000 if image else 8)
+    seconds.setValue(8)
     seconds.setSuffix(" giây")
     form.addRow("Thời lượng",seconds)
-    speed=QDoubleSpinBox()
+    seconds.setEnabled(False)
+    speed=QSpinBox()
+    timing.currentIndexChanged.connect(lambda i:(seconds.setEnabled(i==1),speed.setEnabled(i==0)))
     speed.setRange(1,3000)
-    speed.setValue(100)
-    speed.setSuffix(" px/giây")
+    speed.setValue(120)
+    speed.setSuffix(" px/s")
     form.addRow("Tốc độ",speed)
-    note=QLabel()
-    note.setMaximumWidth(470)
+    presets=QHBoxLayout()
+    for label,value in [("Rất chậm",60),("Vừa đọc",120),("Nhanh",220),("Rất nhanh",400)]:
+        b=QPushButton(label)
+        b.clicked.connect(lambda _,v=value:(timing.setCurrentIndex(0),speed.setValue(v)))
+        presets.addWidget(b)
+    form.addRow(presets)
+    other=tab("Chuyển cảnh nhẹ")
+    fx_scope=QComboBox()
+    fx_scope.addItems(["Cả dự án","Ảnh đang chọn"])
+    other.addRow("Áp dụng cho",fx_scope)
+    choice=QComboBox()
+    for key,label in TRANSITIONS.items():choice.addItem(label,key)
+    other.addRow("Kiểu chuyển cảnh",choice)
+    duration=QSpinBox()
+    duration.setRange(50,1500)
+    duration.setValue(400)
+    duration.setSuffix(" ms")
+    other.addRow("Thời lượng",duration)
+    note=QLabel("Áp dụng cho toàn bộ ảnh chưa khóa. Cuộn thay thế chuyển cảnh và hiệu ứng cũ. Có thể hoàn tác một bước.")
     note.setWordWrap(True)
-    form.addRow(note)
-    buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
-    buttons.button(QDialogButtonBox.Ok).setText("Áp dụng")
-    buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
-    form.addRow(buttons)
-    def configure():
-        whole=scope.currentData()=="track"
-        for widget in (tracks,mode,order):widget.setEnabled(whole)
-        seconds.setEnabled(timing.currentData()=="seconds")
-        speed.setEnabled(timing.currentData()=="speed")
-        note.setText(("Ảnh nối tiếp nhau trên các layer liền kề." if whole and not mode.currentIndex() else "Mỗi ảnh cuộn riêng trong khoảng thời gian của ảnh đó.")+" Ảnh được căn vừa chiều rộng, đặt lại cắt/xoay và các keyframe vị trí.")
-    def apply():
-        rows=[current] if image else []
-        if scope.currentIndex():
-            rows=[c for c in video.project.clips if c.track==tracks.currentData() and c.kind=="image"]
-            pages=video.page_map()
-            rows.sort(key=lambda c:c.start if order.currentIndex() else pages.get(Path(c.path).name,len(pages)))
+    layout.addWidget(note)
+    buttons=QHBoxLayout()
+    layout.addLayout(buttons)
+    def commit(clear):
         try:
-            updated=plan(video.project,[c.id for c in rows],not mode.currentIndex(),bool(direction.currentIndex()),
-                         timing.currentData(),seconds.value(),speed.value())
-        except ValueError as exc:
-            note.setText(str(exc))
+            action="transition" if tabs.currentIndex() else "scroll"
+            selected=video.clip().id if video.clip() else None
+            target=("project","item")[fx_scope.currentIndex()] if tabs.currentIndex() else ("project","track","item")[scope.currentIndex()]
+            result=apply_project(video.project,("clear_" if clear else "")+action,
+                                 scope=target,selected=selected,timing=("speed","seconds","keep")[timing.currentIndex()],seconds=seconds.value(),
+                                 continuous=not mode.currentIndex(),up=bool(direction.currentIndex()),
+                                 speed=speed.value(),effect=choice.currentData(),duration=duration.value())
+            video.install_project(result,selected or next(c.id for c in result.clips if c.kind=="image"))
+        except (ValueError,KeyError,StopIteration) as exc:
+            note.setText(str(exc) or "Kiểm tra lại các layer ảnh.")
             return
-        video.install_project(updated,rows[0].id)
         dialog.accept()
-    for box in (scope,mode,tracks,timing):box.currentIndexChanged.connect(configure)
-    configure()
-    buttons.accepted.connect(apply)
-    buttons.rejected.connect(dialog.reject)
+    for label,fn in [("Gỡ hiệu ứng",lambda:commit(True)),("Hủy",dialog.reject),("Áp dụng",lambda:commit(False))]:
+        b=QPushButton(label)
+        b.clicked.connect(lambda _,f=fn:f())
+        buttons.addWidget(b)
     dialog.exec()
 
 

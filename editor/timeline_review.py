@@ -104,6 +104,8 @@ def review_profile_notes(style):
 
 def recognize(clips, language, workspace, *, timestamps=False):
     editor = Path(__file__).resolve().parent
+    if os.environ.get("RINACHI_CLONE_EXE"):
+        editor = Path(os.environ["RINACHI_CLONE_EXE"]).resolve().parents[2] / "editor"
     ai = editor.parent / "AI"
     python = ai / "runtime" / "python" / "python.exe"
     if not python.is_file():

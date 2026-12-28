@@ -415,7 +415,7 @@ class SubtitlePage(QWidget):
     def select(self,i,jump=True):
         self.commit_text()
         self.selected = self.line.selected = i
-        cue = self.rows[i] if i>=0 else Cue(0,1,'')
+        cue = self.rows[i] if i>=0 else Cue(0,20,'')
         for w in [self.split_btn,self.delete_btn,self.text,self.apply_btn,*self.inputs]:
             w.setEnabled(i>=0)
         for w,t in zip(self.inputs,[cue.start,cue.end]):

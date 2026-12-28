@@ -365,6 +365,7 @@ class Workspace(QWidget):
         self.setAttribute(Qt.WA_StyledBackground)
         self.setStyleSheet(STYLE)
         self.video = video
+        self.release=exe.parent
         self.icons = icons
         self.folded = self.editor = False
         self.nav = {}
@@ -440,8 +441,28 @@ class Workspace(QWidget):
         row.addWidget(logo)
         row.addWidget(label("SD Studio","brand"))
         row.addStretch()
-        paint = self.button("Sửa ảnh","image",97,29,lambda:QProcess.startDetached("mspaint.exe",[]))
-        paint.setToolTip("Mở Paint")
+        def edit_picture():
+            from video_library import pick_media
+            menu=QMenu(self)
+            library=menu.addAction("Chọn ảnh từ Kho")
+            disk=menu.addAction("Mở ảnh từ tệp…")
+            blank=menu.addAction("Ảnh mới")
+            choice=menu.exec(paint.mapToGlobal(paint.rect().bottomLeft()))
+            if not choice:return
+            if choice==library:
+                files=pick_media(self,self.release,2)
+            elif choice==disk:
+                name,_=QFileDialog.getOpenFileName(self,"Chọn ảnh","","Ảnh (*.png *.jpg *.jpeg *.bmp *.webp *.gif)")
+                files=[name] if name else []
+            else:files=[]
+            if not files and choice!=blank:return
+            if len(files)>1:
+                QMessageBox.information(self,"Sửa ảnh","Chọn một ảnh để chỉnh sửa.")
+                return
+            if not QProcess.startDetached("mspaint.exe",files):
+                QMessageBox.warning(self,"Sửa ảnh","Không mở được Paint.")
+        paint = self.button("Sửa ảnh","image",97,29,edit_picture)
+        paint.setToolTip("Sửa ảnh từ Kho hoặc ổ đĩa")
         paint.setEnabled(bool(shutil.which("mspaint.exe")))
         row.addWidget(paint)
         self.ai = self.button("AI MCP","window/ai-mcp",94,29,lambda:send("AI MCP"))
@@ -457,6 +478,8 @@ class Workspace(QWidget):
             if key=="maximize":self.zoom=b
         tools = QFrame()
         tools.setObjectName("toolbar")
+        self.editor_toolbar = tools
+        self.editor_tools = []
         tools.setFixedHeight(51)
         outer.addWidget(tools)
         row = box(tools,False,(15,0,16,0),12)
@@ -465,11 +488,13 @@ class Workspace(QWidget):
             b = self.button(text,icon,width,39,lambda s=text:send(s),tint="#7fe4cf")
             b.setIconSize(QSize(22,22))
             b.setStyleSheet("QPushButton{font-weight:bold;border-radius:10px;background:"+bg+";border-color:"+border+"} QPushButton:hover{background:#345475}")
+            self.editor_tools.append((b,width,39))
             row.addWidget(b)
         row.addStretch()
         for text,icon,width in [("Tài nguyên","toolbar-resources",113),("Thiết lập chung","toolbar-configuration",138)]:
             b = self.button(text,icon,width,36,self.open_settings if icon=="toolbar-configuration" else self.open_resources)
             b.setIconSize(QSize(22,22))
+            self.editor_tools.append((b,width,36))
             row.addWidget(b)
         local = label("●  Chế độ cục bộ")
         local.setStyleSheet("color:#62dfd4")
@@ -739,6 +764,11 @@ class Workspace(QWidget):
             self.stack.addWidget(self.automation)
             QApplication.instance().aboutToQuit.connect(self.automation.shutdown)
         self.editor = state["editor"]
+        compact_editor = page == "Edit Video" and self.editor
+        self.editor_toolbar.setFixedHeight(38 if compact_editor else 51)
+        for button, width, height in self.editor_tools:
+            button.setFixedSize(width-10 if compact_editor else width, 30 if compact_editor else height)
+            button.setIconSize(QSize(17,17) if compact_editor else QSize(22,22))
         self.ai.setEnabled(state["assistant"])
         self.zoom.setIcon(self.icon("window/restore" if state["maximized"] else "window/maximize","#85e3cc"))
         if page=="Dịch truyện":

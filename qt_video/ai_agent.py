@@ -65,9 +65,23 @@ def request_tools(page,extra=()):
 
 
 def _tool_result_is_pending(data):
-    if not isinstance(data,dict):return False
-    if data.get("pending") is True or data.get("busy") is True:return True
-    if str(data.get("status","")).lower() in ("running","started","pending","queued"):return True
+    if isinstance(data,str):
+        try:data=json.loads(data)
+        except (ValueError,RecursionError):return False
+    if not isinstance(data,dict) or data.get("error") or data.get("isError"):return False
+    if isinstance(data.get("content"),list):
+        for block in data["content"]:
+            if not isinstance(block,dict) or block.get("type")!="text":continue
+            try:inner=json.loads(block.get("text",""))
+            except (ValueError,TypeError,RecursionError):continue
+            if isinstance(inner,dict):
+                data=inner
+                break
+    if data.get("error") or data.get("isError"):return False
+    state=str(data.get("status") or data.get("state") or "").strip().lower()
+    if state in ("idle","completed","cancelled","failed","finished","done"):return False
+    if any(data.get(k) is True for k in ("pending","busy","scheduled")):return True
+    if state in ("opening","in_progress","running","scheduled","started","queued","processing","loading","pending"):return True
     jobs=data.get("ai_jobs")
     return isinstance(jobs,list) and any(_tool_result_is_pending(j) for j in jobs)
 

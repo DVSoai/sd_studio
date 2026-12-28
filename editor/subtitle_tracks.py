@@ -35,7 +35,7 @@ def timestamp(ms):
 
 
 def export_srt(path, clips):
-    text_clips = sorted((clip for clip in clips if clip.kind == "text" and clip.watermark is None),
+    text_clips = sorted((clip for clip in clips if clip.kind == "text" and clip.watermark is None and getattr(clip, "logo", None) is None),
                         key=lambda clip: clip.start)
     if not text_clips:
         raise ValueError("Timeline chưa có lớp chữ để xuất SRT.")

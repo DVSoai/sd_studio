@@ -519,6 +519,7 @@ class Settings(QDialog):
                 else:
                     model=self.drafts.get(self.providers[i]["model"],"")
                     desc.setText((model[:31]+"…" if len(model)>32 else model) or ("Máy chủ cục bộ · chưa kết nối" if local else "Chưa gắn khóa API"))
+                desc.setToolTip(desc.text())
                 grid.removeWidget(card)
                 grid.addWidget(card,n//2,n%2)
         for i,name in names.items():
@@ -532,6 +533,7 @@ class Settings(QDialog):
             check.setAccessibleName(name)
             check.clicked.connect(lambda on,k=i:toggle(k,on))
             desc=label("","hint")
+            desc.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
             info=QWidget()
             vl=QVBoxLayout(info)
             vl.setContentsMargins(2,0,0,0)

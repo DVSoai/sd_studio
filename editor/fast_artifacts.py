@@ -59,8 +59,31 @@ def files(c):
 
 def ready(folder,c):
     a,s=files(c)
-    return all((folder/name).is_file() and (folder/name).stat().st_size>0 for name,needed in
-               [(a,c.get("voice",True)),(s,c.get("subtitles",True))] if needed)
+    import wave, re
+    try:
+        if c.get("voice",True):
+            with wave.open(str(folder/a),"rb") as wav:
+                frames=wav.getnframes()
+                if not frames:return False
+                wav.setpos(frames-1)
+                if len(wav.readframes(1))!=wav.getsampwidth()*wav.getnchannels():return False
+        if c.get("subtitles",True):
+            paths=[folder/s]
+            if c.get("voice",True) and c["mode"]=="voiceover" and (folder/"spoken.srt").exists():
+                paths.append(folder/"spoken.srt")
+            for path in paths:
+                body=path.read_text("utf-8-sig").strip()
+                if not body:return False
+                for block in re.split(r"\n[ \t]*\n+",body):
+                    rows=block.splitlines()
+                    if rows and rows[0].strip().isdigit():rows.pop(0)
+                    if len(rows)<2 or not "".join(rows[1:]).strip():return False
+                    times=re.fullmatch(r"(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*(\d+):([0-5]\d):([0-5]\d)[,.](\d{3}).*",rows[0].strip())
+                    if not times:return False
+                    vals=tuple(map(int,times.groups()))
+                    if vals[:4]>=vals[4:]:return False
+        return True
+    except (OSError,ValueError,EOFError,wave.Error):return False
 
 class Stages:
     def __init__(self,job,folder,emit):
@@ -71,8 +94,9 @@ class Stages:
         self.restorable=set()
         record=job.get("artifact") or {}
         if record.get("key")==self.key:
-            path=Path(record["directory"])
             try:
+                path=Path(record["directory"])
+                if not path.is_absolute():return
                 data=json.loads((path/"fast-ai.json").read_text("utf8"))
                 if data["key"]==self.key:self.previous=path;self.restorable=set(data["done"])
             except (OSError,ValueError,KeyError,TypeError):pass
@@ -99,14 +123,23 @@ class Stages:
         dest=base/name
         if not dest.exists() and self.previous:
             src=self.previous/"fragments"/name
-            if src.is_file():
+            if src.is_file() and src.stat().st_size:
+                if ext=="wav":
+                    import wave
+                    try:
+                        with wave.open(str(src),"rb") as audio:
+                            if not audio.getnframes():return dest
+                            audio.setpos(audio.getnframes()-1)
+                            if len(audio.readframes(1))!=audio.getnchannels()*audio.getsampwidth():return dest
+                    except (OSError,EOFError,wave.Error):return dest
                 tmp=dest.with_suffix(".part")
                 shutil.copyfile(src,tmp)
                 tmp.replace(dest)
         return dest
 
     def attempt(self,fn):
-        for i in range(3):
+        started=time.monotonic()
+        for i in range(4):
             try:return fn()
             except Exception as e:
                 msg=str(e).lower()
@@ -116,8 +149,10 @@ class Stages:
                     raise
                 auth=any(k in msg for k in ("xác minh","hạn mức","quota","sign in","captcha","challenge","session expired","đăng nhập","hết phiên","unauthorized","login required"))
                 if not auth and not any(k in msg for k in ("timeout","timed out","temporar","429","503","connection","web")):raise
-                if i==2 or auth:
+                web=any(k in msg for k in ("gemini web","chatgpt web","web ai","ai web","gemini-web","chatgpt-web"))
+                delay=max(min(60,10*2**i),float(getattr(e,"web_retry_after",0) or 0))
+                if auth or i>=(3 if web else 2) or time.monotonic()-started+delay>=600:
                     self.emit(waiting_for_ai=True,message="Đang chờ AI · Kiểm tra phiên và hạn mức trong Thiết lập chung")
                     raise
-                self.emit(message=f"AI tạm gián đoạn · Thử lại sau {2**(i+1)} giây")
-                time.sleep(2**(i+1))
+                self.emit(message=f"AI tạm gián đoạn · Thử lại sau {delay:g} giây · giữ phần hoàn tất")
+                time.sleep(delay)

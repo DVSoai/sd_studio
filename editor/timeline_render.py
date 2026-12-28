@@ -1,3 +1,4 @@
+from export_journal import current, Journal
 from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -11,6 +12,7 @@ from pathlib import Path
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 from uuid import uuid4
+from time import monotonic
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QTextLayout, QTextOption
@@ -40,10 +42,10 @@ def load_image(path):
     return reader.read()
 
 
-def source_video_frame(path, position):
+def source_video_frame(path, position, *, full=False):
     result = subprocess.run([
         ffmpeg_tool("ffmpeg"), "-v", "error", "-ss", seconds(position), "-i", path,
-        "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=w='min(960,iw)':h=-1",
+        "-map", "0:V:0", "-frames:v", "1", *([] if full else ["-vf", "scale=w='min(960,iw)':h=-1"]),
         "-f", "image2pipe", "-c:v", "png", "pipe:1",
     ], capture_output=True, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
     return QImage.fromData(result.stdout)
@@ -357,10 +359,11 @@ def compose(project, position, frame_at, resolution=None):
 def fade_envelopes(project, clip):
     entering = project.transition_into(clip)
     leaving = project.transition_from(clip)
-    if entering and not entering.centered:
-        yield (0, entering.duration, 0, 1)
-    if leaving and not leaving.centered:
-        yield (clip.duration - leaving.duration, clip.duration, 1, 0)
+    if entering:
+        yield (0, max(1, (entering.duration + 1)//2) if entering.centered else entering.duration, 0, 1)
+    if leaving:
+        length = max(1, leaving.duration//2 - leaving.gap) if leaving.centered else leaving.duration
+        yield (clip.duration - length, clip.duration, 1, 0)
 
 
 def transition_gain(project, clip, local):
@@ -411,23 +414,34 @@ def clip_audio_filters(clip, mix_rate=48000, *, export_gain=None, layer_mp3=Fals
 
 @contextmanager
 def ffmpeg_process(executable, args, stdin=None, stdout=None):
+    job = current.get()
+    track = job is not None and args[-1] != "pipe:1"
+    read_stats = track and stdout is None
+    if read_stats:
+        args = ["-progress", "pipe:1", "-nostats", *args]
+        stdout = subprocess.PIPE
     with TemporaryFile() as errors:
         process = subprocess.Popen([executable, "-hide_banner", "-loglevel", "error", "-nostdin", *args],
                                    stdin=stdin, stdout=stdout, stderr=errors,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
+        finish = job.monitor(process, read_stats) if track else None
         try:
             yield process
         finally:
             if process.poll() is None:
                 process.kill()
             process.wait()
-            for stream in (process.stdin, process.stdout):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError as error:
-                        if error.errno not in (EINVAL, EPIPE):
-                            raise
+            try:
+                if finish:
+                    finish()
+            finally:
+                for stream in (process.stdin, process.stdout):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError as error:
+                            if error.errno not in (EINVAL, EPIPE):
+                                raise
 
         # A caller that consumes the stream to EOF or closes stdin checks the status here.
         if process.returncode and not getattr(process, "partial_read", False):
@@ -473,7 +487,7 @@ class Decoder:
         return self.image
 
 
-def render_video(executable, project, destination, encoder_args=None, picture_filters=(), progress=None):
+def stream_composite(executable, project, command, cancel):
     decoders, stills = {}, {}
     spectrum = SpectrumCache()
 
@@ -498,18 +512,11 @@ def render_video(executable, project, destination, encoder_args=None, picture_fi
         return decoders[clip.id][0].read(clip.source_position(local) - clip.trim, cover_active)
 
     count = (project.duration * project.fps + 999) // 1000
-    with ffmpeg_process(executable, [
-        "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-video_size", f"{project.width}x{project.height}",
-        "-framerate", str(project.fps), "-i", "pipe:0", "-an", "-c:v",
-        *(encoder_args or EXPORT_FORMATS[".mp4"][1]), "-pix_fmt", "yuv420p",
-        *(["-vf", ",".join(picture_filters)] if picture_filters else []),
-        *(["-movflags", "+faststart"] if destination.suffix.lower() in {".mp4", ".mov"} else []),
-        str(destination),
-    ], stdin=subprocess.PIPE) as encoder:
+    with ffmpeg_process(executable, command, stdin=subprocess.PIPE) as encoder:
         try:
             for index in range(count):
-                if progress is not None:
-                    progress(index, count)
+                if cancel and cancel.is_set():
+                    raise CancelledError("Đã hủy xuất video.")
                 position = index * 1000 / project.fps
                 active_ids = {clip.id for track, clips, _ in project.presentation_tracks(position)
                               if track.visible for clip in clips}
@@ -605,10 +612,58 @@ def loudness_filter(executable, mix, options):
     return ["-af", target + measured + ":linear=true"]
 
 
-def audio_mix_graph(executable, project, audible, graph, options, mix_rate, first_input, *, layer_mp3=False):
+def _disk_mix(executable, clips, chains, inputs, directory, rate, duration, cancelled):
+    import numpy as np
+    job = current.get()
+    block = 524288
+    if job:
+        job.log(f"Disk audio mix | {len(clips)} clips | s16le | block <= {block} bytes")
+    size = round(duration * rate / 1000) * 4
+    dest = directory / "audio-mix.pcm"
+    part = directory / "audio-piece.pcm"
+    with dest.open("w+b") as output:
+        output.truncate(size)
+        for n, (clip, chain, source) in enumerate(zip(clips, chains, inputs, strict=True), 1):
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Đã hủy trộn âm thanh.")
+            if job and (n % 10 == 1 or n == len(clips)):
+                job.audio_step("Chuẩn bị âm thanh ·", n, len(clips))
+            args = ["-y", *source, "-map", "0:a:0", "-af", chain, "-ac", "2",
+                    "-ar", str(rate), "-f", "s16le", str(part)]
+            with ffmpeg_process(executable, args) as child:
+                while child.poll() is None:
+                    if cancelled is None:
+                        child.wait()
+                    elif cancelled.wait(.1):
+                        raise CancelledError("Đã hủy trộn âm thanh.")
+            pos = round(clip.start * rate / 1000) * 4
+            with part.open("rb") as audio:
+                while pos < size:
+                    if cancelled is not None and cancelled.is_set():
+                        raise CancelledError("Đã hủy trộn âm thanh.")
+                    data = audio.read(min(block, size-pos))
+                    if not data:
+                        break
+                    output.seek(pos)
+                    before = output.read(len(data))
+                    if len(before) != len(data) or len(data) % 4:
+                        raise RuntimeError("Dữ liệu PCM không đủ mẫu.")
+                    samples = np.frombuffer(before, "<i2").astype(np.int32)
+                    samples += np.frombuffer(data, "<i2")
+                    output.seek(pos)
+                    output.write(samples.clip(-32768,32767).astype("<i2").tobytes())
+                    pos += len(data)
+            part.unlink()
+    return ["-f","s16le","-ar",str(rate),"-ac","2","-i",str(dest)]
+
+
+def audio_mix_graph(executable, project, audible, graph, options, mix_rate, first_input, *, layer_mp3=False, cancelled=None):
     inputs, filters = [], []
+    sources, chains = [], []
     for index, clip in enumerate(audible, first_input):
-        inputs += ["-ss", seconds(clip.trim), "-t", seconds(clip.source_length), "-i", clip.path]
+        source = ["-ss", seconds(clip.trim), "-t", seconds(clip.source_length), "-i", clip.path]
+        sources.append(source)
+        inputs.extend(source)
         gain = expression(clip.keys.get("volume", []), clip.base.get("volume", DEFAULTS["volume"]))
         gain = f"clip({gain},0,2)"
         for start, end, first, last in fade_envelopes(project, clip):
@@ -625,58 +680,152 @@ def audio_mix_graph(executable, project, audible, graph, options, mix_rate, firs
         clip_samples = round(clip.duration * mix_rate / 1000)
         start_samples = round(clip.start * mix_rate / 1000)
         clip_filters = clip_audio_filters(clip, mix_rate, export_gain=gain, layer_mp3=layer_mp3)
+        job = current.get()
+        if job:
+            job.log(f"Filter âm thanh | {clip.kind} | {Path(clip.path).name} | volume={layer_gain*clip.base_value('volume'):.2f} | effects={str(clip.audio_effects) if clip.audio_effects else 'không'}")
+            job.audio_step("Đã dựng filter âm thanh", index-first_input+1, len(audible))
         gain_filter = f"volume={layer_gain:.6f},"
         if layer_mp3:
             # The original MP3 procedure materializes each clip as 16-bit PCM before mixing.
             clip_filters += f",{gain_filter}aformat=sample_fmts=s16"
             gain_filter = ""
-        filters.append(f"[{index}:a:0]{clip_filters}{tuning},"
-                       f"apad=whole_len={clip_samples},atrim=end_sample={clip_samples},asetpts=N/SR/TB,"
-                       f"{gain_filter}adelay={start_samples}S:all=1[a{index}]")
-    sources = "".join(f"[a{i}]" for i in range(first_input, first_input + len(audible)))
-    # The original mastering pass keeps the limiter's look-ahead before loudness analysis.
-    limiter = f"alimiter=limit={0.98 if layer_mp3 else 0.95}:level=disabled"
-    if not options.normalize_output:
-        limiter += ":latency=1"
-    limiter += ","
-    clock = ",asetpts=N/SR/TB" if layer_mp3 else ""
-    filters.append(f"{sources}amix=inputs={len(audible)}:normalize=0,"
-                   f"{limiter}apad=whole_dur={seconds(project.duration)}{clock}[out]")
+        chain = (f"{clip_filters}{tuning},apad=whole_len={clip_samples},"
+                 f"atrim=end_sample={clip_samples},asetpts=N/SR/TB,{gain_filter}").rstrip(",")
+        chains.append(chain)
+        filters.append(f"[{index}:a:0]{chain},adelay={start_samples}S:all=1[a{index}]")
+    packed = (len(audible) >= 24 or len(subprocess.list2cmdline(inputs).encode("utf-16-le")) > 46000
+              or (not layer_mp3 and (len(audible) > 1 or audible[0].start != 0)))
+    if packed:
+        inputs = _disk_mix(executable, audible, chains, sources, graph.parent, mix_rate,
+                           project.duration, cancelled)
+        filters.clear()
+        labels = f"[{first_input}:a:0]"
+    else:
+        labels = "".join(f"[a{i}]" for i in range(first_input, first_input + len(audible)))
+    if layer_mp3:
+        # Standalone MP3 uses a different ceiling and compensates limiter delay.
+        mix = labels if packed else f"{labels}amix=inputs={len(audible)}:normalize=0,"
+        filters.append(f"{mix}alimiter=limit=0.98:level=disabled:latency=1,"
+                       f"apad=whole_dur={seconds(project.duration)},asetpts=N/SR/TB[out]")
+    else:
+        # Match 221 compact_audio. The first input of amix owns the timeline clock,
+        # including gaps before narration, between clips and after the last sample.
+        if packed:
+            filters.append(f"{labels}anull[packed_audio]")
+            labels = "[packed_audio]"
+        silence = first_input + inputs.count("-i")
+        duration = f"{project.duration / 1000:.6f}"
+        inputs.extend(["-f", "lavfi", "-t", duration, "-i",
+                       f"anullsrc=channel_layout=stereo:sample_rate={mix_rate}"])
+        filters.append(f"[{silence}:a:0]atrim=duration={duration},asetpts=PTS-STARTPTS[silence]")
+        count = 2 if packed else len(audible) + 1
+        filters.append(f"[silence]{labels}amix=inputs={count}:duration=first:dropout_transition=0:"
+                       "normalize=0,alimiter=limit=0.95:level=disabled[out]")
     graph.write_text(";\n".join(filters), encoding="ascii")
     return inputs
 
 
-def mux(executable, project, audible, video, target, directory, audio_codec, options, source, export_id):
-    mix_rate = 44100 if options.audio_preset or options.normalize_output or options.sample_rate == 44100 else 48000
+def direct_audio(executable, project, audible, directory, audio_codec, options, cancel):
+    if not audible:
+        return [], [], ["-an"]
+    rate = 44100  # Timeline mixing rate. The requested encoding rate is applied after mixing.
     graph = directory / "audio.txt"
-    inputs = audio_mix_graph(executable, project, audible, graph, options, mix_rate, 1)
-    audio_args = ["-b:a", f"{options.audio_kbps}k"] if options.audio_kbps else []
-    if options.sample_rate or options.normalize_output:
-        audio_args += ["-ar", str(options.sample_rate or 48000)]
-    if options.channels:
-        audio_args += ["-ac", str(options.channels)]
-    input_args = ["-i", str(video), *inputs]
-    audio_map = "[out]"
-    graph_args = ["-/filter_complex", str(graph)]
-    source_index = len(audible) + 1
-    if options.normalize_output:
-        mixed = directory / "mixed.w64"
-        channels = ["-ac", str(options.channels)] if options.channels else []
-        with ffmpeg_process(executable, [
-            "-y", *input_args, *graph_args, "-map", audio_map, *channels,
-            "-c:a", "pcm_s16le", "-t", seconds(project.duration), str(mixed),
-        ]) as process:
-            process.wait()
-        input_args = ["-i", str(video), "-i", str(mixed)]
-        source_index = 2
-        audio_map = "1:a:0"
-        graph_args = loudness_filter(executable, mixed, options)
+    inputs = audio_mix_graph(executable, project, audible, graph, options, rate, 0, cancelled=cancel)
+    channels = ["-ac", str(options.channels)] if options.channels else []
+    flags = ["-map", "[out]", "-c:a", audio_codec, "-b:a", f"{options.audio_kbps or 192}k", *channels]
+    flags += ["-ar", str(options.sample_rate or 48000)]
+    if not options.normalize_output:
+        return inputs, graph.read_text("ascii").split(";\n"), flags
+    # Loudness analysis needs the entire mixed signal, but never an encoded video.
+    mixed = directory / "mixed.w64"
     with ffmpeg_process(executable, [
-        "-y", *input_args, *(["-i", source] if source else []), *graph_args,
-        "-map", "0:v:0", "-map", audio_map, "-c:v", "copy", "-c:a", audio_codec, *audio_args,
-        "-t", seconds(project.duration), *metadata_args(target, source_index if source else -1, export_id), str(target),
-    ]) as process:
-        process.wait()
+        "-y", *inputs, "-/filter_complex", str(graph), "-map", "[out]", *channels,
+        "-c:a", "pcm_s16le", "-t", seconds(project.duration), str(mixed),
+    ]) as child:
+        child.wait()
+    normalizer = loudness_filter(executable, mixed, options)
+    return ["-i", str(mixed)], ["[0:a:0]" + (normalizer[-1] if normalizer else "anull") + "[out]"], flags
+
+
+def export_threads(project):
+    logical = os.cpu_count() or 2
+    reserved = 0 if logical <= 4 else min(2, max(1, logical // 10))
+    cpu = max(1, logical - reserved)
+    usable = 512 * 1024**2
+    if os.name == "nt":
+        import ctypes
+        memory = (ctypes.c_ulonglong * 8)()
+        memory[0] = ctypes.sizeof(memory)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+            usable = max(256 * 1024**2, memory[2] - max(1024**3, int(memory[1] * .08)))
+    frame = project.width * project.height * 4
+    videos = min(3, max(1, sum(c.kind=="video" for c in project.clips)))
+    budget = int(usable * .45)
+    minimum = 2 if cpu >= 4 else 1
+    filters = max(minimum, min(cpu, (budget - frame * (videos * 3 + 8)) // (3 * frame)))
+    threads = max(minimum, min(cpu, budget // (10 * frame)))
+    return filters, threads
+
+
+def direct_export(executable, project, result, directory, audio, encoders, picture_filters,
+                  source, export_id, notify, cancel):
+    from native_layers import build
+    audio_inputs, audio_graph, audio_flags = audio
+    offset = audio_inputs.count("-i")
+    filters, threads = export_threads(project)
+    job = current.get()
+    plan = build(project, picture_filters, offset)
+    script = directory / "filters.txt"
+    for native in ([True, False] if plan else [False]):
+        if native:
+            visual_inputs, graph, count = plan
+        else:
+            visual_inputs = ["-f", "rawvideo", "-pix_fmt", "rgba", "-video_size",
+                             f"{project.width}x{project.height}", "-framerate", str(project.fps), "-i", "pipe:0"]
+            graph = [f"[{offset}:v:0]" + ",".join([*picture_filters, "format=yuv420p"]) + "[finalv]"]
+            count = (project.duration * project.fps + 999) // 1000
+        branches = [*graph, *audio_graph]
+        combined = ";\n".join(branches)
+        script.write_text(combined, encoding="utf8")
+        job.log(f"Lưu filter graph ra tệp | {len(combined):,} ký tự | {script.name}")
+        inputs = [*audio_inputs, *visual_inputs]
+        source_index = inputs.count("-i") if source else -1
+        if source:
+            inputs.extend(["-i", source])
+        for encoder in encoders:
+            command = ["-y", "-filter_threads", str(filters), "-filter_complex_threads", str(filters),
+                       *inputs, "-/filter_complex", str(script), "-map", "[finalv]", *audio_flags,
+                       "-t", f"{project.duration / 1000:.6f}", "-r", str(project.fps),
+                       "-threads:v", str(threads), "-c:v", *encoder, "-pix_fmt", "yuv420p",
+                       *metadata_args(result, source_index, export_id), "-max_muxing_queue_size", "256",
+                       "-max_interleave_delta", "1000000", str(result)]
+            if len(subprocess.list2cmdline([executable, *command]).encode("utf-16-le")) >= 65400:
+                if native:
+                    break
+                raise RuntimeError("Dòng lệnh xuất quá dài. Hãy chia timeline thành các đoạn nhỏ.")
+            mode = "FFmpeg" if native else "Qt + FFmpeg"
+            notify(1, max(15, job.pct), mode + " · " + encoder[0])
+            job.log(f"Direct 1-Pass | {len(branches)} nhánh | encoder={encoder[0]} | "
+                    f"filter_threads={filters} | encode_threads={threads}")
+            job.last_percent = 14
+            job.last_detail = monotonic()
+            job.direct = True
+            job.frames = 0
+            try:
+                if native:
+                    with ffmpeg_process(executable, command) as child:
+                        child.wait()
+                else:
+                    stream_composite(executable, project, command, cancel)
+                if abs(job.frames - count) > 1 or not job.frames:
+                    raise RuntimeError(f"FFmpeg xuất {job.frames}/{count} khung hình.")
+                return
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                if isinstance(error, TimeoutError) or (not native and encoder is encoders[-1]):
+                    raise
+                job.log(f"Thử phương án dự phòng sau lỗi {mode} {encoder[0]} | {str(error)[:500]}")
+            finally:
+                job.direct = False
 
 
 def export_layer_mp3(project, track_id, target, cancelled):
@@ -694,7 +843,7 @@ def export_layer_mp3(project, track_id, target, cancelled):
     try:
         with TemporaryDirectory(prefix=".rinachi-mp3-", dir=target.parent, ignore_cleanup_errors=True) as folder:
             graph = Path(folder) / "audio.txt"
-            inputs = audio_mix_graph(executable, project, audible, graph, ExportOptions(), 44100, 0, layer_mp3=True)
+            inputs = audio_mix_graph(executable, project, audible, graph, ExportOptions(), 44100, 0, layer_mp3=True, cancelled=cancelled)
             args = ["-y", *inputs, "-/filter_complex", str(graph), "-map", "[out]", "-t", seconds(project.duration),
                     "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", str(temporary)]
             with ffmpeg_process(executable, args) as process:
@@ -793,10 +942,28 @@ def remux_video(executable, video, target, source, export_id, include_audio=Fals
         process.wait()
 
 
-def export_timeline(project, destination, options=None, *, update=None, cancel=None):
+def export_timeline(project, destination, options=None, *, update=None, cancel=None, journal=False):
+    job = Journal(update if journal else None, cancel, destination, project.duration)
+    if update and not journal:
+        job.progress_callback = lambda pct: update(1, pct, "")
+    token = current.set(job)
+    try:
+        job.log(f"Bắt đầu xuất {job.format} | {len(project.tracks)} layer | {len(project.clips)} clip")
+        return _export_timeline(project, destination, options, update=update, cancel=cancel)
+    except Exception as error:
+        job.log(f"WORKER FAILED | {type(error).__name__}: {error}")
+        raise
+    finally:
+        current.reset(token)
+
+
+def _export_timeline(project, destination, options=None, *, update=None, cancel=None):
     def notify(stage, percent, message=""):
         if cancel is not None and cancel.is_set():
             raise CancelledError("Đã hủy xuất video.")
+        job = current.get()
+        if job:
+            job.pct = percent
         if update is not None:
             update(stage, percent, message)
 
@@ -819,7 +986,7 @@ def export_timeline(project, destination, options=None, *, update=None, cancel=N
             raise FileNotFoundError(f"Không tìm thấy {Path(clip.path).name}")
     executable = ffmpeg_tool("ffmpeg")
     audio_codec = EXPORT_FORMATS[suffix][2]
-    audible = [clip for clip in project.clips if clip.has_audio and not clip.muted and not project.find_track(clip.track).muted
+    audible = [clip for clip in project.clips if clip.has_audio and not clip.muted and not project.find_track(clip.track).muted and project.find_track(clip.track).visible
                and not (clip.kind == "video" and (options.mute_source or options.source_gain == 0))]
     source = None if options.strip_metadata else next(
         (clip.path for clip in sorted(project.clips, key=lambda clip: clip.start) if clip.kind == "video"), None)
@@ -830,31 +997,6 @@ def export_timeline(project, destination, options=None, *, update=None, cancel=N
     video_args = encoding_args(suffix, options)
     picture_filters = options.picture_filters(project.width, project.height)
 
-    def frame_progress(index, count):
-        notify(1, 15 + 75 * index // count)
-
-    def render_to(path):
-        notify(1, 15, "Đang kết xuất khung hình và hiệu ứng.")
-        from native_layers import build, render
-        plan=build(project,picture_filters)
-        if plan:
-            for encoder in ([hardware,video_args] if hardware else [video_args]):
-                notify(1,15,"FFmpeg · "+encoder[0]+" · giải mã CPU đa luồng")
-                try:
-                    render(executable,plan,path,encoder,frame_progress,ffmpeg_process)
-                    return
-                except (OSError,RuntimeError,subprocess.SubprocessError):
-                    continue
-        if hardware:
-            encoder=hardware
-            notify(1,15,"Qt · "+encoder[0])
-            try:
-                render_video(executable,project,path,encoder,picture_filters,frame_progress)
-                return
-            except (OSError,RuntimeError,subprocess.SubprocessError):
-                pass
-        notify(1,15,"Qt · "+video_args[0])
-        render_video(executable, project, path, video_args, picture_filters, frame_progress)
     # Reserve the output beside the destination so Windows gives it the destination folder's ACL.
     with NamedTemporaryFile(prefix=".rinachi-", suffix=suffix, dir=destination.parent, delete=False) as file:
         result = Path(file.name)
@@ -864,16 +1006,12 @@ def export_timeline(project, destination, options=None, *, update=None, cancel=N
             if original:
                 notify(2, 94, "Đang đóng gói video nguyên bản.")
                 remux_video(executable, original, result, source, export_id, include_audio=True)
-            elif audible or source or export_id:
-                video = directory / ("video" + suffix)
-                render_to(video)
-                notify(2, 92, "Đang đóng gói hình ảnh và âm thanh.")
-                if audible:
-                    mux(executable, project, audible, video, result, directory, audio_codec, options, source, export_id)
-                else:
-                    remux_video(executable, str(video), result, source, export_id)
             else:
-                render_to(result)
+                audio = direct_audio(executable, project, audible, directory, audio_codec, options, cancel)
+                notify(1, 15, "Đang kết xuất các layer")
+                encoders = [hardware, video_args] if hardware else [video_args]
+                direct_export(executable, project, result, directory, audio, encoders, picture_filters,
+                              source, export_id, notify, cancel)
             notify(2, 98, "Đang lưu tệp đầu ra.")
             if options.checksums:
                 with result.open("rb") as file:

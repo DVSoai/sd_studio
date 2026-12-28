@@ -1,6 +1,29 @@
 # Đối chiếu Rinachi 219 · Các mục cần kiểm tra và xử lý
 
-**Cập nhật Fast Edit ngày 28/12** — [Báo cáo kiểm tra 219](FAST-EDIT-219-AUDIT.md) thay cho các số liệu Fast Edit cũ bên dưới. Đã qua 54 kiểm thử, xuất ba chế độ trên phim mẫu và kiểm tra lại nhãn Gemini khi phục hồi. Còn rà tên riêng, nhận dạng sai đồng âm, độ dài lời giữa nhiều lần sinh, lệch một khung hình, giao diện chưa so hết, hồ sơ đăng nhập thật và tệp dự án nhiều lớp. Chưa chuyển sang nhóm tiếp theo trong lúc chờ duyệt Fast Edit.
+## Rà lại 219 trước Edit Video
+
+[Xem phạm vi kiểm tra và các mục còn mở](AUDIT-219-LOGIC.md). Đã đối chiếu trực tiếp hai gói 219 và 221 do người dùng cung cấp. Các dấu tích xác nhận phạm vi triển khai, giới hạn kiểm thử được ghi ở báo cáo.
+
+## Sau khi chốt 219, chuyển chuẩn sang 221
+
+- [x] Review Manga trong một hộp thoại. Ưu tiên thoại dịch và OCR sẵn có, RapidOCR trang thiếu chữ, đánh dấu trang không thoại. Viết song song theo lô, hỗ trợ yêu cầu phong cách, kết xuất narration.wav rồi gán khoảng giọng không chồng nhau cho trang. Đồng bộ menu, nhãn lớp và bảng thuộc tính.
+- [x] Cuộn & Chuyển cảnh Manga. Cuộn nối trang hoặc từng trang, hai hướng, 1–3000 px/s, preset 60/120/220/400. Hỗ trợ crossfade, blur_dissolve, fade_black, flash_white, wipe_left, wipe_right, wipe_up, vertical_push. Kiểm khóa lớp, giới hạn thời gian, gỡ và hoàn tác một bước.
+- [x] Điều chỉnh thanh tab. Giữ phiên bản SD Studio riêng. SD không dùng dịch vụ cấp quyền tải của Rinachi nên không áp dụng dung sai 1.800 giây.
+- [x] So sánh 633 mục. Có 8 mục đổi, 625 giữ nguyên, gồm Fast Edit, Review phim, STT, lồng tiếng và xuất video.
+- [x] DESIRES 24 trang, Gemini Web hai bên, kiểm tra cùng văn bản với CapCut BV074_streaming và hai bản MP4. Xem giới hạn đối chứng trong AUDIT-219-LOGIC.md.
+- [ ] Rinachi 221 báo WinError 3 khi thêm giọng tự động. Cần đối chứng lại mốc từng trang do chính nút này tạo khi chạy được. Còn kiểm tra từng hiệu ứng và lỗi OCR board/boar ở trang 7.
+
+## Phạm vi bằng chứng
+
+Ưu tiên mã 219 từ studio_219_decrypted.zip trước. Chỉ dùng 212 khi thiếu mã tương ứng và ghi rõ phiên bản. Có 633 mục, 626 có tên, 7 chưa gán tên. Số lượng này không phải số mô-đun đã rà logic.
+
+- AI-212.md dòng 102, 135, 141 và 151 ghi đối chiếu mã 212 cho STT, TTS, Phụ đề và Auto. DESKTOP-QT.md dòng 139 ghi Kho dùng mã 212 đối chiếu giao diện 217.
+- DESKTOP-QT.md dòng 238 và FAST-EDIT-219-AUDIT.md dòng 8 ghi lượt đầu Fast Edit dùng mã 212, báo cáo thay đổi và ứng dụng 219. Dòng 43 của báo cáo Fast Edit có ghi kiểm tra mã 219 ở lượt sau, không đủ chứng minh đã kiểm hết 17 mô-đun.
+- Kiểm tra điểm trong mã 219 lần này xác nhận speech_to_text.timed_cues dòng 39 và 102 có các ngưỡng 0,45 s, 6,5 s, 90 ký tự và 0,008. tts.srt_speech dòng 45 và 55 tạo tiếng từ SRT rồi ghép theo mốc. video_editor.film_review.pacing dòng 95 dùng review_pace_cache.json. Cần rà riêng từng phần còn lại trước khi kết luận tương đương.
+
+**Cập nhật Fast Edit ngày 28/12** — [Báo cáo kiểm tra 219](FAST-EDIT-219-AUDIT.md) thay cho các số liệu Fast Edit cũ bên dưới. Đã qua 54 kiểm thử, xuất ba chế độ trên phim mẫu và kiểm tra lại nhãn Gemini khi phục hồi. Còn rà tên riêng, nhận dạng sai đồng âm, độ dài lời giữa nhiều lần sinh, lệch một khung hình, giao diện chưa so hết, hồ sơ đăng nhập thật và tệp dự án nhiều lớp. Đã chuyển sang Kho và Tải video theo yêu cầu.
+
+**Kho và Tải video** — [Kết quả đối chiếu, bản build, kiểm thử và các mục còn mở](KHO-TAI-VIDEO-219.md). Đã rà lại Theo dõi phim, chọn tệp, RNV và tìm công khai. Đã kiểm tra 15 mùa Hongguo và quét kênh khách TikTok/Facebook trên Release. Đã đối chiếu trực tiếp bytecode 219 cho các nhánh ghi trong báo cáo, bổ sung phím RNV, kiểm tra âm thanh liên đoạn và tải tiếp HLS VOD. Còn Mạn kịch thật, tài khoản đăng nhập, phục hồi nguồn hỏng và các giới hạn nguồn. Chưa chuyển sang Edit Video. Các nhận xét gốc bên dưới được giữ để truy vết.
 
 Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã mới trước khi đánh dấu hoàn thành.
 
@@ -330,3 +353,23 @@ Dùng film.mp4 dài 18 phút 50 giây, Whisper Small, zh, Gemini Web khách, Cap
 2. Đã thử Review đầy đủ. 11 phần, SD 4280 từ và 858,029 giây lời dẫn, Rinachi 3879 và 815,692. Âm lượng −12,1 và −12,2 LUFS. Tệp xuất ở rerun-review. Dùng Release-Review/Review-parts.csv. Không dùng trung vị giao nhau của 726 dòng hiển thị SD với 11 đoạn Rinachi để kết luận về từng câu. Phần 10 kết thúc muộn 47,529 giây. Chưa có tham chiếu từng câu bên Rinachi. Ba lần gọi cùng một yêu cầu riêng trên Gemini Web qua SD trả 215, 160 và 191 từ. Chưa đo độ biến thiên qua nhiều lần Rinachi. Đã nghe mẫu, chưa duyệt thủ công toàn bộ.
 3. Đã sửa thu âm theo mốc từ, giữ cờ nối, bỏ quét khoảng trống Fast Edit, kiểm tra đoạn lặp và đầu câu ngắn bằng VAD khi có, căn cuối theo PCM, chặn chữ Hán còn sót, thử lại giới hạn QPS, bỏ tái sử dụng mốc cũ. Review thử viết lại theo ngân sách từng phần, giữ bản hợp lệ ngắn hơn trong giới hạn dự phòng, kiểm tra checkpoint nhập giọng. Kiểm thử 37 ca trong qt_video/test_fast_edit.py. Timeline dùng độ dài WAV, đếm phần Review, lấy mẫu 17 ảnh. Ảnh chụp widget Qt ở timeline.png.
 4. Còn chờ kiểm tra lần lượt nội dung sai tên và diễn giải, Review tóm tắt cùng cấu hình zh, dự án .rnc JSON nhiều lớp thật (7 mẫu đã thấy đều RNCX, cần bản xuất JSON), khôi phục đăng nhập thật khi được phép, script_package, liên kết tình tiết giữa các phần và prompt thể loại. Xác minh thêm phạm vi tự nhận diện nhiều cửa sổ trên Auto/Edit Video, cân âm đường ngoài Fast Edit, sai lệch thời lượng với nhiều bộ phim. Chưa đánh dấu tương đương hoàn toàn. Chờ người dùng duyệt Fast Edit trước các nhóm khác.
+
+## Edit Video · 221 · kiểm tra 28/12/2026
+
+- Đã đối chiếu cửa sổ Rinachi 221 phóng to, thanh công cụ, timeline và hộp Watermark. SD dùng vùng biên tập 1730 × 956. Chụp bằng editor/capture_editor.py với Qt Windows. Qt offscreen trên máy thử trả 0 họ phông và không dùng để đánh giá giao diện.
+- Release đã chạy --editor nhúng qua QProcess, tải dự án, nhận view và đóng sạch. Đã kiểm tra lưu vùng xóa watermark, kế thừa khi nhập video, undo, chụp ảnh, tăng giới hạn gain layer, sửa mốc thước và thao tác chuột.
+- Dùng các module trích từ PYZ Release trong môi trường kiểm thử Python Qt, xuất thật H.264 QSV 1080p 2 giây và 720p 24 giây với 24 đoạn narration.wav, AAC stereo 44100 Hz, giải mã lại thành công. Kiểm tra hủy CPU và xuất lại sau lỗi đích đã tồn tại. Nhật ký bin/edit221/Mix24.txt và cancel.txt.
+- Chưa tương đương Direct 1-Pass của log Rinachi. SD dựng hình rồi trộn và ghép âm thanh. Giám sát treo mới áp cho tiến trình FFmpeg có đọc thống kê. Còn kiểm tra xuất theo khoảng, khôi phục checkpoint, OCR/source_spans, keyframe, script_package và tương thích dự án. Chưa đối chiếu mọi hộp thoại hay từng khung hình.
+
+## Cập nhật Direct 1-Pass · 221 · 28/12/2026
+
+- Thay cho ghi chú trước về bước ghép riêng. Đã đọc bytecode 221 của layer_exporter._run_direct, export_audio_disk.compact_audio, task_resources.budget. Ghép cả [finalv] và [out] trong cùng lệnh xuất sau khi chuẩn bị PCM, không xuất video trung gian. Khi cần Qt vẽ hiệu ứng, cấp khung qua pipe. Chuẩn hóa âm lượng vẫn phân tích âm thanh riêng. Sao chép nguyên bản vẫn dùng remux.
+- Tiến độ theo out_time_us từ 15 đến 95%, chi tiết mỗi 5 điểm phần trăm hoặc 10 giây. Log theo số nhánh thực. DESIRES 24 trang có 51 nhánh, mẫu log Rinachi 53, không ép bằng nhau. Chưa đối chiếu từng bộ lọc hoặc từng khung với file Rinachi hoàn chỉnh.
+- EXE Release đã mở editor nhúng. Chạy kiểm thử xuất bằng các module chính lấy từ PYZ Release trong Python Qt Windows. DESIRES-direct.mp4 trong bin/edit221, 1080p30 QSV 7/7, 39,6 giây, 4040 khung và AAC stereo 44100 Hz dài 134,672 giây. Chỉ một lệnh ghi MP4. FFmpeg giải mã lại thành công. So bản SD cũ 4041 khung, phần hình ngắn hơn một khung và lệch tiếng 5,3 ms. 24 trang có tương quan âm thanh tối thiểu 0,99998, sai số xám trung bình lớn nhất 0,467/255 tại mẫu giữa trang 96×54. Giữ khoảng trống 3,144–5 s của dự án. Xem DESIRES-direct.txt, compare-direct.json và direct-commands.json.
+- 33 kiểm thử đạt, đã thử hủy và xuất lại sau lỗi. Các phần còn tồn như xuất theo khoảng, checkpoint và theo dõi tài nguyên vẫn cần xử lý riêng.
+
+## DESIRES · Direct 1-Pass 53 nhánh · 28/12/2026
+
+- Đã xác định chênh lệch 51/53. Đối chiếu bytecode 221 layer_exporter.run dòng 848–851, 996, 1259–1293, 1349, 1409–1415 và export_audio_disk.compact_audio dòng 101–119. 50 nhánh hình (nền, 24 xử lý ảnh, 24 overlay, đầu ra) và 3 nhánh âm (packed_audio, silence, amix + limiter). Nguồn stereo 44100 Hz làm mốc cho duration=first. Không gán cứng số nhánh.
+- Release đã build và kiểm tra nhúng editor, 34 kiểm thử đạt. Chạy lại timeline DESIRES 24 trang bằng module từ PYZ Release trong Python Qt Windows. bin/edit221/DESIRES-53.mp4 1080p30, QSV 7/7, 37,2 giây. Một lệnh ghi MP4. Xem DESIRES-53-filters.txt, DESIRES-53.txt, commands53.json, compare53.json.
+- So với bản SD 51 nhánh, cả 4040 khung xám thu nhỏ 96×54 trùng nhau. Âm thanh chậm đều 219 mẫu (~4,97 ms) do theo limiter 221 không bù look-ahead, không tích lũy qua trang. RMS lệch −0,0002 dB. Khoảng trống giữa trang 1–2 có sẵn trong dự án. Chưa so từng mẫu với MP4 hoàn chỉnh của Rinachi.

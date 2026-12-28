@@ -45,13 +45,18 @@ if __name__=="__main__":
         lib.search.setText("Demo")
         wait(lambda:lib.list.count()==1 and not lib.list.item(0).icon().isNull())
         assert len(lib.current())==2
-        lib.enter()
+        assert list((root/"Cache/shelf-covers").glob("*.jpg"))
+        lib.range.setText("2-2")
+        lib.select_range()
+        assert [x["ep"] for x in lib.chosen()]==[2]
+        lib.clear_selection()
         assert lib.list.count()==2
         lib.range.setText("1-2")
         lib.select_range()
         assert len(lib.chosen())==2
         lib.search.setText("002")
         assert lib.list.count()==1
+        assert len(lib.chosen())==2, "search lost selection"
         lib.change("grid",False)
         lib.search.clear()
         assert lib.list.count()==2

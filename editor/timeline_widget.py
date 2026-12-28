@@ -14,7 +14,7 @@ MEDIA_MIME = "application/x-rinachi-media"
 
 HEADER = 180
 RULER = 30
-LANE = 50
+LANE = 48
 
 
 def clock(milliseconds):
@@ -290,8 +290,8 @@ class Timeline(QWidget):
 
     def clip_box(self, clip, track_ids):
         row = track_ids.index(clip.track)
-        return QRectF(self.x_at(clip.start), RULER + row * LANE + 4,
-                      max(3, self.x_at(clip.end) - self.x_at(clip.start)), LANE - 12)
+        return QRectF(self.x_at(clip.start), RULER + row * LANE + 8,
+                      max(3, self.x_at(clip.end) - self.x_at(clip.start)), LANE - 16)
 
     def joined_groups(self):
         groups = {}
@@ -321,7 +321,7 @@ class Timeline(QWidget):
             painter.setPen(QColor("#f0f3fa"))
             label = painter.fontMetrics().elidedText(track.name, Qt.TextElideMode.ElideRight, HEADER - 14)
             painter.drawText(7, top + 17, label)
-        tick = next(step for step in (500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 600000)
+        tick = next(step for step in (1000, 2000, 5000, 10000, 30000, 60000, 300000, 600000)
                     if self.x_at(step) - HEADER >= 80)
         first = self.time_at(event.rect().left()) // tick * tick
         for ms in range(first, self.time_at(event.rect().right()) + tick, tick):
@@ -353,7 +353,7 @@ class Timeline(QWidget):
             if thumbnail is not None:
                 painter.save()
                 painter.setClipPath(shape)
-                painter.setOpacity(.50 if track.visible else .22)
+                painter.setOpacity(.32 if track.visible else .18)
                 width = min(rect.width(), rect.height() * 1.95)
                 visible = event.rect().intersected(rect.toAlignedRect())
                 i = max(0, int((visible.left() - rect.left()) / width))
@@ -378,7 +378,7 @@ class Timeline(QWidget):
                 reserve = 33 if badge else 12
                 label = painter.fontMetrics().elidedText(f"{kind} · {clip.label}", Qt.TextElideMode.ElideRight,
                                                         int(rect.width()) - reserve)
-                painter.drawText(rect.adjusted(6, 0, -3, -6), Qt.AlignmentFlag.AlignVCenter, label)
+                painter.drawText(rect.adjusted(9, 0, -3, 0), Qt.AlignmentFlag.AlignVCenter, label)
                 if badge:
                     badge_box = QRectF(rect.right() - 27, rect.top() + 5, 22, 14)
                     painter.fillRect(badge_box, QColor("#4d3867"))

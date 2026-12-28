@@ -128,7 +128,24 @@ class LinkDialog(QDialog):
         layout.addWidget(self.note)
         close=QPushButton("Đóng")
         close.clicked.connect(self.reject)
-        layout.addWidget(close,0,Qt.AlignRight)
+        from link_profiles import manage
+        from PySide6.QtWidgets import QInputDialog
+        def public_search():
+            source,ok=QInputDialog.getItem(self,"Tìm video công khai","Nguồn",["YouTube","TikTok","Facebook","Internet Archive","Wikimedia Commons"],0,False)
+            if not ok:return
+            text,ok=QInputDialog.getText(self,source,"Từ khóa tìm video công khai")
+            if ok and text.strip():
+                self.public_source=source
+                self.public_query=("ytsearch:" if source=="YouTube" else "")+text.strip()[:200]
+                self.accept()
+        actions=QHBoxLayout()
+        for text,fn in [("Hồ sơ kết nối",lambda:manage(self)),("Tìm video công khai",public_search)]:
+            b=QPushButton(text)
+            b.clicked.connect(fn)
+            actions.addWidget(b)
+        actions.addStretch()
+        actions.addWidget(close)
+        layout.addLayout(actions)
         self.box.setFocus()
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)

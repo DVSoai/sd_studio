@@ -363,6 +363,8 @@ class ComicPage(QWidget):
         self.right,panel=self.strip(row,True)
         self.right.setFixedWidth(306)
         tabs=QTabWidget()
+        tabs.tabBar().setDrawBase(False)
+        tabs.setUsesScrollButtons(True)
         panel.addWidget(tabs,1)
         content=QWidget()
         tabs.addTab(content,"Nội dung")
@@ -1149,7 +1151,8 @@ class ComicPage(QWidget):
         if kind=="mp4":
             from comic_production import prepare,export_timeline
             if not self.save():raise OSError("Lưu dự án thất bại.")
-            return export_timeline(prepare(self)[1],dest)
+            from export_options import ExportOptions
+            return export_timeline(prepare(self)[1],dest,ExportOptions(sample_rate=44100))
         pages=self.data["pages"]
         if kind=="txt":
             dest.write_text("\n\n".join(f'Trang {n}\n'+"\n".join(r["original"]+" → "+r["translated"] for r in p["regions"]) for n,p in enumerate(pages,1)),encoding="utf8")

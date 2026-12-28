@@ -402,6 +402,10 @@ class FastProjectTest(unittest.TestCase):
         with patch.object(w,"begin") as run:
             w.start_stop()
             run.assert_called_once_with([1])
+            w.records[1]["result"]=str(self.p)
+            with patch.object(QMessageBox,"question",return_value=QMessageBox.Yes):
+                w.start_stop()
+            run.assert_called_with([0,1,2],reuse=True)
         w.change("brightness",.1)
         self.assertTrue(all("result" not in r for r in w.records))
         self.assertEqual(w.records[0]["project"],"saved")

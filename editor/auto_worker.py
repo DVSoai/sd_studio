@@ -444,7 +444,46 @@ def output_stamps(result):
             stamps[key]=[info.st_size,info.st_mtime_ns]
     return stamps
 
+def workflow_hash(graph):
+    nodes=[]
+    for n in graph["nodes"]:
+        if n["kind"]=="note":continue
+        step={k:n.get(k) for k in ("id","kind","inputs","value","options")}
+        if n["kind"]=="schedule":
+            step["options"]={k:v for k,v in (step["options"] or {}).items()
+                             if k not in ("last_run_at","last_run_date","completed_runs","last_run")}
+        nodes.append(step)
+    return hashlib.sha256(json.dumps(sorted(nodes,key=lambda n:n["id"]),sort_keys=True).encode()).hexdigest()
+
+
 def run(job):
+    folder=Path(job["output"])
+    folder.mkdir(parents=True,exist_ok=True)
+    path=folder/"run.json"
+    key=workflow_hash(job["graph"])
+    if path.is_file():
+        record=json.loads(path.read_text("utf8"))
+        if record.get("workflow_hash")!=key:
+            raise ValueError("Sơ đồ hoặc cấu hình đã đổi. Hãy tạo lượt chạy mới.")
+    else:
+        record=dict(workflow_hash=key,created=time.time(),steps={})
+    def save(state):
+        record.update(updated=time.time(),status=state)
+        tmp=path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(record,ensure_ascii=False),"utf8")
+        tmp.replace(path)
+    def step(identity,state):
+        record["steps"][identity]=state
+        save("running")
+    save("running")
+    try:_run_steps(job,step,record["steps"].copy())
+    except Exception:
+        save("failed")
+        raise
+    save("done")
+
+
+def _run_steps(job,step,prior):
     folder=Path(job["output"])
     folder.mkdir(parents=True,exist_ok=True)
     cache=folder/"steps.json"
@@ -470,13 +509,21 @@ def run(job):
             hit=saved.get(digest)
             try:
                 stamps=output_stamps(hit) if hit is not None else {}
-                valid=hit is not None and stamps==saved.get("stamps:"+digest,stamps)
+                valid=hit is not None and stamps==saved.get("stamps:"+digest) and all(size>0 for size,_ in stamps.values())
             except OSError:valid=False
+            if k in PUBLISH and n["options"].get("Live"):
+                # A successful upload from an older release may have no output stamps.
+                if hit is not None:
+                    valid=True
+                elif prior.get(key) in ("running","done","cached","failed"):
+                    raise ValueError("Chưa xác định kết quả lần đăng trước. Kiểm tra trên kênh trước khi tạo lượt đăng mới.")
             if valid and (job["skip"] or k in PUBLISH):
+                step(key,"cached")
                 dest.append(hit)
                 event(**info,status="Đã xử lý",outputs=[hit[p] for p in ("v","s","a","p","txt") if hit.get(p) and hit[p]!=row.get(p) and k not in FILES])
                 continue
             for attempt in range(1 if k in PUBLISH else 1+job["retry"]):
+                step(key,"running")
                 event(**info,status="Đang chạy" if not attempt else "Thử lại")
                 try:
                     d=folder/(f"{len(results):02}-{k}-{i+1}-"+uid()[:5])
@@ -489,6 +536,7 @@ def run(job):
                     tmp=cache.with_suffix(".tmp")
                     tmp.write_text(json.dumps(saved),encoding="utf8")
                     tmp.replace(cache)
+                    step(key,"done")
                     dest.append(result)
                     try:
                         if not any(d.iterdir()):d.rmdir()
@@ -497,6 +545,7 @@ def run(job):
                     break
                 except Exception as exc:
                     if attempt<job["retry"] and k not in PUBLISH:continue
+                    step(key,"failed")
                     errors+=1
                     event(**info,status="Lỗi",message=str(exc))
                     if not job["keep"]:raise

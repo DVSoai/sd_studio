@@ -42,6 +42,8 @@ class SpeechTests(unittest.TestCase):
         w.editor.setPlainText("Xin chào.")
         w.voices.setCurrentIndex(1)
         w.choose()
+        self.assertEqual(self.last()["source"],"vieneu")
+        self.assertEqual(self.last()["voice"],"b")
         for i,voice in enumerate(["e","c","google:vi","b"]):
             w.tabs[i].click()
             self.assertEqual(w.options()["voice"],voice)

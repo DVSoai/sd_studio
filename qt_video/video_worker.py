@@ -30,6 +30,21 @@ def clean(value):
     return re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", value.strip())[:76].rstrip(". ") or "Video"
 
 
+def series_path(root,source,title,sid,suffix):
+    """Keep platform and identifier even when the Windows path needs shortening."""
+    def component(value,n):
+        text=clean(value)[:n].rstrip(". ") or "Video"
+        return "_"+text if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",text,re.I) else text
+    base=root/component(source,32)
+    identifier=f" [{sid}]" if re.fullmatch(r"[\w-]{1,40}",sid,re.ASCII) else ""
+    room=226-len(str(base).encode("utf-16-le"))//2-len(identifier+suffix)
+    if room<10:raise ValueError("Thư mục tải quá dài. Hãy chọn đường dẫn ngắn hơn.")
+    size=min(76,room//2)
+    while size>1 and len(title[:size].encode("utf-16-le"))>room:size-=1
+    label=component(title,size)
+    return base/(label+identifier)/(label+suffix+".mp4")
+
+
 def title(j):
     return re.sub(r" - (?:Tập \d+(?: - Xem trước)?|S\d+E\d+ \[\d+\])$", "", Path(j["Path"]).stem)
 
@@ -176,26 +191,97 @@ class Worker:
             return {}
         if a=="log":
             path=self.root/"video-download-log.txt"
-            if path.exists() and path.stat().st_size>10485760:
-                raise ValueError("Nhật ký quá lớn.")
-            return dict(lines=self.setting("video-download-log").splitlines()[-1000:])
+            if not path.is_file():return dict(lines=[])
+            with path.open("rb") as f:
+                offset=max(0,os.fstat(f.fileno()).st_size-1048576)
+                f.seek(offset)
+                if offset:f.readline(1048576)
+                return dict(lines=f.read(1048576).decode("utf-8-sig","replace").splitlines()[-1000:])
         if a.endswith("-page") or a in ("translate-search","episodes"):
             self.log("Đang lấy danh sách video…")
             data=self.catalog.query(r)
             self.log(f"{a} · {len(data.get('series',data.get('episodes',[])))} mục")
             return data
+        if a=="follow-list":
+            return dict(series=[dict(item,source=source) for source in SERIES
+                                for item in self.favorite(dict(action="favorites",source=source))["series"]])
+        if a in ("follow-updates","follow-seen"):
+            with lease(self.root,a=="follow-updates"):
+                updates=[]
+                for source,slug in SERIES.items():
+                    name=slug+"-favorites.json"
+                    rows=self.load(name)
+                    changed=False
+                    for item in rows:
+                        sid=item.get("SeriesId") or item.get("Id")
+                        for event in item.get("Updates",[]):
+                            if a=="follow-seen" and (not r.get("key") or r["key"]==event["key"]):
+                                event["seen"]=True
+                                changed=True
+                            updates.append({**event,"source":source,"id":sid,"title":item["Title"],"address":item["Address"],**event.get("related",{})})
+                    if changed:self.save(name,rows)
+                return dict(updates=sorted(updates,key=lambda x:x["time"],reverse=True))
+        if a=="follow-refresh":
+            source=r["source"]
+            name=SERIES[source]+"-favorites.json"
+            field="SeriesId" if source=="Hongguo" else "Id"
+            def find(rows):
+                match=next((s for s in rows if s[field]==r["id"]),None)
+                if not match:raise ValueError("Phim đã bỏ theo dõi.")
+                return match
+            before=find(self.load(name))
+            # Never keep the queue locked while waiting for a remote catalogue.
+            episodes=self.catalog.query(dict(action="episodes",refresh=True,source=source,
+                id=r["id"],address=before["Address"],title=before["Title"]))["episodes"]
+            if not episodes:raise ValueError("Nguồn chưa trả danh sách tập.")
+            ids=sorted({str(e.get("season") or 1)+":"+str(e.get("episode") or e["number"]) for e in episodes})
+            seasons=len({key.split(":")[0] for key in ids})
+            metadata={}
+            if r.get("discover"):
+                from follow_discovery import discover
+                metadata=discover(Catalog(self.release,self.root,False,self.scan),source,r["id"],before)
+            with lease(self.root,False):
+                rows=self.load(name)
+                item=find(rows)
+                if item.get("Followed")!=before.get("Followed"):raise ValueError("Danh sách theo dõi đã thay đổi.")
+                added=len(set(ids)-set(item["EpisodeIds"])) if item.get("EpisodeIds") else max(0,len(ids)-int(item.get("Episodes") or len(ids)))
+                previous=item.get("Details",{})
+                details={**previous,**metadata}
+                if "related" in metadata:
+                    old={x["id"] for x in previous.get("related",[])}
+                    if "related" in previous:
+                        for related in metadata["related"]:
+                            if related["id"] not in old:
+                                event=dict(key=uuid4().hex,added=related.get("episodes") or 0,time=time.time(),seen=False,related=related)
+                                item["Updates"]=(item.get("Updates",[])+[event])[-20:]
+                if r.get("discover"):
+                    details.setdefault("related",[])
+                    item["Details"]=details
+                    item["Original"]=details["original"]
+                if added:
+                    events=item.get("Updates",[])[-19:]
+                    events.append(dict(key=uuid4().hex,added=added,time=time.time(),seen=False))
+                    item["Updates"]=events
+                item.update(Episodes=len(ids),EpisodeIds=ids,Seasons=seasons)
+                self.save(name,rows)
+            return dict(episodes=len(ids),seasons=seasons,added=added,**details)
         if a=="links-validate":
             urls=links(r["text"])
             if not urls:
                 raise ValueError("Không tìm thấy đường dẫn HTTP(S).")
-            return dict(links=urls[:self.scan],omitted=max(0,len(urls)-self.scan),quality=self.quality,folder=str(self.output/"Mạn kịch"))
+            names={platform(url) for url in urls[:self.scan]}
+            folder=self.output
+            if len(names)==1:
+                source=names.pop()
+                folder/= "Mạn kịch" if source=="Manju" else source
+            return dict(links=urls[:self.scan],omitted=max(0,len(urls)-self.scan),quality=self.quality,folder=str(folder))
         if a=="manju-summary":
             msg=f"Đã tải {r['done']} video vào Kho video · {r['failed']} lỗi."
             self.log(msg)
             return dict(message=msg)
         if a=="manju-link":
             url=r["url"]
-            if platform(url)!="Manju":
+            if platform(url)!="Manju" or links(url)!=[url] or urlsplit(url).scheme!="https" or urlsplit(url).port not in (None,443):
                 raise ValueError("Nhập link chia sẻ HTTPS của Mạn kịch.")
             file=self.output/"Mạn kịch"/(datetime.now().strftime("Video %Y%m%d-%H%M%S-")+uuid4().hex[:8]+".mp4")
             j=self.job(url,file)
@@ -203,6 +289,15 @@ class Worker:
                 j["Quality"]=r["quality"]
             self.fetch(j)
             return dict(path=str(file))
+        if a=="follow-remove":
+            with lease(self.root,False):
+                selected={(e["source"],str(e["id"])) for e in r["items"]}
+                for source in {name for name,_ in selected}:
+                    name=SERIES[source]+"-favorites.json"
+                    rows=self.load(name)
+                    keep=[e for e in rows if (source,str(e.get("SeriesId") or e.get("Id"))) not in selected]
+                    if len(rows)!=len(keep):self.save(name,keep)
+            return {}
         with lease(self.root,a=="queue") as recover:
             if a in ("favorites","favorite-toggle"):
                 return self.favorite(r)
@@ -216,14 +311,15 @@ class Worker:
         rows=self.load(name)
         field="SeriesId" if source=="Hongguo" else "Id"
         if r["action"]=="favorites":
-            return dict(series=[dict(id=s[field],title=s["Title"],address=s["Address"],cover=s.get("Cover"),
-                                     episodes=s.get("Episodes",0),followed=s.get("Followed",0)) for s in rows])
+            return dict(series=[dict(id=s[field],title=s["Title"],original=s.get("Original",""),address=s["Address"],cover=s.get("Cover"),
+                                     **{k:v for k,v in s.get("Details",{}).items() if k in ("completion","score","related","part")},
+                                     episodes=s.get("Episodes",0),seasons=s.get("Seasons",1),followed=s.get("Followed",0)) for s in rows])
         prev=next((s for s in rows if s[field]==r["id"]),None)
         if prev:
             rows.remove(prev)
         elif not r.get("removeOnly"):
             validate(source,r["id"],r["address"],r["title"])
-            rows.append({field:r["id"],"Title":r["title"],"Cover":r.get("cover",""),"Address":r["address"],
+            rows.append({field:r["id"],"Title":r["title"],"Original":r.get("original",""),"Cover":r.get("cover",""),"Address":r["address"],
                          "Episodes":int(r.get("episodes") or 0),"Followed":621355968000000000+time.time_ns()//100})
         self.save(name,rows)
         return dict(added=not prev and not r.get("removeOnly"),count=len(rows))
@@ -252,7 +348,7 @@ class Worker:
             if source=="Phim truyền hình":
                 m=re.search(r"season=(\d+)&episode=(\d+)",url)
                 suffix=f" - S{int(m[1]):02}E{int(m[2]):02} [{s['SeriesId']}]"
-            file=self.output/(name+suffix+".mp4")
+            file=series_path(self.output,source,name,s["SeriesId"],suffix)
             if file in used or file.exists():
                 continue
             used.add(file)
@@ -315,8 +411,11 @@ class Worker:
                 pending.remove(s)
             self.save(JOBS,jobs)
             self.save(PENDING,pending)
+            folders={Path(j["Path"]).parent for j in jobs if group(j)==target}
+            folder=next(iter(folders)) if len(folders)==1 else self.output
             return dict(planned=planned,existing=[public(j) for j in jobs if group(j)==target and j["Status"] in (DONE,ERROR)],
-                        parallel=self.parallel,quality=self.quality,folder=str(self.output),errors=errors,remaining=len(pending))
+                        parallel=self.parallel,quality=self.quality,folder=str(folder),errors=errors,remaining=len(pending))
+        prior_jobs=jobs.copy()
         if a=="queue-clear":
             self.save(PENDING,[])
             jobs.clear()
@@ -335,6 +434,12 @@ class Worker:
         else:
             raise ValueError("Lệnh video không hợp lệ.")
         self.save(JOBS,jobs)
+        from video_sources import clear_fragments
+        retained={id(job) for job in jobs}
+        for removed in prior_jobs:
+            if id(removed) not in retained and removed.get("Path") and removed.get("Url"):
+                try:clear_fragments(removed)
+                except OSError:pass
         return dict(count=len(jobs))
 
     def link_plan(self,r,pending,jobs):
@@ -349,9 +454,9 @@ class Worker:
         used={Path(j["Path"]) for j in jobs+history}
         extra=[]
         for i,url in enumerate(urls,1):
-            if r["action"]=="links-plan" and url in known:
+            if url in known:
                 continue
-            if r["action"]=="links-plan" and enqueue and any(j["Url"]==url for j in jobs):
+            if enqueue and any(j["Url"]==url for j in jobs):
                 raise ValueError("Video đã có trong hàng đợi.")
             name=platform(url)
             if r.get("output"):
@@ -403,7 +508,7 @@ class Worker:
         ready.sort(key=lambda j:j["Status"]!=STOP)
         selected=ready[:self.parallel if r.get("batch") else 1]
         if not selected:
-            return dict(skipped=True,remaining=0,message="Không còn video chờ tải.")
+            return dict(ok=True,items=[],skipped=True,remaining=0,message="Không còn video chờ tải.")
         for j in selected:
             if Path(j["Path"]).exists():
                 j.update(Status=ERROR,Error="Tệp đã tồn tại.")

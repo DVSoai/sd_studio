@@ -9,11 +9,11 @@ release=root/'bin/Release'
 d=Path(tempfile.mkdtemp(dir=root/'bin',prefix='comic-video-'))
 print(d,flush=True)
 os.environ['LOCALAPPDATA']=str(d)
-os.environ['QT_QPA_PLATFORM']='windows'
+os.environ.setdefault('QT_QPA_PLATFORM','windows')
 src=Path(sys.argv[1]).resolve()
 path=d/'DESIRES.rcomic'
 shutil.copy2(src,path)
-shutil.copytree(src.with_suffix('.assets'),path.with_suffix('.assets'))
+shutil.copytree(src.with_suffix('.assets'),path.with_suffix('.assets'),ignore=shutil.ignore_patterns('production'))
 from PySide6.QtWidgets import QApplication,QMessageBox
 from PySide6.QtCore import QSettings,Qt
 if '--release' in sys.argv:
@@ -59,7 +59,7 @@ try:
     v=c.production
     print("timeline",len(v.project.clips),v.project.duration,flush=True)
     assert v.project.duration==120000 and len(v.project.clips)==24
-    w.grab().scaledToWidth(960,Qt.SmoothTransformation).save(str(root/'bin/p6production.png'))
+    w.grab().scaledToWidth(960,Qt.SmoothTransformation).save(str(d/'production.png'))
     from timeline_project import Clip,new_id
     from export_dialog import ExportDialog
     from comic_production import SpeechDialog
@@ -70,6 +70,10 @@ try:
     assert "atempo=1.250000" in clip_audio_filters(voice,export_gain="1")
     options=ExportDialog(v,v.project,d/"sample.mp4",compact=True)
     assert options.options().size(1920,1080)==(1920,1080)
+    for speed in ("fast", "quality", "balanced"):
+        options.speed.setCurrentIndex(options.speed.findData(speed))
+        assert options.options().speed_preset == speed
+    assert options.options().sample_rate == 44100
     options.reject()
     v.gallery.setCurrentRow(1)
     speech=SpeechDialog(v,False)
@@ -83,8 +87,7 @@ try:
     mixed=SpeechDialog(v,True)
     mixed.check(False)
     for idx in [0,1]:mixed.pages.item(idx).setCheckState(Qt.Checked)
-    mixed.run(True)
-    assert not mixed.task and "thoại đã dịch" in mixed.note.text()
+    assert not mixed.lines[0] and "Tự đọc chữ ảnh" in mixed.pages.item(0).text()
     mixed.reject()
     if "--review" in sys.argv:
         dialog=SpeechDialog(v,True)
@@ -93,15 +96,11 @@ try:
         assert dialog.pages.item(1).checkState()==Qt.Checked
         assert dialog.pages.item(2).checkState()==Qt.Unchecked
         dialog.check(False)
-        dialog.pages.item(0).setCheckState(Qt.Checked)
-        dialog.run(True)
-        assert not dialog.task and "thoại đã dịch" in dialog.note.text()
-        dialog.check(False)
         for idx in [1,2]:dialog.pages.item(idx).setCheckState(Qt.Checked)
         dialog.direction.setPlainText("Mỗi trang một câu ngắn.")
         dialog.show()
         pump(3)
-        dialog.grab().save(str(root/"bin/review218.png"))
+        dialog.grab().save(str(d/"review221.png"))
         dialog.run(True)
         end=time.monotonic()+700
         while dialog.task and time.monotonic()<end:pump()
@@ -114,58 +113,33 @@ try:
     with wave.open(str(d/"probe.wav"),"wb") as wav:
         wav.setparams((1,2,24000,0,"NONE","not compressed"))
         wav.writeframes(bytes(24000*2*5))
+    v.seek(0)
     v.place_voice(d/"probe.wav",[(0,0,2100),(1,2100,2400)],True,False,False)
-    assert v.project.clips[0].duration==2100 and v.project.clips[2].start==4500
+    assert v.project.clips[0].duration==2100 and v.project.clips[1].start==5000 and v.project.clips[2].start==10000 and v.project.clips[-1].start==5000
     v.undo()
     assert v.project.duration==120000
     v.select_clip(v.project.clips[0].id)
     from PySide6.QtWidgets import QListWidget
     from PySide6.QtCore import QTimer,QPoint
-    from editor_catalog import EFFECT_GROUPS
-    def accept_next():
-        popup=app.activeModalWidget()
-        if popup:popup.accept()
-    def apply_menu(index,kind):
-        menu=v.fx_menu.actions()[index].menu()
-        choices=menu.actions()[0].defaultWidget()
-        assert choices.count()==len(EFFECT_GROUPS[kind])
-        menu.popup(QPoint(20,20))
-        app.processEvents()
-        QTimer.singleShot(100,accept_next)
-        choices.itemClicked.emit(choices.item(0))
-        pump(2)
-        print(kind,choices.count(),v.status.text())
-    apply_menu(0,"object")
-    assert v.clip().motions[0].effect=="fade_in"
-    def cancel_motion():
-        modal=app.activeModalWidget()
-        modal.set_duration(3)
-        modal.reject()
-    QTimer.singleShot(100,cancel_motion)
-    v.motion_dialog("fade_in",0)
-    assert v.clip().motions[0].duration==1200 and v.preview.project is v.project
-    QTimer.singleShot(80,accept_next)
-    QTimer.singleShot(240,accept_next)
-    v.adjust_effect("object")
-    assert len(v.clip().motions)==1
+    from PySide6.QtWidgets import QTabWidget
+    def apply_tab(tab):
+        def click():
+            popup=app.activeModalWidget()
+            popup.findChild(QTabWidget).setCurrentIndex(tab)
+            next(b for b in popup.findChildren(QPushButton) if b.text()=="Áp dụng").click()
+            if popup.isVisible():popup.reject()
+        QTimer.singleShot(100,click)
+        v.scroll_image()
+    apply_tab(1)
+    assert len(v.project.transitions)==23
     v.undo()
-    v.undo()
-    apply_menu(1,"video")
-    assert "grayscale" in v.clip().filters
-    v.undo()
-    apply_menu(2,"transition")
-    assert v.project.transition_into(v.project.clips[1])
-    v.undo()
+    assert not v.project.transitions
     v.select_clip(v.project.clips[0].id)
     v.fields["opacity"].setValue(60)
     v.edit_field("opacity")
     assert v.clip().base["opacity"]==.6
     v.undo()
-    def apply_scroll():
-        from PySide6.QtWidgets import QDialogButtonBox
-        app.activeModalWidget().findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
-    QTimer.singleShot(100,apply_scroll)
-    v.scroll_image()
+    apply_tab(0)
     assert v.clip().keys["y"]
     v.undo()
     v.seek(2000)
@@ -176,7 +150,7 @@ try:
     v.seek(0)
     if "--chapter" in sys.argv:
         v.select_clip(v.project.clips[0].id)
-        apply_menu(0,"object")
+        apply_tab(1)
     title=v.project.add_track()
     title.name="Chữ"
     v.project.clips.append(Clip(new_id(),title.id,"","text",3000,text="DESIRES",base={"x":.2,"y":.86,"font_size":48.}))

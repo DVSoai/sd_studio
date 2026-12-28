@@ -22,9 +22,14 @@ def vieneu_catalog():
     return json.loads(Path(__file__).with_name("vieneu_voice_catalog.json").read_text(encoding="utf-8"))
 
 
+def project_root():
+    exe = os.environ.get("RINACHI_CLONE_EXE")
+    return Path(exe).resolve().parents[2] if exe else Path(__file__).resolve().parents[1]
+
+
 def model_directory(engine):
     configured = preference("models-directory")
-    root = Path(configured).expanduser() if configured and Path(configured).is_dir() else Path(__file__).resolve().parents[1] / "AI" / "models"
+    root = Path(configured).expanduser() if configured and Path(configured).is_dir() else project_root() / "AI" / "models"
     return root / ("piper-vi" if engine == "piper" else engine)
 
 
@@ -73,8 +78,12 @@ def synthesize_local(words, options, directory):
                 reference = preference("voiceover-reference")
         if reference and not Path(reference).is_file():
             raise FileNotFoundError("Không tìm thấy tệp giọng mẫu đã chọn.")
-        runtime = Path(__file__).resolve().parents[1]/"AI/voice-runtime/Scripts/python.exe"
-        args = [str(runtime) if engine=="vieneu" and runtime.exists() else sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("studio_tts.py"))]
+        runtime = project_root()/"AI/voice-runtime/Scripts/python.exe"
+        python = sys.executable
+        if getattr(sys, "frozen", False):
+            from speech_engine import python_for
+            python = python_for(project_root())
+        args = [str(runtime) if engine=="vieneu" and runtime.exists() else python, "-B", "-X", "utf8", str(project_root()/"editor/studio_tts.py")]
         payload = json.dumps(dict(engine=engine, text=words, target=str(target), voice="" if reference and engine=="vieneu" else options.voice,
                                   service=str(models), reference=reference), ensure_ascii=False)
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",

@@ -83,6 +83,37 @@ class Audio:
     def ff(self,*args):
         self.run(["ffmpeg.exe","-nostdin","-v","error","-y",*args])
 
+    def take(self,job,text,stage,index):
+        import random, math, wave
+        online=job["engine"] in ("edge","google","capcut")
+        from itertools import count
+        for attempt in count():
+            self.check()
+            try:
+                take=self.synthesize(job,text,stage)
+                if online and take.suffix.lower()==".wav":
+                    with wave.open(str(take),"rb") as wav:
+                        remaining=wav.getnframes()*wav.getnchannels()*wav.getsampwidth()
+                        audible=False
+                        while chunk:=wav.readframes(32768):
+                            self.check()
+                            remaining-=len(chunk)
+                            audible=audible or any(chunk)
+                        if remaining or (not audible and job["tuning"][1]>0):
+                            raise RuntimeError("The speech take is truncated or contains no audio.")
+                return take
+            except (RuntimeError,OSError,EOFError,wave.Error) as error:
+                if (attempt>=3 and not getattr(self,"auto_speech_recovery",False)) or not online or job.get("preview"):raise
+                msg=str(error).casefold()
+                if getattr(error,"errno",None)==28 or re.search(r"(?:http|status|mã)[ :]*(400|404|405|413|415|422)\b|no space left|disk full",msg):raise
+                if not isinstance(error,(TimeoutError,ConnectionError,EOFError,wave.Error)) and not re.search(
+                    r"timed? ?out|timeout|connection (?:reset|closed|aborted)|network is unreachable|temporarily unavailable|http error 5\d\d|\b(?:429|502|503|504)\b|no audio was received|speech take is truncated|edge tts không trả về âm thanh|capcut tts (?:không tạo được|trả về|đóng kết nối)",msg):raise
+                try:hint=float(getattr(error,"retry_after",0))
+                except (TypeError,ValueError):hint=0
+                delay=max(min(60,10*2**min(attempt,3)),min(hint,86400) if math.isfinite(hint) else 0)+random.uniform(0,.5)
+                self.report(f"TTS {job['engine']} · thử lại câu {index} sau {math.ceil(delay)} giây. Có thể dừng tác vụ.")
+                self.stop.wait(delay)
+
     def synthesize(self, job, text, stage):
         engine, voice = job["engine"], job["voice"]
         speed,gain,pitch,bass,treble,echo,compression = job["tuning"]
@@ -101,7 +132,7 @@ class Audio:
             self.run([exe,"-X","utf8",self.root/"editor/studio_tts.py"],json.dumps(config),
                      stream=self.report if engine=="capcut" else None)
         if not raw.exists() or raw.stat().st_size < 45:
-            raise ValueError("Nguồn giọng không tạo ra âm thanh.")
+            raise RuntimeError("No audio was received. Nguồn giọng không tạo ra âm thanh.")
         edge = engine=="edge"
         def apply(name, filters, mp3=False):
             nonlocal raw
@@ -189,7 +220,7 @@ class Audio:
             stage = Path(tmp)
             out = stage/("result"+path.suffix)
             if cues is None:
-                args = ["-i",self.synthesize(job,job["text"],stage),"-ar","24000","-ac","1"]
+                args = ["-i",self.take(job,job["text"],stage,1),"-ar","24000","-ac","1"]
             else:
                 timeline = stage/"timeline.f32"
                 total = round(max(c.end for c in cues)*44100/1000)
@@ -197,15 +228,7 @@ class Audio:
                     mix.truncate(total*8)
                     for index,cue in enumerate(cues,1):
                         self.report(f"Đang tạo giọng từ SRT · câu {index}/{len(cues)}")
-                        for attempt in range(3):
-                            try:
-                                take = self.synthesize(job,cue.text,stage)
-                                break
-                            except RuntimeError as exc:
-                                if job["engine"]!="edge" or attempt==2 or "Edge TTS không trả về âm thanh" not in str(exc):
-                                    raise
-                                self.report(f"Edge TTS · thử lại câu {index} sau {10<<attempt} giây.")
-                                self.stop.wait(10<<attempt)
+                        take=self.take(job,cue.text,stage,index)
                         self.mix(mix,take,cue,stage,total)
                 args = ["-f","f32le","-ar","44100","-ac","2","-i",timeline,"-af","alimiter=limit=0.98:level=0:latency=1"]
             mp3 = path.suffix.lower()==".mp3"
@@ -218,7 +241,42 @@ class Audio:
             self.check()
             out.rename(path)
 
+    def virtual_audio(self,source,output):
+        """One mono 16 kHz timeline, including silent clips and stream offsets."""
+        import wave
+        import rnv
+        data=rnv.load(source)
+        rate=16000
+        total=round(data["duration"]*rate)
+        if total*2>0xffffffff-44:raise ValueError("Tệp ghép quá dài để tạo WAV. Hãy chia nhỏ danh sách tập.")
+        if not any(s.get("has_audio") for s in data["sources"]):
+            raise ValueError("Không có tập nào chứa âm thanh.")
+        with wave.open(str(output),"wb") as wav:
+            wav.setparams((1,2,rate,total,"NONE","not compressed"))
+            for i,row in enumerate(data["sources"]):
+                self.check()
+                end=data["starts"][i+1] if i+1<len(data["starts"]) else data["duration"]
+                samples=round(end*rate)-wav.tell()
+                if row.get("has_audio") and samples>0:
+                    part=output.with_suffix(".pcm")
+                    self.ff("-i",rnv.verify(row),"-map","0:a:0","-vn","-af",
+                            f"aresample=16000:async=1:first_pts=0,atrim=end_sample={samples}",
+                            "-ac","1","-ar","16000","-f","s16le",part)
+                    with part.open("rb") as raw:
+                        while chunk:=raw.read(131072):
+                            self.check()
+                            wav.writeframesraw(chunk)
+                    part.unlink()
+                while wav.tell()<round(end*rate):
+                    self.check()
+                    wav.writeframesraw(bytes(2*min(65536,round(end*rate)-wav.tell())))
+
     def recognize(self, source, path, language, model, captions=False, stream=None, vad=False):
+        if Path(source).suffix.lower()==".rnv":
+            with TemporaryDirectory(dir=Path(path).parent,prefix=".sd-rnv-") as tmp:
+                wav=Path(tmp)/"speech.wav"
+                self.virtual_audio(source,wav)
+                return self.recognize(wav,path,language,model,captions,stream,vad)
         ai = self.root/"AI"
         exe = ai/"runtime/python/python.exe"
         if vad:
@@ -234,4 +292,4 @@ class Audio:
             raise ValueError("Chưa cài Whisper "+model+".")
         self.run([exe,"-I","-B","-X","utf8",self.root/"editor/review_transcribe.py",
                   "--captions" if captions else "--stt",ai,source,path,language],
-                 env=dict(os.environ,RINACHI_WHISPER_DIR=str(directory),RINACHI_WHISPER_VARIANT=model),stream=stream)
+                 env=dict(os.environ,SD_STT_SKIP_LYRICS="1" if getattr(self,"skip_lyrics",False) else "0",RINACHI_WHISPER_DIR=str(directory),RINACHI_WHISPER_VARIANT=model),stream=stream)

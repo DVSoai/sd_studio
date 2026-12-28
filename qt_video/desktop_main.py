@@ -11,6 +11,10 @@ import sys
 FROZEN = getattr(sys, "frozen", False)
 RELEASE = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parents[1]/"bin"/"Release"
 SERVICE = RELEASE/"SDStudio.Services.exe"
+# Supply the bundled tools to child workers even on machines without FFmpeg.
+_media_tools=RELEASE/"HongguoBridge"
+if all((_media_tools/name).is_file() for name in ("ffmpeg.exe","ffprobe.exe")):
+    os.environ["PATH"]=str(_media_tools)+os.pathsep+os.environ.get("PATH","")
 if not FROZEN:
     sys.path.insert(0,str(RELEASE.parents[1]/"editor"))
 
@@ -27,6 +31,13 @@ def cli(args):
             handle = _winapi.GetStdHandle(number)
             if handle not in (None, 0, -1):
                 options[name] = msvcrt.open_osfhandle(handle, flags | os.O_BINARY)
+    if len(args)==4 and args[0]=="--editor" and args[2]=="--embed" and args[3].isdigit():
+        for name, fd in options.items():
+            setattr(sys, name, os.fdopen(fd,"r" if name=="stdin" else "w",encoding="utf-8",buffering=1))
+        os.environ["RINACHI_CLONE_EXE"] = str(RELEASE/"SD Studio.exe")
+        sys.argv = [sys.argv[0], *args[1:]]
+        from studio_editor import main as editor_main
+        return editor_main()
     if args==["--fast-edit-batch"]:
         # Explicit stdin-only batch for local integrations. Run the same Qt queue as the desktop.
         try:

@@ -1,3 +1,4 @@
+from parameter_widgets import DragSlider, SeekSlider, Number, Integer
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -11,7 +12,7 @@ from video_overlays import COVER_MODES, WATERMARK_MOTIONS, SubtitleCover, Waterm
 
 
 def number(value, minimum=0., maximum=1., step=.01):
-    field = QDoubleSpinBox()
+    field = Number()
     field.setRange(minimum, maximum)
     field.setDecimals(3)
     field.setSingleStep(step)
@@ -31,7 +32,7 @@ class ColorButton(QPushButton):
 
 
 class WatermarkDialog(QDialog):
-    def __init__(self, parent, clip, duration, frame=None):
+    def __init__(self, parent, clip, duration, frame=None, *, videos=()):
         super().__init__(parent)
         self.setWindowTitle("Watermark")
         self.resize(960, 625)
@@ -47,7 +48,6 @@ class WatermarkDialog(QDialog):
         self.text = QPlainTextEdit(clip.text if clip else "")
         self.text.setPlaceholderText("Tên thương hiệu hoặc kênh")
         self.text.setMaximumHeight(50)
-        self.duration = number(duration / 1000, .05, 86400)
         self.style = QComboBox(self)
         self.style.addItem("Kiểu hiện tại", clip.style if clip else "")
         self.style.hide()
@@ -110,7 +110,64 @@ class WatermarkDialog(QDialog):
         remove_layout.addWidget(remove)
         remove_layout.addStretch()
         workspace.addTab(remove_page, "Xóa watermark")
-        workspace.setTabEnabled(1, clip is not None)
+        workspace.setTabEnabled(1, clip is not None or bool(videos))
+        self.source_changed = False
+        self.source_config = None
+        self.source_panel = None
+        if videos:
+            self.resize(1020, 704)
+            kind = QComboBox()
+            kind.addItem("Logo có sẵn trên video")
+            if clip:
+                kind.addItem("Watermark đã tạo")
+            head = QHBoxLayout()
+            head.addWidget(QLabel("Loại watermark"))
+            head.addWidget(kind, 1)
+            target = QComboBox()
+            for video in videos:
+                target.addItem(parent.project.find_track(video.track).name + " · " + video.label)
+            remove_layout.insertLayout(0, head)
+            remove_layout.insertWidget(1, target)
+            own = remove_layout.itemAt(2).widget()
+            remove_layout.takeAt(remove_layout.count()-1)
+
+            def select_source():
+                from timeline_render import source_video_frame
+                from pathlib import Path
+                video = videos[target.currentIndex()]
+                initial = parent.project.watermark_removal or video.watermark_removal
+                if self.source_panel:
+                    initial = self.source_panel.config()
+                    self.source_panel.hide()
+                    remove_layout.removeWidget(self.source_panel)
+                    self.source_panel.deleteLater()
+                try:
+                    pos = video.source_position(max(0, min(video.duration-1, parent.position-video.start)))
+                    sample = source_video_frame(video.path, pos)
+                except (RuntimeError, OSError, ValueError):
+                    sample = QImage()
+                panel = CoverDialog(self, initial, sample, Path(video.path).name, removal=True)
+                self.source_panel = panel
+                panel.setWindowFlags(Qt.Widget)
+                remove_layout.addWidget(panel, 1)
+                panel.accepted.connect(self.accept_source)
+                panel.rejected.connect(self.reject)
+                panel.show()
+
+            def toggle_source():
+                source = kind.currentIndex() == 0
+                own.setVisible(not source)
+                remove.setVisible(not source)
+                target.setVisible(source)
+                if workspace.currentIndex() and source and self.source_panel is None:
+                    select_source()
+                if self.source_panel:
+                    self.source_panel.setVisible(source)
+                buttons.setVisible(not workspace.currentIndex())
+
+            workspace.currentChanged.connect(toggle_source)
+            kind.currentIndexChanged.connect(toggle_source)
+            target.currentIndexChanged.connect(select_source)
         self.remove_requested = False
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.confirm = buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -133,6 +190,13 @@ class WatermarkDialog(QDialog):
 
     def remove(self):
         self.remove_requested = True
+        self.accept()
+
+    def accept_source(self):
+        self.source_changed = True
+        panel = self.source_panel
+        if not panel.remove_requested and panel.enabled.isChecked():
+            self.source_config = panel.config()
         self.accept()
 
     def refresh_preview(self, *_):
@@ -252,11 +316,12 @@ class CoverPreview(QWidget):
 
 
 class CoverDialog(QDialog):
-    def __init__(self, parent, existing, frame, source_name="", timing_tracks=()):
+    def __init__(self, parent, existing, frame, source_name="", timing_tracks=(), *, removal=False):
         super().__init__(parent)
         self.setWindowTitle("Che Sub")
         self.resize(920, 550)
-        config = existing or SubtitleCover()
+        default = SubtitleCover((.72,.04,.23,.12), "reconstruct") if removal else SubtitleCover()
+        config = existing or default
         root = QVBoxLayout(self)
         root.addWidget(QLabel("Che Sub", objectName="title"))
         root.addWidget(QLabel("Khoanh vùng phụ đề trên video mẫu. Áp dụng cho video hiện tại và video thêm sau."))
@@ -312,7 +377,7 @@ class CoverDialog(QDialog):
         self.timing.setCurrentIndex(max(0, self.timing.findData(config.track_id)))
         form.addRow("Khoảng thời gian", self.timing)
         reset = QPushButton("Đặt lại vùng che")
-        reset.clicked.connect(lambda: self.select_region(SubtitleCover().region))
+        reset.clicked.connect(lambda: self.select_region(default.region))
         form.addRow(reset)
         self.status = QLabel()
         form.addRow(self.status)
@@ -327,6 +392,26 @@ class CoverDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+        if removal:
+            from editor_icons import editor_icon
+            header = root.itemAt(0).widget()
+            header.setText("Xóa watermark")
+            header.setStyleSheet("font-size:21px;font-weight:700")
+            row = QHBoxLayout()
+            icon = QLabel()
+            icon.setPixmap(editor_icon("mask-sub").pixmap(28,28))
+            row.addWidget(icon)
+            root.removeWidget(header)
+            row.addWidget(header, 1)
+            root.insertLayout(0, row)
+            root.itemAt(1).widget().setText("Khoanh vùng logo trên video mẫu. Áp dụng cho mọi video trong dự án, kể cả video thêm sau.")
+            left.itemAt(left.count()-1).widget().setText("Kéo quanh logo cần xóa trên khung hình.")
+            self.enabled.setText("Bật xóa watermark")
+            form.itemAt(0).widget().setText("Thiết lập xóa watermark")
+            form.labelForField(self.mode).setText("Cách xử lý")
+            form.labelForField(self.strength).setText("Giữ chi tiết")
+            self.confirm.setText("Áp dụng xóa watermark")
+            reset.setText("Đặt lại vùng chọn")
         self.preview.selected.connect(self.select_region)
         self.mode.currentIndexChanged.connect(self.changed)
         self.color.clicked.connect(self.changed)

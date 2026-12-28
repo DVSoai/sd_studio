@@ -14,6 +14,23 @@ from PySide6.QtMultimedia import (QMediaPlayer,QAudioOutput,QAudioInput,QMediaRe
 ROOT=Path(os.environ["LOCALAPPDATA"])/"SD Studio"/"TTS"/"create voice"
 BASE=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
 
+def preview_selection():
+    engine=preference("tts-clone-model") or "vieneu"
+    if engine not in ("vieneu","chatterbox"):
+        raise ValueError("Chọn lại model trong Thiết lập chung → Giọng đọc.")
+    lang=preference("tts-clone-language") or ("vi" if engine=="vieneu" else "en")
+    greeting={"vi":"Xin chào, đây là giọng đọc thử của tôi trong SD Studio.",
+              "en":"Hello, this is my voice in SD Studio.",
+              "zh":"你好，这是我在 SD Studio 中的声音。","ja":"こんにちは。これは SD Studio での私の声です。",
+              "ko":"안녕하세요. SD Studio에서 제 목소리입니다.","es":"Hola, esta es mi voz en SD Studio.",
+              "fr":"Bonjour, voici ma voix dans SD Studio.","de":"Hallo, das ist meine Stimme in SD Studio.",
+              "it":"Ciao, questa è la mia voce in SD Studio.","pt":"Olá, esta é a minha voz no SD Studio.",
+              "ru":"Здравствуйте, это мой голос в SD Studio.","hi":"नमस्ते, यह SD Studio में मेरी आवाज़ है।"}
+    if lang not in greeting or (lang not in ("vi","en") if engine=="vieneu" else lang=="vi"):
+        raise ValueError("Ngôn ngữ chưa được model hỗ trợ. Kiểm tra Thiết lập chung → Giọng đọc.")
+    return engine,lang,greeting[lang]
+
+
 def profiles():
     result=[]
     for meta in ROOT.resolve().glob("*/profile.json"):
@@ -327,14 +344,19 @@ class VoiceLibrary(QWidget):
             self.play(self.source)
             return
         self.pending=None
+        try:engine,language,text=preview_selection()
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            return
         models=Path(preference("models-directory") or BASE/"AI/models")
-        if not (models/"vieneu").is_dir():models=BASE/"AI/models"
+        if not (models/engine).is_dir():models=BASE/"AI/models"
         self.output=Path(self.tmp.path())/(uuid.uuid4().hex+".wav")
         runtime=BASE/"AI/voice-runtime/Scripts/python.exe"
-        self.note.setText("Đang tạo giọng thử bằng VieNeu…")
+        if engine=="chatterbox":runtime=BASE/".venv/Scripts/python.exe"
+        self.note.setText("Đang tạo giọng thử bằng "+("VieNeu" if engine=="vieneu" else "Chatterbox")+"…")
         self.job.start(str(runtime) if runtime.is_file() else "python",["-X","utf8",str(BASE/"editor/studio_tts.py")])
-        self.job.write(json.dumps(dict(engine="vieneu",voice="",text="Xin chào, đây là giọng đọc thử của tôi trong SD Studio.",
-            target=str(self.output),reference=str(self.current),service=str(models/"vieneu"))).encode())
+        self.job.write(json.dumps(dict(engine=engine,voice=language if engine=="chatterbox" else "",text=text,
+            target=str(self.output),reference=str(self.current),service=str(models/engine))).encode())
         self.job.closeWriteChannel()
         self.sync()
 

@@ -1,5 +1,11 @@
 """Qt media shelf. Scans and thumbnail decoding run outside the UI thread."""
 import base64
+import hashlib
+from PySide6.QtCore import QTimer,QProcess,QSignalBlocker,QRectF
+from PySide6.QtWidgets import QScrollArea,QMenu,QStyledItemDelegate,QStyle,QButtonGroup
+from PySide6.QtGui import QPainter,QPainterPath,QColor,QLinearGradient
+from video_worker import JOBS,DIRECT,BUSY,lease
+from video_sources import platform,SERIES
 import json
 import os
 import re
@@ -32,38 +38,103 @@ def home(root):
     return path if path.is_absolute() and path.is_dir() else root/"Output"
 
 
+PLATFORMS=tuple(SERIES)+("Douyin","BiliBili","Xiaohongshu","YouTube","TikTok","Facebook","Mạn kịch","Video khác")
+
+def job_rows(root,name):
+    path=root/name
+    if not path.is_file():return []
+    rows=json.loads(path.read_text("utf-8-sig"))
+    if not isinstance(rows,list) or any(not isinstance(r,dict) for r in rows):raise ValueError("Hàng đợi không hợp lệ")
+    return rows
+
+def merge_rows(root):
+    path=root/"shelf-merged.json"
+    if path.exists():
+        data=json.loads(path.read_text("utf8"))
+        if isinstance(data,list):return data
+        raise ValueError("Lịch sử ghép không hợp lệ.")
+    return [s.split("\t") for s in pref(root,"shelf-merged").splitlines() if s.strip()]
+
+def save_merges(root,rows):
+    atomic(root/"shelf-merged.json",json.dumps(rows,ensure_ascii=False).encode())
+
+def prune(root,removed,jobs):
+    for name,rows in jobs.items():
+        kept=[r for r in rows if Path(r["Path"]) not in removed]
+        if len(kept)!=len(rows):atomic(root/name,json.dumps(kept,ensure_ascii=False).encode())
+    for key in ["video-history","shelf-merged"]+["shelf-references-"+str(i) for i in range(4)]:
+        path=root/(key+".txt")
+        if path.exists():
+            lines=[s for s in pref(root,key).splitlines() if Path(s.split("\t")[0]) not in removed]
+            atomic(path,("\n".join(lines)+"\n").encode())
+    save_merges(root,[[r[0]]+[p for p in r[1:] if Path(p) not in removed] for r in merge_rows(root) if r and Path(r[0]) not in removed])
+
 def scan(root,kind):
     default=home(root) if not kind else root/["","TTS","StoryTranslation","Subtitles"][kind]/"Output"
     export=Path(pref(root,"video-export-folder"))
     files={}
+    catalog={}
+    if not kind:
+        for name in (JOBS,DIRECT):
+            try:
+                for r in job_rows(root,name):
+                    if r.get("Path") and r.get("Url"):catalog[Path(r["Path"])]=platform(r["Url"])
+            except (ValueError,OSError):pass
+    labels={s.casefold():s for s in PLATFORMS}
+    labels.update({"kylin":"Hongguo","manju":"Mạn kịch","hồng quả":"Hongguo","tv":"Phim truyền hình","mango":"MangoTV"})
     def add(p,section):
+        if len(files)>=20000:return
         if p.suffix.lower()[1:] not in TYPES[kind].split() or p in files or re.search(r"\.(part|partial|temp|f\d+)\.",p.name):
             return
         try:
             if not p.is_file() or p.is_symlink():
                 return
             stat=p.stat()
-        except OSError:
+            if not stat.st_size:return
+            if not kind and p.suffix.lower() in (".mp4",".rnv"):
+                import sys
+                if not getattr(sys,"frozen",False):
+                    editor=str(Path(__file__).resolve().parents[1]/"editor")
+                    if editor not in sys.path:sys.path.append(editor)
+                import rnv
+                if p.suffix.lower()==".rnv":rnv.load(p)
+                else:
+                    with p.open("rb") as stream:
+                        if stream.read(8)[4:] not in (b"ftyp",b"moov",b"mdat",b"free",b"wide",b"styp",b"skip",b"uuid",b"moof"):return
+                    rnv.check_video(p,stat.st_size)
+        except (OSError,ValueError,RuntimeError):
             return
         match=EP.match(p.stem)
         series=p.parent/match[1].strip() if match else p
-        platform=next((s for s in ("Hongguo","Huolong","Douyin") if s.lower() in str(p).lower()),"Video khác")
-        files[p]=dict(path=p,size=stat.st_size,time=stat.st_mtime_ns,done=False,source=platform,
-                      section=1 if p.suffix==".rnv" else section,series=series,ep=int(match[2]) if match else 0)
+        source=catalog.get(p)
+        if source not in PLATFORMS:
+            source=next((labels[k.casefold()] for k in reversed(p.parent.parts) if k.casefold() in labels),"Video khác")
+        if not kind and re.search(r" - Fast Edit(?: \(\d+\))?$",p.stem):section=2
+        files[p]=dict(path=p,size=stat.st_size,time=stat.st_mtime_ns,done=section==2,source=source,
+                      section=1 if p.suffix.lower()==".rnv" else section,series=series,ep=int(match[2]) if match else 0)
     for folder in dict.fromkeys([export,default,home(root),Path(pref(root,"media-library"))]):
         if not folder.is_absolute():
             continue
         for base,dirs,names in os.walk(folder):
             dirs[:]=[d for d in dirs if not d.startswith(".") and not getattr(os.path,"isjunction",lambda _:False)(Path(base)/d)]
+            if len(files)>=20000:break
             for name in names:
+                if len(files)>=20000:break
                 add(Path(base)/name,2 if folder==export and folder!=default else 0)
     for name in pref(root,"shelf-references-"+str(kind)).splitlines():
         if Path(name).is_absolute():
             add(Path(name),0)
-    for line in pref(root,"shelf-merged").splitlines():
-        if not line.strip():
-            continue
-        dest,*sources=map(Path,line.split("\t"))
+    if not kind:
+        for file in pref(root,"video-history").splitlines():
+            if Path(file).is_absolute():add(Path(file),0)
+        for p in catalog:
+            if p.is_absolute():add(p,0)
+    try:history=merge_rows(root)
+    except (ValueError,OSError):history=[]
+    for line in history:
+        if not isinstance(line,list) or not all(isinstance(v,str) for v in line):continue
+        if not line:continue
+        dest,*sources=map(Path,line)
         if not kind and dest.is_absolute():
             add(dest,1)
         if dest in files:
@@ -217,6 +288,9 @@ class MergeDialog(QDialog):
         self.change_mode(0)
 
     def renumber(self,*_):
+        if self.order.count() and hasattr(self,"start"):
+            self.suffix=Path(self.order.item(0).data(ROLE)).suffix.lower()
+            if not self.virtual:self.change_mode(1)
         for i in range(self.order.count()):
             item=self.order.item(i)
             stem=re.sub(r" \[[^\]]+\]$","",Path(item.data(ROLE)).stem)
@@ -266,13 +340,57 @@ class MergeDialog(QDialog):
         super().accept()
 
 
+class CoverDelegate(QStyledItemDelegate):
+    def paint(self,p,opt,index):
+        self.parent().load_cover(index)
+        if self.parent().viewMode()!=QListWidget.IconMode:return super().paint(p,opt,index)
+        rows=index.data(ROLE)
+        if not rows:return
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        rect=QRectF(opt.rect.adjusted(4,3,-4,-28))
+        path=QPainterPath()
+        path.addRoundedRect(rect,11,11)
+        p.setClipPath(path)
+        p.fillRect(rect,QColor("#1a2638"))
+        icon=index.data(Qt.DecorationRole)
+        if icon:
+            pm=icon.pixmap(QSize(530,310))
+            if not pm.isNull():
+                pm=pm.scaled(rect.size().toSize(),Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
+                p.drawPixmap(int(rect.center().x()-pm.width()/2),int(rect.center().y()-pm.height()/2),pm)
+        gradient=QLinearGradient(rect.bottomLeft(),rect.topLeft())
+        gradient.setColorAt(0,QColor(0,0,0,200))
+        gradient.setColorAt(.33,QColor(0,0,0,0))
+        p.fillRect(rect,gradient)
+        p.setClipping(False)
+        selected=bool(opt.state & QStyle.State_Selected)
+        p.setPen(QColor("#8582ff" if selected else "#334663"))
+        p.drawPath(path)
+        check=QRectF(rect.right()-29,rect.top()+9,20,20)
+        p.setBrush(QColor("#837bff" if selected else "#172038"))
+        p.drawRoundedRect(check,5,5)
+        p.setPen(QColor("#ffffff"))
+        if selected or index.data(Qt.UserRole+1):p.drawText(check,Qt.AlignCenter,"✓" if selected else "−")
+        p.drawText(rect.adjusted(9,0,-8,-9),Qt.AlignLeft|Qt.AlignBottom,
+                   f"{len(rows)} tập" if len(rows)>1 else "Đã xử lý" if rows[0]["done"] else rows[0]["source"])
+        p.drawText(opt.rect.adjusted(5,opt.rect.height()-27,-5,0),Qt.AlignLeft|Qt.AlignVCenter,
+                   opt.fontMetrics.elidedText(index.data(),Qt.ElideRight,int(rect.width()-5)))
+        p.restore()
+
+
 class Library(QDialog):
-    def __init__(self,parent,release,kind=0):
+    def __init__(self,parent,release,kind=0,picker=False):
         super().__init__(parent)
         self.release,self.root=release,state_folder()
+        self.picker=picker
+        kinds=tuple(kind) if isinstance(kind,(tuple,list)) else (kind,)
+        kind=kinds[0]
+        self.mode=""
         self.root.mkdir(exist_ok=True,parents=True)
-        self.setWindowTitle("Kho · SD Studio")
-        self.resize(1260,730)
+        self.setWindowTitle("Chọn từ Kho" if picker else "Kho · SD Studio")
+        area=self.screen().availableGeometry()
+        self.resize(min(1536,area.width()-24),min(974,area.height()-56))
         self.setStyleSheet("""QDialog{background:#0e131d;color:#eff4ff} QLabel{color:#d9e7fc;background:transparent}
           QPushButton,QLineEdit,QComboBox{background:#1e2b41;color:#e8f0ff;border:1px solid #344866;border-radius:8px;padding:8px}
           QPushButton:checked,QPushButton:hover,QPushButton#primary{background:#39447b;border-color:#8784ff}
@@ -282,6 +400,12 @@ class Library(QDialog):
         self.events=Events(self)
         self.pool.setMaxThreadCount(3)
         self.generation=0
+        self.selection=set()
+        self.players=[]
+        self.poll=QTimer(self,interval=20000)
+        self.poll.timeout.connect(self.background_scan)
+        self.poll.start()
+        self.finished.connect(self.poll.stop)
         self.loading=False
         self.rows=[]
         self.series=None
@@ -305,18 +429,35 @@ class Library(QDialog):
         self.summary=QLabel()
         bar.addWidget(self.summary)
         bar.addStretch()
-        button(bar,"Dự án từ tệp…",self.pick,"folder")
-        button(bar,"Thêm vào kho",self.add,"add")
+        if not picker:
+            button(bar,"Dự án từ tệp…",self.pick,"open")
+            more=button(bar,"…",lambda:None)
+            menu=QMenu(more)
+            menu.addAction("Mở video ghép ảo…",self.open_virtual)
+            menu.addAction("Thêm vào kho",self.add)
+            more.setMenu(menu)
         button(bar,"Thư mục",lambda:self.open_path(home(self.root)),"open")
-        button(bar,"Làm mới",self.reload,"reset")
+        button(bar,"",self.reload,"refresh").setToolTip("Làm mới")
+        button(bar,"×",self.reject).setAccessibleName("Đóng Kho")
         nav=row(root)
         self.kind=QComboBox()
+        self.media_tabs=QButtonGroup(self)
+        for i,label in enumerate(LABELS):
+            btn=button(nav,label,lambda i=i:self.kind.setCurrentIndex(i))
+            btn.setCheckable(True)
+            self.media_tabs.addButton(btn,i)
+            btn.setVisible(not picker or i in kinds)
+            btn.setChecked(kind==i)
+        nav.addStretch()
+        nav=row(root)
         self.kind.addItems(LABELS)
         self.kind.setCurrentIndex(kind)
-        nav.addWidget(self.kind)
+        self.kind.hide()
         self.section=0
         self.tabs=[button(nav,t,lambda i=i:self.change("section",i)) for i,t in enumerate(("Tải về","Đã ghép","Đã xuất"))]
         self.search=QLineEdit(placeholderText="Tìm trong kho…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(130)
         nav.addWidget(self.search,1)
         self.sort=QComboBox()
         self.sort.addItems(["Mới nhất","Cũ nhất","Tên A → Z","Dung lượng"])
@@ -324,13 +465,23 @@ class Library(QDialog):
         button(nav,"Dạng lưới",lambda:self.change("grid",True))
         button(nav,"Dạng danh sách",lambda:self.change("grid",False))
         body=row(root)
-        side=row(body,True)
+        scroll=QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(198)
+        scroll.setStyleSheet("QScrollArea{background:transparent;border:none}")
+        pane=QFrame()
+        pane.setStyleSheet("QFrame{background:transparent}")
+        scroll.setWidget(pane)
+        body.addWidget(scroll)
+        side=QVBoxLayout(pane)
+        side.setContentsMargins(0,0,0,0)
         side.addWidget(QLabel("BỘ SƯU TẬP"))
         self.filter=0
         self.filters=[button(side,t,lambda i=i:self.change("filter",i)) for i,t in enumerate(("Tất cả","Chưa xử lý","Đã xử lý","Video gốc"))]
         side.addWidget(QLabel("NỀN TẢNG"))
         self.source=""
-        self.sources=[button(side,t,lambda s=t:self.change("source","" if s==self.source else s)) for t in ("Hongguo","Huolong","Douyin","Video khác")]
+        self.sources=[button(side,t,lambda s=t:self.change("source","" if s==self.source else s),"folder") for t in PLATFORMS]
+        for btn in self.sources+self.filters:btn.setFixedWidth(178);btn.setFixedHeight(32)
         side.addStretch()
         center=row(body,True)
         self.back=button(center,"← Tất cả video",lambda:self.change("series",None))
@@ -338,16 +489,22 @@ class Library(QDialog):
         self.list.setSelectionMode(QAbstractItemView.MultiSelection)
         self.list.setResizeMode(QListWidget.Adjust)
         self.list.setSpacing(5)
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.menu)
+        self.requested=set()
+        self.list.load_cover=self.load_cover
+        self.list.setItemDelegate(CoverDelegate(self.list))
         center.addWidget(self.list,1)
-        self.empty=button(center,"Khám phá video để tải",self.discover)
+        self.empty=button(center,"Khám phá video để tải",self.reset_or_discover)
         right=row(body,True)
         right.addWidget(QLabel("<b>Xem trước</b>"))
         self.image=QLabel()
-        self.image.setFixedSize(245,146)
+        self.image.setFixedSize(300,200)
         self.image.setAlignment(Qt.AlignCenter)
         right.addWidget(self.image)
         self.info=QLabel()
-        self.info.setFixedWidth(245)
+        self.info.setFixedWidth(286)
+        self.info.setTextFormat(Qt.PlainText)
         self.info.setWordWrap(True)
         right.addWidget(self.info)
         controls=row(right)
@@ -355,23 +512,29 @@ class Library(QDialog):
         button(controls,"Thư mục",self.folder,"open")
         self.expand=button(right,"Các tập trong bộ",self.enter)
         self.episodes=QListWidget()
-        self.episodes.setFixedWidth(245)
+        self.episodes.setFixedWidth(286)
         right.addWidget(self.episodes)
         foot=row(root)
         self.status=QLabel()
         foot.addWidget(self.status,1)
-        button(foot,"Bỏ chọn",self.list.clearSelection)
-        button(foot,"Chọn tất cả",self.list.selectAll)
+        self.cancel_mode=button(foot,"Bỏ chọn",lambda:self.set_mode(""))
+        self.all_btn=button(foot,"Chọn tất cả",self.list.selectAll)
         self.range=QLineEdit(placeholderText="1-5")
         self.range.setMaximumWidth(74)
         foot.addWidget(self.range)
-        button(foot,"Chọn khoảng",self.select_range)
-        self.mergebtn=button(foot,"Ghép tập",self.merge)
+        self.interval=button(foot,"Chọn khoảng",self.select_range)
+        self.mergebtn=button(foot,"Ghép tập",lambda:self.operation("merge"))
         self.mergebtn.setIcon(shelf_icon("merge"))
-        button(foot,"Xóa…",self.remove,"trash")
-        button(foot,"Tạo dự án",self.create,"add").setObjectName("primary")
+        if picker:
+            self.mergebtn.hide()
+            button(foot,"Chọn",self.accept,"add").setObjectName("primary")
+        else:
+            self.deletebtn=button(foot,"Xóa",lambda:self.operation("delete"),"delete")
+            self.projectbtn=button(foot,"Tạo dự án",lambda:self.operation("project"),"add")
+            self.projectbtn.setObjectName("primary")
         button(foot,"Đóng",self.reject)
         self.kind.currentIndexChanged.connect(self.reload)
+        self.list.itemSelectionChanged.connect(self.track_selection)
         self.search.textChanged.connect(self.render)
         self.sort.currentIndexChanged.connect(self.render)
         self.list.itemSelectionChanged.connect(self.preview)
@@ -380,7 +543,72 @@ class Library(QDialog):
         self.episodes.itemDoubleClicked.connect(lambda item:self.open_path(item.data(ROLE)))
         self.reload()
 
+    def reset_or_discover(self):
+        if self.search.text() or self.source or self.filter or self.series:
+            self.filter,self.source,self.series=0,"",None
+            self.search.clear()
+            self.render()
+        elif self.picker:self.reject()
+        else:self.discover()
+
+    def background_scan(self):
+        if self.busy or self.loading or not self.isVisible() or getattr(self,"polling",False):return
+        kind=self.kind.currentIndex()
+        self.polling=True
+        def done(rows,error):
+            self.polling=False
+            if not error and not self.loading and not self.busy and self.isVisible() and kind==self.kind.currentIndex() and rows!=self.rows:
+                self.rows=rows
+                self.selection.intersection_update(x["path"] for x in rows)
+                self.render()
+        self.pool.start(Task(self.events,lambda:scan(self.root,kind),done),1)
+
+    def track_selection(self):
+        for i in range(self.list.count()):
+            it=self.list.item(i)
+            paths=[x["path"] for x in it.data(ROLE)]
+            if it.isSelected():
+                self.selection.update(paths)
+                it.setData(Qt.UserRole+1,False)
+            elif not it.data(Qt.UserRole+1):self.selection.difference_update(paths)
+
+    def operation(self,mode):
+        if self.busy:return
+        needed=2 if mode=="merge" else 1
+        if len(self.selection)<needed:
+            if self.mode!=mode:self.set_mode(mode)
+            return
+        {"delete":self.remove,"merge":self.merge,"project":self.create}[mode]()
+
+    def set_mode(self,mode):
+        self.mode=mode
+        self.range.clear()
+        if mode!="project":self.clear_selection()
+        self.preview()
+
+    def clear_selection(self):
+        self.selection.clear()
+        self.list.clearSelection()
+        self.preview()
+
+    def menu(self,pos):
+        item=self.list.itemAt(pos)
+        if not item:return
+        self.list.setCurrentItem(item,QItemSelectionModel.NoUpdate)
+        if not item.isSelected():
+            self.clear_selection()
+            item.setSelected(True)
+        menu=QMenu(self)
+        for text,fn in [("Phát video",self.play),("Mở thư mục",self.folder),("Tạo dự án",self.create),
+                        ("Ghép tập",self.merge),("Xóa…",self.remove)]:
+            if self.picker and fn not in (self.play,self.folder):continue
+            if fn==self.merge and len(self.chosen())<2:continue
+            menu.addAction(text,lambda checked=False,f=fn:f())
+        menu.exec(self.list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
     def change(self,key,value):
+        if key in ("section","source","filter"):self.clear_selection()
         if key!="grid":
             self.series=None
         setattr(self,key,value)
@@ -393,6 +621,10 @@ class Library(QDialog):
             super().reject()
 
     def reload(self):
+        self.mode=""
+        self.clear_selection()
+        self.filter,self.source=0,""
+        self.media_tabs.button(self.kind.currentIndex()).setChecked(True)
         self.generation+=1
         gen=self.generation
         self.pool.clear()
@@ -401,6 +633,7 @@ class Library(QDialog):
         self.list.clear()
         kind=self.kind.currentIndex()
         self.loading=True
+        self.polling=False
         self.summary.setText("Đang đọc kho…")
         def loaded(rows,error):
             if gen!=self.generation:
@@ -423,11 +656,14 @@ class Library(QDialog):
         self.pool.start(Task(self.events,lambda:scan(self.root,kind),loaded))
 
     def render(self):
-        if self.loading:
+        if self.loading or self.busy:
             return
         self.generation+=1
         gen=self.generation
-        self.pool.clear()
+        if not getattr(self,"polling",False):self.pool.clear()
+        self.requested.clear()
+        previous=self.current()
+        blocked=QSignalBlocker(self.list)
         self.list.clear()
         self.list.setViewMode(QListWidget.IconMode if self.grid else QListWidget.ListMode)
         self.list.setMovement(QListWidget.Static)
@@ -447,6 +683,7 @@ class Library(QDialog):
         for b in self.sources:
             name=b.text().split("  ")[0]
             b.setCheckable(True)
+            b.setVisible(not kind and (name in ("Hongguo","Huolong","Douyin","Video khác",self.source) or any(x["source"]==name for x in rows)))
             b.setChecked(name==self.source)
             b.setText(name+"  "+str(sum(x["source"]==name for x in rows)))
         query=self.search.text().strip().casefold()
@@ -458,7 +695,9 @@ class Library(QDialog):
         for x in rows:
             groups.setdefault(x["path"] if self.series or kind else x["series"],[]).append(x)
         self.summary.setText(f"{len(rows)} {LABELS[kind].lower()} · {sum(len(g)>1 for g in groups.values())} bộ · {sum(x['size'] for x in rows)/1048576:.1f} MB")
+        self.empty.setText("Xóa bộ lọc" if query or self.source or self.filter or self.series else "Đóng" if self.picker else "Khám phá video để tải")
         self.empty.setVisible(not groups and not kind)
+        current=0
         self.back.setVisible(bool(self.series))
         for key,g in groups.items():
             g.sort(key=lambda x:x["ep"])
@@ -466,35 +705,58 @@ class Library(QDialog):
             item=QListWidgetItem(label)
             item.setToolTip(label)
             item.setData(ROLE,g)
-            item.setSizeHint(QSize(202,151) if self.grid else QSize(355,70))
+            item.setSizeHint(QSize(184,286) if self.grid else QSize(355,70))
             self.list.addItem(item)
-            if kind in (0,2):
-                def done(raw,error,it=item):
-                    if gen!=self.generation or not raw:
-                        return
-                    pm=QPixmap()
-                    if pm.loadFromData(raw):
-                        it.setIcon(QIcon(pm))
-                        if self.list.currentItem()==it:
-                            self.preview()
-                self.pool.start(Task(self.events,lambda p=g[0]["path"]:self.poster(p),done))
+            if previous and any(x["path"]==previous[0]["path"] for x in g):current=self.list.count()-1
+            count=sum(x["path"] in self.selection for x in g)
+            if count==len(g):item.setSelected(True)
+            elif count:item.setData(Qt.UserRole+1,True)
         if groups:
-            self.list.setCurrentRow(0,QItemSelectionModel.NoUpdate)
+            self.list.setCurrentRow(current,QItemSelectionModel.NoUpdate)
+        blocked.unblock()
         self.preview()
 
+    def load_cover(self,index):
+        row=index.row()
+        if row in self.requested or self.kind.currentIndex() not in (0,2) or self.loading:return
+        it=self.list.item(row)
+        if not it or not it.data(ROLE):return
+        self.requested.add(row)
+        path=it.data(ROLE)[0]["path"]
+        gen=self.generation
+        def done(raw,error):
+            if gen!=self.generation or not raw:return
+            pm=QPixmap()
+            if pm.loadFromData(raw):
+                it.setIcon(QIcon(pm))
+                if self.list.currentItem()==it:self.preview()
+        self.pool.start(Task(self.events,lambda:self.poster(path),done))
+
     def poster(self,path):
-        if path.suffix==".rnv":
+        stat=path.stat()
+        key=hashlib.sha256(f"{path}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()
+        cache=self.root/"Cache"/"shelf-covers"/(key+".jpg")
+        if cache.is_file() and 0<cache.stat().st_size<2000000:return cache.read_bytes()
+        if path.suffix.lower()==".rnv":
             path=Path(json.loads(self.tool("rnv.py","expand",path))[0])
-        return subprocess.check_output([self.release/"HongguoBridge/ffmpeg.exe","-nostdin","-loglevel","error",
-            "-threads","1","-i",path,"-frames:v","1","-vf","scale=360:202:force_original_aspect_ratio=decrease",
+        data=subprocess.check_output([self.release/"HongguoBridge/ffmpeg.exe","-nostdin","-loglevel","error",
+            "-threads","1","-i",path,"-frames:v","1","-vf","scale=560:320:force_original_aspect_ratio=decrease",
             "-f","image2pipe","-vcodec","mjpeg","pipe:1"],timeout=14,creationflags=subprocess.CREATE_NO_WINDOW)
+
+        try:
+            cache.parent.mkdir(parents=True,exist_ok=True)
+            atomic(cache,data)
+        except OSError:pass
+        return data
 
     def current(self):
         item=self.list.currentItem()
         return item.data(ROLE) if item else []
 
     def chosen(self):
-        return [x for i in range(self.list.count()) if self.list.item(i).isSelected() for x in self.list.item(i).data(ROLE)]
+        visible=[x for i in range(self.list.count()) for x in self.list.item(i).data(ROLE) if x["path"] in self.selection]
+        present={x["path"] for x in visible}
+        return visible+[x for x in self.rows if x["path"] in self.selection and x["path"] not in present]
 
     def preview(self):
         g=self.current()
@@ -503,24 +765,35 @@ class Library(QDialog):
         self.info.setText("")
         self.expand.setVisible(len(g)>1)
         if g:
-            self.image.setPixmap(self.list.currentItem().icon().pixmap(245,146))
+            self.image.setPixmap(self.list.currentItem().icon().pixmap(300,200))
             self.info.setText(self.list.currentItem().text()+f"\n{g[0]['source']} · {sum(x['size'] for x in g)/1048576:.1f} MB")
             for x in g if len(g)>1 else []:
                 item=QListWidgetItem(f"Tập {x['ep']} · {x['size']/1048576:.1f} MB",self.episodes)
                 item.setData(ROLE,x["path"])
-        n=len(self.chosen())
-        self.mergebtn.setEnabled(n>1 and not self.kind.currentIndex())
-        self.status.setText(f"Đã chọn {n} tệp" if n else "Chưa chọn tệp")
+        n=len(self.selection)
+        many=self.picker or bool(self.mode)
+        self.all_btn.setVisible(many)
+        self.range.setVisible(many and not self.kind.currentIndex())
+        self.interval.setVisible(many and not self.kind.currentIndex())
+        self.cancel_mode.setText("Hủy" if self.mode else "Bỏ chọn")
+        if not self.picker:
+            for key,btn,label in (("merge",self.mergebtn,"Ghép tập"),("delete",self.deletebtn,"Xóa"),("project",self.projectbtn,"Tạo dự án")):
+                btn.setVisible((not self.mode or self.mode==key) and (key!="merge" or self.kind.currentIndex()==0))
+                btn.setText(f"{label} ({n})" if self.mode==key else label)
+                btn.setEnabled(n>=(2 if key=="merge" else 1) if self.mode else bool(self.rows))
+        hint={"merge":"Chọn ít nhất hai tập để ghép","delete":"Chọn tệp cần xóa","project":"Chọn tệp để tạo dự án"}
+        self.status.setText(f"Đã chọn {n} tệp" if n else hint.get(self.mode,"Chưa chọn tệp"))
 
     def select_range(self):
         m=re.fullmatch(r"(\d+)\s*[-–]\s*(\d+)",self.range.text().strip())
         if not m or int(m[2])<int(m[1]):
             return self.status.setText("Nhập khoảng 1-5")
-        if len(self.current())>1:
-            self.enter()
+        self.clear_selection()
+        if len(self.current())>1:self.enter()
         for i in range(self.list.count()):
-            item=self.list.item(i)
-            item.setSelected(int(m[1])<=(item.data(ROLE)[0]["ep"] or i+1)<=int(m[2]))
+            g=self.list.item(i).data(ROLE)
+            self.selection.update(x["path"] for x in g if int(m[1])<=(x["ep"] or i+1)<=int(m[2]))
+        self.render()
 
     def enter(self):
         if len(self.current())>1:
@@ -536,11 +809,25 @@ class Library(QDialog):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             self.status.setText("Không mở được tệp.")
 
-    def play(self):
-        if self.current():
-            p=self.current()[0]["path"]
-            if p.suffix==".rnv":
-                self.work(lambda:self.tool("rnv.py","play",p))
+    def open_virtual(self):
+        path=QFileDialog.getOpenFileName(self,"Mở video ghép ảo",str(home(self.root)),"Video ghép ảo (*.rnv)")[0]
+        if path:self.play(Path(path))
+
+    def play(self,path=None):
+        if path or self.current():
+            p=path or self.current()[0]["path"]
+            if p.suffix.lower()==".rnv":
+                project=self.release.parents[1]
+                proc=QProcess(self.parent())
+                self.players.append(proc)
+                def finished(*_):
+                    if proc not in self.players:return
+                    self.players.remove(proc)
+                    if proc.exitCode() and self.isVisible():self.status.setText("Không thể phát video ghép ảo.")
+                    proc.deleteLater()
+                proc.finished.connect(finished)
+                proc.errorOccurred.connect(finished)
+                proc.start(str(python_for(project)),["-B","-X","utf8",str(project/"editor/rnv.py"),"play",str(p)])
             else:
                 self.open_path(p)
 
@@ -571,6 +858,10 @@ class Library(QDialog):
                 self.parent().dispatch("open "+base64.b64encode(str(project).encode()).decode())
             else:
                 self.reload()
+                if isinstance(project,str) and project.startswith("Đã tạo"):
+                    self.notice=QMessageBox(QMessageBox.Information,"Ghép video",project,QMessageBox.Ok,self)
+                    self.notice.setWindowModality(Qt.NonModal)
+                    self.notice.show()
         self.pool.start(Task(self.events,fn,done),1)
 
     def pick(self):
@@ -632,8 +923,7 @@ class Library(QDialog):
         files,dest,virtual=dialog.files,dialog.target,dialog.virtual
         dialog.deleteLater()
         def remember():
-            with (self.root/"shelf-merged.txt").open("a",encoding="utf8") as f:
-                f.write("\n"+"\t".join(map(str,[dest,*files]))+"\n")
+            save_merges(self.root,merge_rows(self.root)+[list(map(str,[dest,*files]))])
         if not virtual:
             from video_merge import MergeProgress
             progress=MergeProgress(self,files,dest)
@@ -657,7 +947,9 @@ class Library(QDialog):
                 out=Path(stage)/dest.name
                 self.tool("rnv.py","create",out,files=files)
                 out.rename(dest)
-            remember()
+            try:remember()
+            except (OSError,ValueError) as exc:return f"Đã tạo {dest.name} nhưng chưa lưu được lịch sử. {exc}"
+            return f"Đã tạo video ghép ảo · {dest.name}"
         self.work(build)
 
     def remove(self):
@@ -667,9 +959,32 @@ class Library(QDialog):
         if QMessageBox.question(self,"Xóa tệp",f"Chuyển {len(rows)} tệp vào Thùng rác?\n"+ "\n".join(x["path"].name for x in rows[:5]),
                                 QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
             return
-        for x in rows:
-            p=x["path"]
-            if not p.is_file() or p.stat().st_mtime_ns!=x["time"] or not QFile(str(p)).moveToTrash():
-                QMessageBox.warning(self,"Kho","Không thể chuyển vào Thùng rác\n"+str(p))
-                break
+        try:
+            with lease(self.root,False):
+                jobs={key:job_rows(self.root,key) for key in (JOBS,DIRECT)}
+                active={Path(j["Path"]) for entries in jobs.values() for j in entries if j["Status"]==BUSY}
+                fast=getattr(self.parent(),"fast_edit",None)
+                if getattr(fast,"busy",False):active.update(Path(r["source"]) for r in fast.records)
+                if active.intersection(x["path"] for x in rows):
+                    raise ValueError("Tệp đang tải hoặc được xử lý.")
+                removed=set()
+                try:
+                    for x in rows:
+                        p=x["path"]
+                        if not p.is_file() or p.stat().st_mtime_ns!=x["time"] or not QFile(str(p)).moveToTrash():
+                            raise ValueError("Không thể chuyển vào Thùng rác\n"+str(p))
+                        removed.add(p)
+                finally:
+                    if removed:prune(self.root,removed,jobs)
+        except (ValueError,OSError,KeyError) as exc:QMessageBox.warning(self,"Kho",str(exc))
         self.reload()
+
+
+def pick_media(parent,release,kind=0):
+    dlg=Library(parent,release,kind,picker=True)
+    try:
+        if dlg.exec()==QDialog.Accepted:
+            return [str(x["path"]) for x in dlg.chosen() or dlg.current()]
+        return []
+    finally:
+        dlg.deleteLater()

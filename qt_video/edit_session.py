@@ -116,7 +116,8 @@ class EditSession(QObject):
         summary(path)
         root=self.exe.parents[2]
         script=root/"editor/studio_editor.py"
-        if not script.is_file():raise FileNotFoundError(str(script))
+        bundled = getattr(__import__("sys"), "frozen", False)
+        if not bundled and not script.is_file():raise FileNotFoundError(str(script))
         python=root/".venv/Scripts/python.exe"
         env=QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING","utf-8")
@@ -135,8 +136,12 @@ class EditSession(QObject):
         p.finished.connect(self.finished)
         p.errorOccurred.connect(self.error)
         self.shell.navigate("Edit Video")
-        p.start(str(python) if python.exists() else "python.exe",
-                ["-B","-X","utf8",str(script),str(path),"--embed",str(int(self.shell.editor_panel.winId()))])
+        args = [str(path),"--embed",str(int(self.shell.editor_panel.winId()))]
+        if bundled:
+            p.start(str(self.exe), ["--editor", *args])
+        else:
+            import sys
+            p.start(str(python) if python.exists() else sys.executable, ["-B","-X","utf8",str(script),*args])
 
     def read(self):
         while self.proc and self.proc.canReadLine():

@@ -1,3 +1,4 @@
+from parameter_widgets import DragSlider, SeekSlider, Number, Integer
 from dataclasses import asdict, replace
 from pathlib import Path
 from subprocess import SubprocessError
@@ -21,6 +22,22 @@ def suggested_video_path(project_file):
     if folder and Path(folder).is_dir():
         return Path(folder) / project_output.name
     return project_output
+
+
+class ExportChoice(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.property("compactArrow"):
+            return
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QColor, QPainter, QPolygon
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#a3a8af" if self.isEnabled() else "#565b67"))
+        x, y = self.width() - 9, self.height() // 2
+        painter.drawPolygon(QPolygon([QPoint(x-4,y-2), QPoint(x+4,y-2), QPoint(x,y+2)]))
+        painter.end()
 
 
 class ExportDialog(QDialog):
@@ -230,12 +247,57 @@ class ExportDialog(QDialog):
 
     def setup_compact(self, layout):
         self.setMinimumSize(460, 380)
-        self.resize(520, 430)
+        from PySide6.QtCore import QSettings
+        self.export_prefs = QSettings("SD Studio", "VideoExport")
+        self.resize(520, 436)
+        self.setStyleSheet("""
+            QDialog {background:#0f131d;}
+            QLabel, QLineEdit, QComboBox, QPushButton {color:#edf2fb; font-size:13px;}
+            QLabel {background:transparent; border:none; padding:0;}
+            QLabel#section {font-weight:600;}
+            QLineEdit, QComboBox {background:#0b1019; border:1px solid #293549; border-radius:7px; padding:0 7px; min-height:30px;}
+            QComboBox::drop-down {border:0; width:18px; background:#0b1019;}
+            QComboBox::down-arrow {image:none; width:0; height:0;}
+            QLineEdit:focus,QComboBox:focus {border-color:#8d83ed;}
+            QPushButton {background:#232f45; border:1px solid #405575; border-radius:8px; padding:0 10px; min-height:33px;}
+            QPushButton:hover {background:#304365;}
+            QPushButton:disabled {color:#8591aa;}
+        """)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(14)
+        self.summary.hide()
+        self.summary.setStyleSheet("color:#ffb778")
+        self.resolution.setItemText(0, f"Theo video gốc · {self.project.width} × {self.project.height}")
+        self.fps.setItemText(0, f"Theo dự án · {self.project.fps} fps")
+        for i in range(1, self.fps.count()):
+            fps = self.fps.itemData(i)
+            self.fps.setItemText(i, f"{fps} fps" + (" · mặc định" if fps == 30 else ""))
+        if self.project.export_settings is None:
+            fps = self.export_prefs.value("fps", "30")
+            self.select(self.fps, int(fps) if str(fps).isdigit() and int(fps) in FPS_CHOICES else None)
+        box = self.confirm.parentWidget()
+        cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+        box.hide()
+        actions = QHBoxLayout()
+        actions.addStretch()
+        for button in (cancel, self.confirm):
+            box.removeButton(button)
+            button.setParent(self)
+            button.show()
+            actions.addWidget(button)
+        cancel.clicked.connect(self.reject)
+        self.confirm.clicked.connect(self.accept)
+        layout.addLayout(actions)
         self.body.hide()
         heading = QLabel("Thiết lập video xuất")
         heading.setObjectName("section")
         layout.insertWidget(0, heading)
         location = layout.itemAt(1).layout()
+        location.setHorizontalSpacing(14)
+        location.setVerticalSpacing(14)
+        location.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        location.setFormAlignment(Qt.AlignTop)
+        location.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         location.insertRow(0, "Định dạng", self.container)
         initial = self.destination()
         candidate = initial
@@ -264,6 +326,24 @@ class ExportDialog(QDialog):
         self.path.textChanged.connect(self.sync_name)
         copying = self.mode.currentData() == "copy"
         self.simple_quality.setEnabled(not copying)
+        self.speed = self.combo(location, "Tốc độ xuất", (
+            ("Nhanh · ưu tiên tốc độ", "fast"), ("Cân bằng · khuyến nghị", "balanced"),
+            ("Chất lượng tối đa · chậm hơn", "quality")))
+        self.speed.setToolTip("Tự thích nghi theo GPU NVIDIA / Intel / AMD hoặc CPU. Mặc định Cân bằng.")
+        for choice in (self.fps, self.resolution, self.simple_quality, self.container, self.speed):
+            choice.setProperty("compactArrow", True)
+        self.speed.setEnabled(not copying)
+        saved = self.export_prefs.value("speed", "balanced")
+        self.select(self.speed, saved if self.speed.findData(saved) >= 0 else "balanced")
+        self.accepted.connect(self.remember_export)
+        self.container.setFocus()
+        self.update_info()
+
+    def remember_export(self):
+        if self.speed.isEnabled():
+            self.export_prefs.setValue("speed", self.speed.currentData())
+        if self.fps.isEnabled():
+            self.export_prefs.setValue("fps", str(self.fps.currentData() or 0))
 
     def change_quality(self):
         quality = self.simple_quality.currentData()
@@ -273,7 +353,11 @@ class ExportDialog(QDialog):
     def change_name(self, text):
         name = text.strip()
         if name and not any(char in name for char in '<>:"/\\|?*') and name not in (".", ".."):
-            self.path.setText(str(Path(self.path.text()).with_name(name + self.container.currentData())))
+            path = Path(self.path.text())
+            if path.name:
+                self.path.setText(str(path.with_name(name + self.container.currentData())))
+            else:
+                self.update_info()
         else:
             self.update_info()
 
@@ -292,7 +376,7 @@ class ExportDialog(QDialog):
 
     @staticmethod
     def combo(form, label, options):
-        control = QComboBox()
+        control = ExportChoice()
         control.setAccessibleName(label)
         for text, key in options:
             control.addItem(text, key)
@@ -302,17 +386,17 @@ class ExportDialog(QDialog):
     @staticmethod
     def number(form, label, low, high, suffix="", decimals=0, slider=False):
         if decimals:
-            control = QDoubleSpinBox()
+            control = Number()
             control.setDecimals(decimals)
             control.setSingleStep(10 ** -decimals)
         else:
-            control = QSpinBox()
+            control = Integer()
         control.setAccessibleName(label)
         control.setRange(low, high)
         control.setSuffix(suffix)
         if slider:
             factor = 10 ** decimals
-            bar = QSlider(Qt.Orientation.Horizontal)
+            bar = DragSlider(Qt.Orientation.Horizontal)
             bar.setRange(round(low * factor), round(high * factor))
             bar.valueChanged.connect(lambda value: control.setValue(value / factor if decimals else value))
             control.valueChanged.connect(lambda value: bar.setValue(round(value * factor)))
@@ -437,6 +521,7 @@ class ExportDialog(QDialog):
             sample_rate=self.sample_rate.currentData(), channels=self.channels.currentData(),
             strip_metadata=self.strip.isChecked(), write_uuid=self.write_uuid.isChecked(), checksums=self.checksums.isChecked(),
             prefer_gpu=self.prefer_gpu.isChecked(),
+            speed_preset=self.speed.currentData() if hasattr(self, "speed") else getattr(self.project.export_settings, "speed_preset", "balanced"),
             mode=self.mode.currentData(), source_gain=self.source_gain.value(), mute_source=self.mute_source.isChecked(),
             audio_preset=self.audio_preset.currentData(), color_preset=self.color_preset.currentData(),
             pitch_method=self.pitch_method.currentData(), preserve_formants=self.preserve_formants.isChecked(),
@@ -476,6 +561,7 @@ class ExportDialog(QDialog):
         try:
             options.validate(self.container.currentData())
         except ValueError as error:
+            self.summary.show()
             self.summary.setText(str(error))
             self.confirm.setEnabled(False)
             return
@@ -490,14 +576,18 @@ class ExportDialog(QDialog):
                 valid_path = False
             if valid_path and (dest.exists() or (options.checksums and
                     dest.with_suffix(dest.suffix + ".checksums.txt").exists())):
+                self.summary.show()
                 self.summary.setText("Tệp xuất hoặc báo cáo đã tồn tại. Chọn tên khác.")
                 self.confirm.setEnabled(False)
                 return
             if not valid_path:
+                self.summary.show()
                 self.summary.setText("Chọn đường dẫn lưu video.")
                 self.confirm.setEnabled(False)
                 return
         self.confirm.setEnabled(not copying or not self.copy_problem)
+        if self.compact:
+            self.summary.setVisible(not self.confirm.isEnabled())
         if copying:
             self.summary.setText(self.copy_problem or "Giữ codec và các thông số của clip nguồn.")
             return

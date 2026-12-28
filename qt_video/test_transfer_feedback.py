@@ -12,7 +12,7 @@ from functools import partial
 
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 release=Path(__file__).resolve().parents[1]/"bin/Release"
-sys.path.insert(0,str(release/"qt_video"))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from video_page import QApplication, VideoPage, QLabel, action_icon, STYLE
 from transfer_dialog import TransferDialog, show_result, THEME
 from types import SimpleNamespace
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="sd-feedback-") as temp:
         print("PASS icons, six result cases, excluding completed episodes")
         def add(file):
             replies=[]
-            page.request(dict(action="links-add",text=address,output=str(root/file)),replies.append)
+            page.request(dict(action="links-add",text=address+"?id="+file,output=str(root/file)),replies.append)
             wait_until(lambda: replies)
             assert replies[0]["ok"], replies
             return replies[0]

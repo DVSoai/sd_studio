@@ -256,6 +256,7 @@ class SpeechPage(SpeechWorkbench):
         label(left,"Mỗi mục trong hàng đợi giữ một bản nội dung riêng.",muted=True)
         modes=row(left)
         self.button(modes,"Nhập SRT",self.import_srt,"settings/subtitles",108)
+        self.button(modes,"Từ Kho",self.from_library,"open",92)
         self.button(modes,"Văn bản thường",self.plain,"text",138)
         modes.addStretch()
         self.hint=label(left,"Giữ nguyên mốc thời gian SRT khi xuất âm thanh.",muted=True)
@@ -427,7 +428,7 @@ class SpeechPage(SpeechWorkbench):
     def choose(self):
         voice=self.voices.currentData()
         self.selected[self.source]=voice
-        if self.index!=3:self.request("select",source=self.source,voice=voice)
+        if voice and self.source!="profile":self.request("select",source=self.source,voice=voice)
 
     def consent(self):
         if self.source!="edge" or self.data["accepted"]:return True
@@ -467,6 +468,19 @@ class SpeechPage(SpeechWorkbench):
             self.enable()
             self.message("Đang tải danh sách giọng…")
             self.request("refresh",source=self.source)
+
+    def from_library(self):
+        from video_library import pick_media
+        from pathlib import Path
+        import sys
+        release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
+        paths=pick_media(self,release,3)
+        if not paths:return
+        if len(paths)!=1 or Path(paths[0]).suffix.lower()!=".srt":
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(self,"Nhập SRT","Hãy chọn một tệp SRT trong Kho phụ đề.")
+            return
+        self.request("import",path=paths[0])
 
     def import_srt(self):
         path,_=QFileDialog.getOpenFileName(self,"Nhập SRT","","Phụ đề (*.srt)")
