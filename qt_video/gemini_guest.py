@@ -1,5 +1,6 @@
 """Isolated Qt WebEngine guest for Gemini. Input is plain text, never a URL or script."""
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -24,16 +25,25 @@ STATE=r"""(()=>{
  if(!navigator.onLine||/network error|connection lost|mất kết nối|lỗi mạng/i.test(error))return {state:'network'};
  if(/verify you are human|security check|xác minh bạn là người/i.test(error))return {state:'verify'};
  const busy=!!find('button.stop-button,button[aria-label="Stop response"],button[aria-label="Dừng câu trả lời"]');
- const replies=document.querySelectorAll('model-response .markdown,model-response .response-content,.response-container message-content,.response-container .markdown');
+ const answers=[...document.querySelectorAll('model-response,.response-container')].filter(visible);
+ const answer=answers.at(-1);
+ const candidates=answer?[...answer.querySelectorAll('.markdown,message-content,.response-content')].filter(visible):[];
+ const question=[...document.querySelectorAll('user-query,.user-query')].filter(visible).at(-1);
+ const echo=question?.innerText?.match(/Tracking marker: ([a-f0-9]{12})/)?.[1]||'';
+ const blocks=answer?[...answer.querySelectorAll('pre,code-block code')].filter(visible).slice(-12).map(n=>(n.querySelector('code')||n).innerText.trim()):[];
  function readBody(body){
-   const ui='footer,button,[role=tooltip],.disclaimer,.response-footer,.login-tip,.sign-in-promo';
-   if(!body.querySelector(ui))return body.innerText.trim();
+   const ui='footer,button,[role=tooltip],.disclaimer,.response-footer,.login-tip,.sign-in-promo,[hidden],[aria-hidden=true],model-thoughts,.thoughts-container';
+   if(!body.querySelector(ui+',ol'))return body.innerText.trim();
    const copy=body.cloneNode(true);
    copy.querySelectorAll(ui).forEach(n=>n.remove());
+   copy.querySelectorAll('ol').forEach(list=>[...list.children].forEach((li,i)=>{
+     if(!/^\s*\d+[.)]\s*/.test(li.textContent))li.prepend(String((list.start||1)+i)+'. ');
+   }));
    copy.querySelectorAll('br,p,li,div').forEach(n=>n.append(document.createTextNode(String.fromCharCode(10))));
    return copy.textContent.trim();
  }
- let reply=replies.length?readBody(replies[replies.length-1]):'';
+ let reply=candidates.length?readBody(candidates.at(-1)):'';
+ const first=candidates.length?readBody(candidates[0]):'';
  if(!reply){
    const copy=find('article section button[aria-label="Copy response"],article section button[aria-label="Sao chép câu trả lời"]');
    const section=copy?.closest('section');
@@ -45,7 +55,7 @@ STATE=r"""(()=>{
  if(/quota (exceeded|exhausted)|rate limit|usage limit|daily limit|hết hạn mức/i.test(error))return {state:'quota'};
  if(busy)return {state:'wait'};
  if(reply && reply.toLowerCase()==='json')return {state:'wait'};
- if(reply)return {state:'answer',reply};
+ if(reply)return {state:'answer',reply,first,blocks,echo};
  if(/maximum length.{0,40}(conversation|chat)|(conversation|chat|cuộc trò chuyện|hội thoại).{0,45}(full|too long|length limit|đã đầy|quá dài)/i.test(error))return {state:'full'};
  if(/reached.{0,50}limit|đã đạt.{0,40}giới hạn/i.test(error))return {state:'quota'};
  if(/session (has |is )?expired|phiên.{0,25}hết hạn/i.test(error))return {state:'expired'};
@@ -66,6 +76,8 @@ class Task:
     def __init__(self,index,prompt):
         self.index=index
         self.prompt=prompt
+        marker=re.search(r"(?m)^Tracking marker: ([a-f0-9]{12})$",prompt)
+        self.marker=marker[1] if marker else ""
         self.start(False)
 
     def start(self,retry):
@@ -106,10 +118,17 @@ class Task:
             self.view.page().runJavaScript(SEND,self.sent)
             return
         if state=="answer" and self.phase=="reply":
-            if info["reply"]!=self.last:
-                self.last=info["reply"]
+            answer=info["reply"]
+            if self.marker:
+                from review_package import select_reply
+                answer=select_reply(info,self.marker,"1. KỊCH BẢN VOICE" in self.prompt)
+                if not answer:
+                    QTimer.singleShot(300,self.poll)
+                    return
+            if answer!=self.last:
+                self.last=answer
                 self.since=time.monotonic()
-            elif time.monotonic()-self.since>=2:
+            elif time.monotonic()-self.since>=(1.2 if self.marker else 2):
                 from review_guard import clean_web_reply
                 answer=clean_web_reply(self.last)
                 self.finish("ok" if answer else "invalid_response",answer)

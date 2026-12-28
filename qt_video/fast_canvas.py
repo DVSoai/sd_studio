@@ -1,9 +1,10 @@
 """Fast Edit canvas and timeline. Coordinates are normalized to the output canvas."""
 from pathlib import Path
+from math import sin
 from bisect import bisect_right
-import subprocess
+import subprocess,json,wave
 from PySide6.QtCore import Qt,QRectF,QPointF,QObject,Signal,QRunnable,QThreadPool,QTimer
-from PySide6.QtGui import QColor,QPainter,QPen,QImage,QTransform,QFont
+from PySide6.QtGui import QColor,QPainter,QPen,QImage,QTransform,QFont,QLinearGradient,QPainterPath
 from PySide6.QtWidgets import QWidget,QSizePolicy,QMenu
 from timeline_project import Clip,ffmpeg_tool
 from timeline_render import clip_transform,draw_clip,title_layout,crop_rectangles
@@ -21,11 +22,11 @@ def clamp(n,a=0,b=1):
     return max(a,min(b,n))
 
 
-def frame_plan(path,offset,duration,virtual=None):
+def frame_plan(path,offset,duration,virtual=None,count=7):
     """Convert sample times on the trimmed timeline to file-local timestamps."""
     from rnv import source_at
-    for i in range(7):
-        t=offset+max(0,duration-.05)*(i+.5)/7
+    for i in range(count):
+        t=offset+max(0,duration-.05)*(i+.5)/count
         if virtual:
             index,t=source_at(virtual,t)
             yield virtual["sources"][index]["path"],t
@@ -48,22 +49,17 @@ class Art(QRunnable):
             return subprocess.run([ffmpeg_tool("ffmpeg"),"-nostdin","-loglevel","error","-ss",str(at),"-i",source,*args,
                                     "pipe:1"],capture_output=True,timeout=9,creationflags=subprocess.CREATE_NO_WINDOW).stdout
         try:
-            if kind=="video":
-                values=[]
-                for src,t in plan:
-                    for delta in (0,.25):
-                        try:
-                            raw=read(max(0,t-delta),"-an","-frames:v","1","-threads","1","-vf",
-                                     "scale=192:108:force_original_aspect_ratio=increase,crop=192:108",
-                                     "-f","image2pipe","-c:v","png",source=src)
-                        except (OSError,subprocess.TimeoutExpired):raw=b""
-                        img=QImage.fromData(raw)
-                        if not img.isNull():break
-                    values.append(img)
-            else:
-                pcm=read(0,"-t",str(min(86400,duration)),"-vn","-ac","1","-ar","400","-f","u8")
-                step=max(1,len(pcm)//640)
-                values=[max(abs(min(block)-128),abs(max(block)-128)) for block in (pcm[i:i+step] for i in range(0,len(pcm),step))]
+            values=[]
+            for src,t in plan:
+                for delta in (0,.25):
+                    try:
+                        raw=read(max(0,t-delta),"-an","-frames:v","1","-threads","1","-vf",
+                                 "scale=192:108:force_original_aspect_ratio=increase,crop=192:108",
+                                 "-f","image2pipe","-c:v","png",source=src)
+                    except (OSError,subprocess.TimeoutExpired):raw=b""
+                    img=QImage.fromData(raw)
+                    if not img.isNull():break
+                values.append(img)
         except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired):
             values=[]
         from shiboken6 import isValid
@@ -84,9 +80,12 @@ class Timeline(QWidget):
         self.rawkey=None
         self.raw=[]
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setToolTip("Kéo trên thước để tua · Ctrl để chọn nhiều lớp · Delete để xóa")
+        self.enabled_rows=set()
+        self.anchor=None
+        self.drag_seek=False
+        self.setToolTip("Chọn đối tượng · Ctrl/Shift chọn nhiều · Delete để xóa. Sóng âm là hình minh họa.")
         self.setFixedHeight(132)
-        self.setStyleSheet("background:#131b29")
+        self.setStyleSheet("background:#172130")
         self.setAttribute(Qt.WA_StyledBackground)
         self.debounce=QTimer(self,singleShot=True,interval=200)
         self.debounce.timeout.connect(self.artwork)
@@ -107,6 +106,7 @@ class Timeline(QWidget):
         generated=self.folder/"Review-phim.srt" if self.folder else None
         if self.folder and c["mode"]=="voiceover":
             generated=self.folder/("translation.srt" if c.get("translate",True) else "aligned.srt")
+            if (self.folder/"spoken.srt").is_file():generated=self.folder/"spoken.srt"
         if self.folder and not generated.is_file() and (self.folder/"aligned.srt").is_file():generated=self.folder/"aligned.srt"
         source=r.get("source")
         path=generated if generated and generated.is_file() else (Path(c["srt"]) if c.get("srt") else Path(source).with_suffix(".srt") if source and not c.get("autoOnly") else None)
@@ -118,12 +118,39 @@ class Timeline(QWidget):
         rows=self.raw if generated==path else adjusted(self.raw,c,round(self.length/self.speed))
         self.cues=list(split_cues(rows,c))
         self.starts=[a for a,_,_ in self.cues]
+        self.voice_ms=0
+        self.cue_count=len(self.raw)
+        audio=None
+        if self.folder:
+            dub=c["mode"]=="voiceover"
+            audio=self.folder/("voice.wav" if dub else "Review-phim.wav")
+            try:
+                with wave.open(str(audio),"rb") as wav:
+                    self.voice_ms=round(1000*wav.getnframes()/wav.getframerate())
+            except (wave.Error,OSError,EOFError):pass
+            if not dub:
+                try:
+                    spans=json.loads((self.folder/".review-timing.json").read_text("utf8"))
+                    if isinstance(spans,list) and spans:self.cue_count=len(spans)
+                except (OSError,ValueError):pass
         self.texts={row["id"]:row for row in text_rows(c)}
         self.marks={row["id"]:row for row in c.get("marks",[])}
-        self.rows=[*self.texts,"sub","video","voice"]+[key for key in ("logo","watermark","music") if c.get(key) or (key=="logo" and c.get("brand"))]+list(self.marks)
-        self.setFixedHeight(22+36*len(self.rows))
-        self.selected.intersection_update(self.rows)
-        sig=(source,self.folder,self.start,self.length,self.speed,c.get("music"))
+        text=list(self.texts) or (["placeholder"] if source and c.get("textSample",True) else [])
+        self.rows=text+["sub","video","voice"]
+        if c.get("music") and Path(c["music"]).is_file():self.rows.append("music")
+        self.enabled_rows=set(self.rows)
+        if not source or not c.get("showVideo",True):self.enabled_rows.discard("video")
+        if not c.get("subtitles",True) or (self.voice_ms and not self.cues):self.enabled_rows.discard("sub")
+        if not self.voice_ms or not c.get("voice",True):self.enabled_rows.discard("voice")
+        self.setFixedHeight(30+36*len(self.rows))
+        # The logo and marks are edited on the preview, outside the compound tracks.
+        live=self.enabled_rows.union(self.marks)
+        if c.get("logo") or c.get("brand"):live.add("logo")
+        if c.get("watermark"):live.add("watermark")
+        self.selected.intersection_update(live)
+        if self.anchor not in self.enabled_rows:self.anchor=None
+        self.selection_changed()
+        sig=(source,self.folder,self.start,self.length,self.speed,c.get("music"),audio,self.voice_ms)
         if sig!=self.signature:
             self.signature=sig
             self.keys.clear()
@@ -132,15 +159,12 @@ class Timeline(QWidget):
 
     def artwork(self):
         if not self.length:return
-        source,folder,_,_,_,music=self.signature
+        source=self.signature[0]
         if source and source.lower().endswith(".rnv") and not self.page.virtual:return
-        paths={"video":source,"music":music}
-        if folder:paths["voice"]=str(folder/("voice.wav" if self.page.options["mode"]=="voiceover" else "Review-phim.wav"))
-        for k,path in paths.items():
-            if not path or not Path(path).is_file():continue
-            offset=self.start/1000 if k=="video" else 0
-            duration=self.length/1000/(1 if k=="video" else self.speed)
-            plan=tuple(frame_plan(path,offset,duration,self.page.virtual)) if k=="video" else ()
+        if source and Path(source).is_file():
+            path,k=source,"video"
+            offset,duration=self.start/1000,self.length/1000
+            plan=tuple(frame_plan(path,offset,duration,self.page.virtual,7))
             key=(path,offset,duration,plan,k)
             self.keys[k]=key
             if key not in self.cache and key not in self.tasks:
@@ -161,38 +185,76 @@ class Timeline(QWidget):
         i=bisect_right(self.starts,t)-1
         return self.cues[i][2] if i>=0 and t<self.cues[i][1] else ""
 
-    def choose(self,key,multi=False,details=False):
-        self.selected=self.selected^{key} if multi else {key}
+    def selection_changed(self):
+        if hasattr(self.page,"delete_layer"):
+            self.page.delete_layer.setEnabled(bool(self.selected) and not self.page.busy)
         self.page.preview.update()
         self.update()
+
+    def select_all(self):
+        self.selected=set(self.enabled_rows)
+        self.selection_changed()
+
+    def choose(self,key,multi=False,details=False,extend=False):
+        ids=[item for item in self.rows if item in self.enabled_rows]
+        if multi:self.selected^={key}
+        elif extend and self.anchor in ids and key in ids:
+            a,b=sorted((ids.index(self.anchor),ids.index(key)))
+            self.selected.update(ids[a:b+1])
+        else:self.selected={key}
+        self.anchor=key
+        self.selection_changed()
+        if key not in self.selected:return
+        if key in ("video","voice","music"):
+            self.page.volume_layer.setCurrentIndex({"video":1,"voice":2,"music":3}[key])
         if key=="placeholder":self.page.inspect(1)
         elif key in self.texts and not multi:
             self.page.inspect(1,key)
         elif key in self.marks:self.page.inspect(4)
         elif details and key in LAYERS:self.page.inspect(LAYERS[key][-1],key=="sub")
 
+    def bar_width(self,k):
+        full=max(1,self.width()-106)
+        if k not in self.enabled_rows:return full
+        ms=self.voice_ms if k=="voice" else self.page.extra_audio[1][0].duration() if k=="music" else 0
+        return max(2,full*min(1,ms*self.speed/max(1,self.length))) if ms else full
+
+    def hit_row(self,pt):
+        i=int((pt.y()-26)//36)
+        if 0<=i<len(self.rows):
+            k=self.rows[i]
+            if k in self.enabled_rows and pt.x()<=94+self.bar_width(k):return k
+
     def mousePressEvent(self,e):
-        if self.page.busy:return
+        if self.page.busy or e.button()!=Qt.LeftButton:return
         self.setFocus()
-        i=int((e.position().y()-22)//36)
-        if 0<=i<len(self.rows):self.choose(self.rows[i],bool(e.modifiers()&Qt.ControlModifier))
-        if i<0:self.scrub(e)
-        elif i<len(self.rows) and self.rows[i]=="sub" and self.cues:self.scrub(e)
+        self.drag_seek=True
+        self.scrub(e)
+        key=self.hit_row(e.position())
+        ctrl=bool(e.modifiers()&Qt.ControlModifier)
+        if key:self.choose(key,ctrl,extend=bool(e.modifiers()&Qt.ShiftModifier))
+        elif not ctrl:
+            self.selected.clear()
+            self.selection_changed()
 
     def mouseDoubleClickEvent(self,e):
-        i=int((e.position().y()-22)//36)
-        if 0<=i<len(self.rows):self.choose(self.rows[i],details=True)
+        key=self.hit_row(e.position())
+        if key and e.button()==Qt.LeftButton:self.choose(key,details=True)
 
     def scrub(self,e):
-        t=clamp((e.position().x()-92)/max(1,self.width()-100))
-        self.page.seek_to(round(self.start+self.length*t))
+        if self.length:
+            t=clamp((e.position().x()-94)/max(1,self.width()-106))
+            self.page.seek_to(min(self.stop-1,round(self.start+self.length*t)))
 
     def mouseMoveEvent(self,e):
-        if e.buttons()&Qt.LeftButton:self.scrub(e)
+        if self.drag_seek and e.buttons()&Qt.LeftButton:self.scrub(e)
+
+    def mouseReleaseEvent(self,e):
+        self.drag_seek=False
 
     def keyPressEvent(self,e):
         if e.key()==Qt.Key_A and e.modifiers()&Qt.ControlModifier:
-            self.page.strip.selected=set(self.page.strip.rows)-{"placeholder"}
+            self.page.strip.select_all()
             self.page.strip.update()
             self.update()
             self.page.preview.update()
@@ -203,78 +265,107 @@ class Timeline(QWidget):
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        w=self.width()-100
-        c=self.page.options
-        p.setPen(QColor("#adbed6"))
+        p.fillRect(self.rect(),QColor("#172130"))
+        w=max(1,self.width()-106)
+        left=94
+        def font(size,bold=False):
+            p.setFont(QFont("Be Vietnam Pro",size,QFont.DemiBold if bold else QFont.Normal))
+        def stamp(ms):
+            sec=int(ms/1000)
+            return f"{sec//60:02}:{sec%60:02}"
+        font(8)
         for i in range(6):
-            t=round(i*self.length/5000/self.speed)
-            label=f"{t//60:02}:{t%60:02}"
-            p.drawText(int(92+i*w/5)-(32 if i==5 else 12),15,label)
+            x=left+w*i/5
+            p.setPen(QColor("#acbed8"))
+            p.drawText(QRectF(min(x-26,self.width()-52),1,52,18),Qt.AlignCenter,stamp(self.length*i/5/self.speed))
+            p.setPen(QColor("#61718a"))
+            p.drawLine(QPointF(x,23),QPointF(x,28))
         for i,k in enumerate(self.rows):
-            y=24+i*36
+            y=26+i*36
+            width=self.bar_width(k)
+            rect=QRectF(left,y,width,30)
             selected=k in self.selected
-            p.setPen(QColor("white" if selected else "#a5b7d0"))
-            p.drawText(5,y+20,f"Text {i+1}" if k in self.texts else f"Dấu {list(self.marks).index(k)+1}" if k in self.marks else LABELS[k])
-            rect=QRectF(92,y,w,31)
-            art=self.cache.get(self.keys.get(k),[])
-            active={"sub":c.get("subtitles",True),"video":bool(self.page.record()) and c.get("showVideo",True),"voice":bool(self.folder) and c.get("voice",True)}.get(k,True)
-            p.setBrush(QColor(("#583d7b" if k=="sub" else "#203a51") if active else "#182233"))
-            p.setPen(QPen(QColor("#dfcbff" if selected else "#35465c"),2 if selected else 1))
-            if not active:p.setPen(QPen(QColor("#364660"),1,Qt.DashLine))
-            p.drawRoundedRect(rect,6,6)
+            active=k in self.enabled_rows
+            sub=k=="sub"
+            audio=k in ("voice","music")
+            accent=QColor("#ccadff" if sub else "#83b5ef" if k=="video" else "#5ce5cd")
+            color=QColor("#493365" if sub else "#123f44" if audio else "#283e59" if k=="video" else "#483550")
+            gradient=QLinearGradient(rect.topLeft(),rect.bottomLeft())
+            gradient.setColorAt(0,color.lighter(130))
+            gradient.setColorAt(1,color)
+            p.setBrush(gradient if active else QColor("#182332"))
+            p.setPen(QPen(accent.lighter(120) if selected else accent.darker(155),2 if selected else 1)
+                     if active else QPen(QColor("#3a4c65"),1,Qt.DashLine))
+            p.drawRoundedRect(rect,7,7)
+            if selected:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(155,215,202,45),4))
+                p.drawRoundedRect(rect.adjusted(-1,-1,1,1),7,7)
+            font(9,selected or active)
+            p.setPen(QColor("#f2ecff" if selected else "#a9bcd6"))
+            name="Text" if k in self.texts else LABELS[k]
+            p.drawText(QRectF(7,y,83,30),Qt.AlignVCenter,name)
+            if not active:
+                p.setPen(QColor("#93a6c3"))
+                p.drawText(rect,Qt.AlignCenter,"Chưa có")
+                continue
             p.save()
-            p.setClipRect(rect.adjusted(2,2,-2,-2))
-            if k in self.marks:
-                p.setPen(QColor("#93e2dd"))
-                p.drawText(100,y+20,self.marks[k]["text"][:90])
-            elif k in self.texts:
-                p.fillRect(rect,QColor("#543b59"))
-                p.setPen(QColor("#f6edff"))
-                p.drawText(100,y+20,"T    "+self.texts[k]["text"].replace("\n"," ")[:85])
-            elif k=="sub" and not self.cues and active:
-                p.setPen(QColor("#a78ac5"))
-                p.setBrush(QColor("#674d82"))
-                p.drawRoundedRect(QRectF(99,y+6,22,20),5,5)
-                badge=QRectF(rect.right()-69,y+6,60,18)
+            clip=QPainterPath()
+            clip.addRoundedRect(rect.adjusted(1,1,-1,-1),4,4)
+            p.setClipPath(clip)
+            art=self.cache.get(self.keys.get(k),[])
+            if k=="video" and art:
+                for j in range(int(width/65)+1):
+                    index=min(len(art)-1,int(j/max(1,width/65)*len(art)))
+                    if not art[index].isNull():p.drawImage(QRectF(left+j*65,y+1,65,28),art[index])
+                p.restore()
+                continue
+            label=name
+            if sub and not self.cues:label="Mẫu phụ đề"
+            if k in self.texts:label=self.texts[k]["text"].replace("\n"," ") or name
+            hint="1 đối tượng" if audio else "Video gốc" if k=="video" else "Giữ đúng mốc thời gian" if sub and self.cues else "Chọn để chỉnh kiểu chữ"
+            value=stamp(min(self.length/self.speed,self.voice_ms if k=="voice" else self.page.extra_audio[1][0].duration())) if audio else f"{self.cue_count} câu" if sub and self.cues else "Mẫu" if k!="video" else stamp(self.length/self.speed)
+            icon=QRectF(101,y+8,21,21)
+            p.setPen(accent)
+            p.setBrush(QColor(255,255,255,16))
+            p.drawRoundedRect(icon,5,5)
+            font(7,True)
+            if audio:
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(QRectF(109,y+12,5,8),2,2)
+                p.drawArc(QRectF(106,y+12,11,11),180*16,180*16)
+                p.drawLine(111,y+23,111,y+26)
+                p.drawLine(108,y+26,114,y+26)
+            else:p.drawText(icon,Qt.AlignCenter,"CC" if sub else "▶" if k=="video" else "T")
+            if width>150:
+                badge=QRectF(rect.right()-69,y+6,59,18)
+                p.setPen(QColor(255,255,255,65))
+                p.setBrush(QColor(255,255,255,17))
                 p.drawRoundedRect(badge,5,5)
-                p.setPen(QColor("#f6edff"))
-                font=p.font()
-                font.setPixelSize(10)
-                p.setFont(font)
-                p.drawText(QRectF(99,y+6,22,20),Qt.AlignCenter,"CC")
-                p.drawText(129,y+26,"Chọn để chỉnh kiểu chữ")
-                font.setPixelSize(12)
-                font.setBold(True)
-                p.setFont(font)
-                p.drawText(129,y+15,"Mẫu phụ đề")
-                p.drawText(badge,Qt.AlignCenter,"Mẫu")
-            elif not active:
-                p.setPen(QColor("#9caac1"))
-                p.drawText(rect,Qt.AlignCenter,"Chưa có" if k!="sub" else "Đã tắt")
-            elif art and k=="video":
-                for j,img in enumerate(art):p.drawImage(QRectF(93+j*w/7,y,w/7,31),img)
-            elif art:
-                p.setPen(QColor("#6fe4d1"))
-                for j,v in enumerate(art):
-                    x=93+round(j*w/len(art))
-                    h=min(14,round(v*.28))
-                    p.drawLine(x,y+15-h,x,y+15+h)
-            elif k=="sub":
-                p.setPen(QColor("#ddc7ff"))
-                for a,b,_ in self.cues:
-                    x=92+round(a*self.speed*w/max(1,self.length))
-                    p.drawLine(x,y+22,x+max(1,round((b-a)*self.speed*w/max(1,self.length))-2),y+22)
-                text=f"CC    Phụ đề · {len(self.cues)} câu" if self.cues else "CC    Mẫu phụ đề  ·  Chọn để chỉnh kiểu chữ"
-                p.drawText(100,y+17,text)
-            else:
-                p.setPen(Qt.white)
-                p.drawText(100,y+19,Path(self.page.record().get("source","")).name if k=="video" else c.get(k,"") if k!="voice" else "Âm lồng")
+                p.setPen(accent.lighter(115))
+                font(8,True)
+                p.drawText(badge,Qt.AlignCenter,value)
+            space=max(0,int(width)-(116 if width>150 else 42))
+            font(9,True)
+            p.setPen(QColor("#f1f2ff"))
+            p.drawText(131,y+15,p.fontMetrics().elidedText(label,Qt.ElideRight,space))
+            font(7)
+            p.setPen(QColor("#a5d3d0" if audio else "#c9b9e2"))
+            p.drawText(131,y+26,p.fontMetrics().elidedText(hint,Qt.ElideRight,space))
+            if audio and width>150:
+                start=left+max(100,min(170,width*.3))
+                p.setPen(QPen(QColor("#60e5d0"),1.5,Qt.SolidLine,Qt.RoundCap))
+                for j in range(int((rect.right()-75-start)/3)):
+                    x=start+j*3
+                    h=1.2+5.8*abs(sin(j*.61)*sin(j*.17+.4))
+                    p.drawLine(QPointF(x,y+21-h),QPointF(x,y+21+h))
             p.restore()
-        x=92+round(w*clamp((self.page.seek.value()-self.start)/max(1,self.length)))
-        p.setPen(QPen(QColor("#bf9ef4"),2))
-        p.drawLine(x,20,x,self.height())
-        p.setBrush(QColor("#bf9ef4"))
-        p.drawPolygon([QPointF(x-4,20),QPointF(x+4,20),QPointF(x,25)])
+        x=left+w*clamp((self.page.seek.value()-self.start)/max(1,self.length))
+        p.setPen(QPen(QColor("#c09eff"),1.8))
+        p.drawLine(QPointF(x,26),QPointF(x,self.height()))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#b491f0"))
+        p.drawPolygon([QPointF(x-5,22),QPointF(x+5,22),QPointF(x,29)])
         p.end()
 
 
@@ -407,6 +498,7 @@ class Preview(QWidget):
         k,i=self.target(pt)
         if not k:
             self.page.strip.selected.clear()
+            self.page.strip.selection_changed()
             self.update()
             self.page.strip.update()
             return
@@ -478,7 +570,7 @@ class Preview(QWidget):
 
     def keyPressEvent(self,e):
         if e.key()==Qt.Key_A and e.modifiers()&Qt.ControlModifier:
-            self.page.strip.selected=set(self.page.strip.rows)-{"placeholder"}
+            self.page.strip.select_all()
             self.page.strip.update()
             self.update()
             self.page.preview.update()

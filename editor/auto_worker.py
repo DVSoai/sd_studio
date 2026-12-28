@@ -46,7 +46,7 @@ def caption(media,folder,options):
         from timeline_project import probe
         total=max(1,probe(media)[1])
         event(message=f"Nhận dạng lời thoại · Whisper {model}")
-        with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1"),
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1",SD_SKIP_LYRICS="1" if options.get("skip_lyrics") else "0"),
                 stdout=subprocess.PIPE,stderr=errors,encoding="utf8",errors="replace",
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as worker:
             last=0
@@ -64,6 +64,53 @@ def caption(media,folder,options):
     if not target.read_text("utf-8-sig").strip():raise ValueError("Không nhận dạng được lời thoại.")
     return str(target)
 
+def translate_checked(cues,run,target,steps=None,cast=False):
+    import re
+    def valid(text):
+        if not text.strip():return False
+        if not target.lower().startswith("vi"):return True
+        if text.lstrip().startswith(("♪","♫")):return True
+        return not re.search(r"[一-鿿]|\((?:bản gốc|ghi chú|nhận dạng lỗi|lỗi nhận diện)|\b(?:i|you|he|she|we|they)(?:['’](?:m|re|ve|ll)|\s+(?:am|are|will|have|was|were))\s+[a-z]{2,}\b",text,re.I)
+    rows=[None]*len(cues)
+    paths={}
+    if steps:
+        for i,(a,b,s) in enumerate(cues):
+            path=steps.fragment("dialogue",i,[a,b,s,target,cast],"txt")
+            paths[i]=path
+            if path.is_file():
+                text=path.read_text("utf8").strip()
+                if valid(text):rows[i]=(a,b,text)
+    for attempt in range(3):
+        missing=[i for i,row in enumerate(rows) if row is None]
+        if not missing:break
+        if attempt:event(message=f"Dịch lại {len(missing)} câu chưa đạt")
+        chunks=[]
+        groups=[]
+        for i in missing:
+            a,b,s=cues[i]
+            parts=re.split(r"(?<=[。！？；])\s*|\s+",s.strip()) if attempt==2 and not cast and len(s)>20 else [s]
+            first=len(chunks)
+            chunks.extend((a,b,x) for x in parts if x)
+            groups.append((i,first,len(chunks)))
+        for offset in range(0,len(chunks),50):
+            batch=chunks[offset:offset+50]
+            translated=run(batch)
+            if len(translated)!=len(batch):raise ValueError("Nguồn dịch trả thiếu câu.")
+            chunks[offset:offset+len(batch)]=translated
+            for i,first,stop in groups:
+                if not offset<stop<=offset+len(batch):continue
+                if not all(valid(t) for _,_,t in chunks[first:stop]):continue
+                text=" ".join(t.strip() for _,_,t in chunks[first:stop])
+                rows[i]=(*cues[i][:2],text)
+                if steps:
+                    tmp=paths[i].with_suffix(".tmp")
+                    tmp.write_text(text,"utf8")
+                    tmp.replace(paths[i])
+    failed=[str(i+1) for i,row in enumerate(rows) if row is None]
+    if failed:raise ValueError("Nguồn dịch chưa trả về bản dịch hợp lệ cho câu "+", ".join(failed[:12])+". Hãy thử tiếp tục.")
+    return rows
+
+
 def translate(item,o,folder,local=False,*,dubbing=False):
     from auto_subtitles import translate_cues
     from subtitle_tracks import parse_srt,write_cues
@@ -73,12 +120,16 @@ def translate(item,o,folder,local=False,*,dubbing=False):
     mode="local" if local else "online"
     if dubbing:
         from timeline_dubbing import translate_dialogue
-        config=SimpleNamespace(dubbing_target=target,dubbing_translation=mode,
+        names=o.get("names")
+        config=SimpleNamespace(name_hint=names.hint if names else "",dubbing_target=target,dubbing_translation=mode,
                                language=source,dubbing_male=o.get("male",""),dubbing_female=o.get("female",""))
-        rows=translate_dialogue(cues,config,folder,lambda msg:event(message=msg))
+        run=lambda batch:translate_dialogue(batch,config,folder,lambda msg:event(message=msg))
+        rows=translate_checked(cues,run,target,o.get("steps"),bool(config.dubbing_male or config.dubbing_female))
     else:
         rows=translate_cues(cues,source,target,mode)
     if item.get("s"):
+        if dubbing and names:
+            rows=[(a,b,names.target(t)) for a,b,t in rows]
         path=folder/"translation.srt"
         write_cues(path,rows)
         item["s"]=str(path)
@@ -97,7 +148,8 @@ def speech(item,o,folder):
         reference_audio=preference("tts-reference") if preference("tts-use-reference")=="1" else "")
     cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,None,item["t"])]
     if o.get("skip_lyrics",False):
-        cues=[cue for cue in cues if not cue[2].lstrip().startswith(("♪","♫"))]
+        from subtitle_timing import mask_lyrics
+        cues=[(a,b,t) for a,b,s in cues if (t:=mask_lyrics(s).strip())]
     if not cues:raise ValueError("Phụ đề không có lời đọc.")
     if engine not in ("google","edge","windows","capcut","vieneu","chatterbox","kokoro","piper"):
         raise ValueError("Chọn lại nguồn giọng đọc.")
@@ -105,6 +157,7 @@ def speech(item,o,folder):
     from timeline_dubbing import speaker_lines,speech_limit
     cast=bool(o.get("male") or o.get("female"))
     roles=list(speaker_lines(cues)) if cast else [(cue,"") for cue in cues]
+    measured=[]
     target=folder/"voice.wav"
     with wave.open(str(target),"wb") as wav:
         wav.setparams((1,2,24000,0,"NONE",""))
@@ -127,18 +180,29 @@ def speech(item,o,folder):
             next_start=cues[index+1][0] if index+1<len(cues) else None
             room=speech_limit(start,end,next_start,round(length*1000),o.get("gap",0),1)
             rate=max(o.get("speed",100)/100,length*1000/max(1,room) if end else 0)
-            pcm=command("ffmpeg","-v","error","-i",sound,"-af","atempo="+str(min(100,rate)),
+            chain="atempo="+str(min(100,rate))
+            if o.get("follow_audio") and steps:
+                from speech_master import dialogue_filter
+                if next_start is not None:room=min(room,next_start-start)
+                chain=dialogue_filter(sound,room,o.get("speed",100)/100)
+            pcm=command("ffmpeg","-v","error","-i",sound,"-af",chain,
                         "-ac",1,"-ar",24000,"-f","s16le","-")
             if not pcm:raise ValueError("Tệp giọng trống.")
-            if o.get("fast"):
-                from speech_master import master_pcm
-                pcm=master_pcm(pcm)
+            from speech_master import master_pcm
+            pcm=master_pcm(pcm)
             gap=start*24-wav.tell()
             while gap>0:
                 wav.writeframesraw(bytes(2*min(gap,24000)))
                 gap-=24000
+            begin=round(wav.tell()/24)
             wav.writeframes(pcm)
+            measured.append((begin,round(wav.tell()/24),words))
             if part is not None and part.parent==folder:shutil.rmtree(part)
+    if o.get("follow_audio") and item.get("s"):
+        from subtitle_tracks import write_cues
+        target_srt=folder/"spoken.srt"
+        write_cues(target_srt,measured)
+        item["s"]=str(target_srt)
     item["a"]=str(target)
 
 def project(item,folder,dub=None,options=None):
@@ -170,7 +234,7 @@ def review(item,o,folder):
     opts.update({k:v for k,v in o.items() if k in opts and v})
     if o.get("Density"):opts["Density"]=o["Density"]
     if opts["Engine"]=="capcut-web" or (opts["Engine"]=="capcut" and not preference("review-capcut-url")):opts["Engine"]="capcut-direct"
-    create(dict(video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder),on_voice=o.get("on_voice"),steps=o.get("steps"),part_done=o.get("part_done")))
+    create(dict(terms=o.get("terms",""),video=item["v"],captions=item["s"],options=opts,stage=str(folder),destination=str(folder),on_voice=o.get("on_voice"),steps=o.get("steps"),part_done=o.get("part_done")))
     item.update(p=str(folder/"Review-phim.rncclone"),s=str(folder/"Review-phim.srt"),t=(folder/"Loi-dan.txt").read_text("utf-8-sig"))
 
 def download(url,path,o,duration=0):

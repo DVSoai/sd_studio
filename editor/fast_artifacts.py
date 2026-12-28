@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,shutil,time
 from studio_preferences import preference
 
-INPUTS=set("start end speed voice lyrics srt autoOnly plot character target language model engine speaker translate local rate mode density gap gender".split())
+INPUTS=set("terms start end speed voice lyrics srt autoOnly plot character target language model engine speaker translate local rate mode density gap gender".split())
 def speech_source(c):
     dub=c.get("mode","voiceover")=="voiceover"
     engine=c.get("engine") or preference("voiceover-engine" if dub else "review-voice-engine") or preference("tts-engine")
@@ -31,17 +31,18 @@ def fingerprint(job):
         return str(path.resolve()),st.st_mtime_ns,st.st_size
     settings={k:c[k] for k in INPUTS if k in c}
     if c.get("autoOnly") or not (c.get("srt") or source.with_suffix(".srt").is_file()):
-        settings["recognition_revision"]=2
+        settings["recognition_revision"]=9
     engine,speaker=speech_source(c)
     settings.update(engine=engine,speaker=speaker)
-    if c.get("mode")=="review":settings["review_pacing_revision"]=3
+    if c.get("mode")=="review":settings["review_pacing_revision"]=8
+    if c.get("mode")=="review_summary":settings["review_pacing_revision"]=8
     prefs=["stt-model","stt-language","tts-reference","tts-use-reference","voice-name","ai-online-order"]
     if c.get("mode")=="voiceover":
-        prefs+=["voiceover-cast-presets","voiceover-context","voiceover-glossary","voiceover-speed","voiceover-translation","voiceover-target-language"]
+        prefs+=["voiceover-online-source","voiceover-local-source","voiceover-dialogue-style","voiceover-adaptation","voiceover-context-first","voiceover-context-profiles","voiceover-context-name","voiceover-custom-prompt","voiceover-story-review","voiceover-translate-lyrics","voiceover-cast-presets","voiceover-context","voiceover-glossary","voiceover-speed","voiceover-translation","voiceover-target-language"]
     else:
         prefs+=["review-context","review-style","review-genre","review-pace","review-rate","review-gap-ms","review-pause-ms","review-online-language","review-density","review-ai-source","review-ai-mode","review-reference","review-reference-enabled","review-tone"]
     if engine.startswith("capcut"):prefs+=["voiceover-capcut-url","tts-capcut-url","review-capcut-url"]
-    raw=json.dumps(["speech-master-review-v2",settings,[stamp(f) for f in files],[preference(k) for k in prefs]],sort_keys=True)
+    raw=json.dumps(["speech-master-review-v3",settings,[stamp(f) for f in files],[preference(k) for k in prefs]],sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 def files(c):
@@ -103,6 +104,9 @@ class Stages:
             except Exception as e:
                 msg=str(e).lower()
                 if any(k in msg for k in ("disk full","no space left","hết dung lượng đĩa")):raise
+                if "exceededqpsquota" in msg:
+                    self.emit(waiting_for_ai=True,message="CapCut giới hạn tần suất. Hãy đợi rồi tiếp tục phần còn thiếu.")
+                    raise
                 auth=any(k in msg for k in ("xác minh","hạn mức","quota","sign in","captcha","challenge","session expired","đăng nhập","hết phiên","unauthorized","login required"))
                 if not auth and not any(k in msg for k in ("timeout","timed out","temporar","429","503","connection","web")):raise
                 if i==2 or auth:

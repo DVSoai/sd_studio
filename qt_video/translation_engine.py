@@ -246,7 +246,14 @@ def dubbing(profile, job, release):
     originals = [lines[i] for i in active]
     style = dict(natural="Tự nhiên, dễ nói",formal="Trang trọng",casual="Thân mật").get(read("dialogue-style"),"Giữ phong cách bản gốc")
     adapt = "Diễn đạt linh hoạt nhưng giữ ý" if read("adaptation")=="flexible" else "Sát nghĩa, ít biên soạn"
-    notes = [style+". "+adapt]
+    notes = [style+". "+adapt, job.get("names","")]
+    if target.lower().startswith("vi") and (source.lower().startswith("zh") or
+            any(re.search(r"[一-鿿]",s) for s in originals)):
+        notes.append("Đây là thoại nhận dạng từ âm thanh. Dùng mạch truyện để phân biệt từ đồng âm "
+                     "và lỗi tách từ, nhất là thành ngữ, tên người và địa danh. Không dịch máy móc từng âm "
+                     "thành vật dụng hay hành động vô nghĩa. Giữ tên nhất quán giữa các câu, ưu tiên thuật ngữ "
+                     "đã cho. Khi chưa chắc tên, dùng vai trò có căn cứ. Không thêm chi tiết. "
+                     "Chuyển cả tên và phần thoại xen tiếng Anh sang tiếng Việt tự nhiên, không chép chữ Hán.")
     if read("context-first")=="1":
         notes.append("Ưu tiên dùng mạch thoại để xác định nhân vật, cách xưng hô và quan hệ. Chỉ dịch các câu được giao. Lời thoại tham chiếu "+ " ".join(originals[:12])[:2400])
     try:

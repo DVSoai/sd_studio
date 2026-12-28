@@ -58,4 +58,4 @@ def run(release,args):
         try:available[key]=routes(root,profile,local,key,source)[0]
         except ValueError:continue
     return dubbing(profile,dict(mode=mode,rows=rows,available=available,source=source,
-                               target=target,cast=bool(data.get("Cast"))),release)
+                               target=target,names=data.get("Names",""),cast=bool(data.get("Cast"))),release)

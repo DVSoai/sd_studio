@@ -20,3 +20,27 @@ def master_pcm(pcm):
     if proc.returncode or len(proc.stdout)!=len(pcm):
         raise ValueError("Không thể cân âm lượng giọng. "+proc.stderr.decode("utf8","replace")[-200:])
     return proc.stdout
+
+
+def dialogue_filter(path, room_ms, speed):
+    """Fast Edit fragments are normalized to mono PCM 24 kHz before fitting."""
+    import wave
+    import numpy as np
+    with wave.open(str(path), "rb") as src:
+        if src.getparams()[:3] != (1,2,24000):
+            raise ValueError("Cần âm thanh mono PCM 24 kHz.")
+        count=src.getnframes()
+        samples=np.frombuffer(src.readframes(24000),dtype="<i2").astype(np.int32)
+    active=np.flatnonzero(np.abs(samples)>260)
+    trim=max(0,(int(active[0])//240-1)*240) if active.size else 0
+    remaining=count-trim
+    target=max(1,min(round(room_ms*24),round(remaining/speed)))
+    ratio=remaining/target
+    chain=[f"atrim=start_sample={trim}","asetpts=PTS-STARTPTS"]
+    while ratio>2:
+        chain.append("atempo=2")
+        ratio/=2
+    if ratio!=1:
+        chain.append(f"atempo={ratio:.10f}")
+    chain.extend([f"apad=whole_len={target}", f"atrim=end_sample={target}"])
+    return ",".join(chain)

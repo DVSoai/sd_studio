@@ -336,12 +336,13 @@ class FastEdit(QStackedWidget,Tools):
                     result[key]=value if high==1 else round(value)
             for field,key in (("voice_model","engine"),("filter_id","filter"),("subtitle_file","srt"),("music","music"),("music_file","music"),("logo","logo"),("logo_file","logo"),("stt_language","language"),("stt_model","model"),("format","format"),("export_speed","exportSpeed")):
                 if isinstance(src.get(field),str):result[key]=src[field]
+            if "output_lufs" in src:result["output_lufs"]=max(-24,min(-10,float(src["output_lufs"])))
             if result.get("filter")=="none":result["filter"]=""
             for field,key,low,high in (("trim_start","start",0,864000),("trim_end","end",0,864000),("speed","speed",.25,4),("original_volume","original",0,10),("voice_volume","gain",0,10),("music_volume","musicVolume",0,100),("logo_size","logoScale",.01,1),("logo_x","logoX",0,1),("logo_y","logoY",0,1),("logo_opacity","logoOpacity",0,1)):
                 if field in src:
                     value=max(low,min(high,float(src[field])))
                     result[key]=round(value*100 if value<=1 else value) if key=="musicVolume" else value
-            for field,key in (("subtitles","subtitles"),("voice_gender","gender")):
+            for field,key in (("subtitles","subtitles"),("voice_gender","gender"),("output_normalize","output_normalize")):
                 if isinstance(src.get(field),bool):result[key]=src[field]
             tools=src.get("editor_tools") or {}
             if not isinstance(tools,dict):raise ValueError("Công cụ dự án không hợp lệ.")
@@ -446,6 +447,7 @@ class FastEdit(QStackedWidget,Tools):
                 validate_titles(r["options"])
             validate_titles(obj.get("options",{}))
             self.path=p
+            self.tool=0
             self.records=obj["records"]
             self.options=DEFAULT|obj.get("options",{})
             self.new_options=deepcopy(DEFAULT|obj.get("new_video_config",self.options))
@@ -471,7 +473,10 @@ class FastEdit(QStackedWidget,Tools):
         self.autosave.stop()
         if value and self.path and not self.busy:self.autosave.start()
         if self.path:
-            msg=f"Dự án: {self.path.stem}"+(" *" if value else "")+("   ·   Chọn video để thiết lập" if not self.records else "")
+            current=Path(self.record().get("source","")).name
+            msg=f"Dự án: {self.path.stem}  ›  "+(current or "Chọn video để thiết lập")
+            self.saved_state.setText("Chưa lưu" if value else "Đã lưu")
+            self.saved_state.setStyleSheet("font-size:11px;color:"+("#edbd66" if value else "#86c8bb"))
             self.name.setText(msg)
             self.name.setToolTip(msg)
 
@@ -535,6 +540,8 @@ class FastEdit(QStackedWidget,Tools):
         h.addWidget(bolt)
         h.addWidget(title("Fast Edit",14))
         h.addWidget(self.name,1)
+        self.saved_state=QLabel()
+        h.addWidget(self.saved_state)
         self.modes={}
         modes=panel(h,True,pad=3)
         modes.setSpacing(1)
@@ -664,7 +671,7 @@ class FastEdit(QStackedWidget,Tools):
         h=panel(center,True,pad=3)
         h.setSpacing(5)
         self.tools=[]
-        self.tool=6
+        self.tool=0
         for i,ic in enumerate(["film","text","captions","overlay","shield","mask-sub","editor-filters","settings","export-dark"]):
             w=b(TOOLS[i],lambda i=i:self.inspect(i),ic)
             w.setCheckable(True)
@@ -762,11 +769,15 @@ class FastEdit(QStackedWidget,Tools):
         self.timeline.setStyleSheet("QScrollArea{background:#101723} QWidget#tracks{background:#182233}")
         self.strip=Timeline(self)
         self.strip.setObjectName("tracks")
+        self.strip.setAccessibleName("Timeline Fast Edit")
         self.undo_btn=b("",lambda:self.restore(False),"undo")
         self.redo_btn=b("",lambda:self.restore(True),"redo")
         timeline_title=QLabel("TIMELINE")
         timeline_title.setStyleSheet("color:#94a5bf;font-size:11px")
-        remove=b("",self.remove_layer,"delete")
+        remove=self.delete_layer=b("",self.remove_layer,"delete")
+        remove.setToolTip("Xóa đối tượng đã chọn (Delete)")
+        remove.setEnabled(False)
+        self.extra_audio[1][0].durationChanged.connect(lambda _:self.strip.update())
         for button in (self.undo_btn,self.redo_btn,remove):
             button.setFixedSize(24,22)
             button.setStyleSheet("QPushButton{min-height:0;padding:0;background:#1a2436} QPushButton:hover:enabled{border-color:#808bff}")
@@ -774,6 +785,7 @@ class FastEdit(QStackedWidget,Tools):
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.strip)
+        scroll.setStyleSheet("QScrollArea{border:0;background:#172130} QScrollBar:vertical{width:5px;background:#131b29;margin:0} QScrollBar::handle:vertical{background:#30405b;min-height:18px} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}")
         self.timeline_scroll=scroll
         scroll.setFixedHeight(134)
         t.addWidget(scroll)
@@ -991,6 +1003,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
               "text":("text",""),"logo":("logo",""),"watermark":("watermark",""),"music":("music","")}
         if uid or self.strip.selected:
             selected={uid} if uid else self.strip.selected
+            keys["placeholder"]=("textSample",False)
             values=dict(keys[k] for k in selected if k in keys)
             if "watermark" in selected:values["marks"]=[]
             if "logo" in selected:values["brand"]=None
@@ -1000,6 +1013,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 values["projectTexts"]=[r for r in rows if r["id"] not in selected]
             self.batch_change(values,self.tool)
             self.strip.selected.clear()
+            self.strip.selection_changed()
 
     def choose_srt(self):
         path=QFileDialog.getOpenFileName(self,"Chọn SRT có sẵn","","SRT (*.srt)")[0]
@@ -1128,6 +1142,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         from PySide6.QtGui import QTransform
         self.player.pause()
         self.strip.selected.clear()
+        self.strip.selection_changed()
         original=self.preview.grab().toImage().copy(self.preview.canvas.toAlignedRect())
         if original.isNull():return self.warn("Chưa có khung hình.")
         dlg=QDialog(self)
@@ -1253,7 +1268,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         prev=self.queue.blockSignals(True)
         path=Path(r["source"])
         it.setCheckState(Qt.Checked if (i in self.delete_selection if self.delete_selection is not None else r.get("checked",True)) else Qt.Unchecked)
-        it.setText(path.stem[:16]+"\n"+clock(r.get("ms",0))+(" · GHÉP ẢO" if path.suffix.lower()==".rnv" else "")+"\n"+(r.get("state") or MODES[r["options"]["mode"]]))
+        seconds=int(r.get("ms",0) or 0)//1000
+        it.setText((path.name if len(path.name)<=18 else path.stem[:11]+"…"+path.suffix)+"\n"+f"{seconds//60:02}:{seconds%60:02}"+(" · GHÉP ẢO" if path.suffix.lower()==".rnv" else "")+"\n"+(r.get("state") or MODES[r["options"]["mode"]]))
         self.queue.blockSignals(prev)
         it.setToolTip(r.get("error") or r.get("result") or r["source"]+f"\n{r.get('width','–')} × {r.get('height','–')}")
 
@@ -1277,6 +1293,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.seek_delay.stop()
         self.index=i
         self.strip.selected.clear()
+        self.strip.selection_changed()
+        self.strip.anchor=None
         self.strip.rawkey=None
         self.strip.signature=None
         r=self.record()
@@ -1299,6 +1317,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         else:self.player.setSource(QUrl.fromLocalFile(source) if source else QUrl())
         self.intro.setVisible(not r)
         self.inspect(self.tool)
+        if self.path:self.mark(self.dirty)
 
     def remember(self,key=None,action="Chỉnh thiết lập"):
         import time
@@ -1331,7 +1350,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if self.busy:return
         def changed(j,opts):
             patch=values
-            if j!=self.index and (not self.all.isChecked() or "srt" in values):
+            if j!=self.index and (not self.all.isChecked() or "srt" in values or "terms" in values):
                 patch={k:v for k,v in values.items() if k=="projectTexts"}
             return {k:v for k,v in patch.items() if opts.get(k)!=v}
         changes=[changed(j,r["options"]) for j,r in enumerate(self.records)]
@@ -1342,7 +1361,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                        "filter_params":"Chỉnh bộ lọc","speed":"Đổi tốc độ","mode":"Đổi chế độ","music":"Đổi nhạc",
                        "original":"Âm lượng gốc","fps":"Tốc độ khung hình","subtitles":"Đổi phụ đề"}.get(k,"Chỉnh thiết lập"))
         self.options.update(values)
-        if not self.records or self.all.isChecked():self.new_options.update(deepcopy(values))
+        if not self.records or self.all.isChecked():self.new_options.update(deepcopy({k:v for k,v in values.items() if k!="terms"}))
         if "start" in values:self.seek_to(round(values["start"]*1000))
         generation=INPUTS
         for j,r in enumerate(self.records):
@@ -1358,9 +1377,10 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         else:self.summary()
 
     def apply(self,c):
+        c={k:v for k,v in c.items() if k!="terms"}
         validate_titles(c)
         def same(old):
-            return DEFAULT|{k:v for k,v in old.items() if k!="srt"}==DEFAULT|{k:v for k,v in c.items() if k!="srt"}
+            return DEFAULT|{k:v for k,v in old.items() if k not in ("terms","srt")}==DEFAULT|{k:v for k,v in c.items() if k!="srt"}
         if self.records and all(same(r["options"]) for j,r in enumerate(self.records) if j==self.index or self.all.isChecked()):return
         self.remember(action="Áp dụng mẫu")
         self.options=DEFAULT|c
@@ -1368,6 +1388,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         for i,r in enumerate(self.records):
             if i==self.index or self.all.isChecked():
                 new=deepcopy(self.options)
+                if r["options"].get("terms"):new["terms"]=r["options"]["terms"]
                 if r["options"].get("srt"):new["srt"]=r["options"]["srt"]
                 if new==r["options"]:continue
                 if any(new.get(k)!=r["options"].get(k) for k in INPUTS):
@@ -1379,6 +1400,44 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 for key in ("result","state","error"):r.pop(key,None)
         self.refresh(self.index)
 
+    def edit_film_names(self):
+        from fast_names import FilmNames
+        if not self.records or self.index<0:return self.warn("Hãy chọn video trước.")
+        dialog=QDialog(self)
+        b=self.btn
+        dialog.setWindowTitle("Tên riêng và lời thoại · "+Path(self.records[self.index]["source"]).name)
+        dialog.resize(610,420)
+        layout=QVBoxLayout(dialog)
+        info=QLabel("Chỉ áp dụng cho video đang chọn. Mỗi dòng nhập tên đúng | cách nhận sai => tên dịch | cách dịch sai.\n"
+                    "Dùng @cue 10 12 lời gốc để thay hoặc bù câu có điểm giữa từ giây 10 đến trước giây 12. Dùng @end kèm số giây để bỏ lời sau mốc đó trong video gốc. "
+                    "Các cặp tên đúng được gửi kèm yêu cầu khi dùng AI trực tuyến.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        field=QPlainTextEdit()
+        field.setPlaceholderText("张明|章明 => Trương Minh|Chương Minh\n@end 120")
+        field.setPlainText(self.options.get("terms",""))
+        layout.addWidget(field)
+        buttons=QHBoxLayout()
+        layout.addLayout(buttons)
+        def read_names():
+            path=QFileDialog.getOpenFileName(dialog,"Nhập bảng tên","","Văn bản UTF-8 (*.txt)")[0]
+            if not path:return
+            try:
+                if Path(path).stat().st_size>64000:raise ValueError("Tệp quá lớn.")
+                raw=Path(path).read_text("utf-8-sig")
+                FilmNames(raw)
+                field.setPlainText(raw)
+            except (OSError,ValueError) as e:QMessageBox.warning(dialog,"Bảng tên",str(e))
+        def confirm():
+            try:FilmNames(field.toPlainText())
+            except ValueError as e:return QMessageBox.warning(dialog,"Bảng tên",str(e))
+            dialog.accept()
+        buttons.addWidget(b("Nhập tệp…",read_names))
+        buttons.addStretch()
+        buttons.addWidget(b("Hủy",dialog.reject))
+        buttons.addWidget(b("Áp dụng",confirm))
+        if dialog.exec():self.change("terms",field.toPlainText().strip(),True)
+
     def save_preset(self):
         folder=self.data/"Presets"
         folder.mkdir(parents=True,exist_ok=True)
@@ -1389,7 +1448,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         path=folder/(name+".sdtemplate")
         if path.exists() and QMessageBox.question(self,"Lưu mẫu","Cập nhật mẫu hiện có?")!=QMessageBox.Yes:return
         try:
-            save(path,{k:v for k,v in self.options.items() if k!="srt"}|dict(presetName=name))
+            save(path,{k:v for k,v in self.options.items() if k not in ("terms","srt")}|dict(presetName=name))
             self.change("presetName",name)
             self.summary()
         except OSError as e:self.warn(e)
@@ -1465,6 +1524,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if Path(f).suffix.lower() in ".mp4 .mov .mkv .avi .webm .m4v .ts .rnv".split():
                 if len(self.records)>=5000:break
                 c=deepcopy(self.new_options)
+                c.pop("terms",None)
                 c["projectTexts"]=deepcopy(text_rows(self.options))
                 if first:c.pop("srt",None)
                 self.records.append(dict(source=f,options=c))
@@ -1484,7 +1544,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         if len(rows)>=24:return self.warn("Tối đa 24 Text trong dự án.")
         row=new_title(key)
         self.strip.selected={row["id"]}
-        self.batch_change({"projectTexts":rows+[row]},1)
+        self.batch_change({"projectTexts":rows+[row],"textSample":False},1)
         self.timeline_scroll.ensureVisible(0,40+36*len(rows),0,18)
 
     def summary(self):
@@ -1512,7 +1572,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         for label,value in zip(self.stats,(c["format"].upper(),"Tự động (theo video)" if res=="Tự động" else res,f'{c["fps"]} FPS')):
             label.setText(value)
         self.strip.reload()
-        self.timeline_scroll.setFixedHeight(134+36*min(1,max(0,len(self.strip.texts)-1)))
+        self.timeline_scroll.setFixedHeight(134)
         self.preview.update()
 
     def inspect(self,i,details=False):
@@ -1554,8 +1614,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             w.setDecimals(2 if scale==100 else 0)
             w.setSingleStep(1/scale)
             w.setValue(c["brand"].get(key,default) if key.startswith("brand_") else c.get(key,default))
-            s=slider(round(high*scale))
-            s.setMinimum(round(low*scale))
+            s=slider()
+            s.setRange(round(low*scale),round(high*scale))
             s.setValue(round(w.value()*scale))
             s.valueChanged.connect(lambda n:w.setValue(n/scale))
             w.valueChanged.connect(lambda n:(s.setValue(round(n*scale)),edit(key,n if scale>1 else int(n))))
@@ -1573,7 +1633,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         def check(key,label,default=False):
             w=QCheckBox(label)
             w.setChecked(c.get(key,default))
-            w.toggled.connect(lambda v:edit(key,v))
+            w.toggled.connect(lambda v:edit(key,v,key=="output_normalize"))
             l.addWidget(w)
         def field(key,label,default=""):
             l.addWidget(QLabel(label))
@@ -1609,6 +1669,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             choice("engine","Giọng đọc",{"":"Theo Thiết lập chung","google":"Google TTS","edge":"Microsoft Edge TTS","capcut":"CapCut","vieneu":"VieNeu","piper":"Piper","chatterbox":"Chatterbox","kokoro":"Kokoro","windows":"Windows"})
             field("speaker","Mã giọng · để trống dùng mặc định")
             num("rate","Tốc độ đọc (%)",50,200,100,1)
+            names_btn=b("Tên riêng và lời thoại…" + (" ✓" if c.get("terms") else ""),self.edit_film_names)
+            names_btn.setEnabled(bool(self.records))
+            l.addWidget(names_btn)
             if c["mode"]=="voiceover":
                 check("translate","Dịch lời thoại",True)
                 check("local","Dịch cục bộ")
@@ -1823,6 +1886,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             choice("format","Định dạng",{k:k.upper() for k in ("mp4","mkv","mov","webm")})
             choice("codec","Codec",{"":"Tự động","h264":"H.264","hevc":"H.265","vp9":"VP9"})
             num("kbps","Bitrate kb/s · 0 dùng CRF",0,150000,0,1)
+            check("output_normalize","Chuẩn hóa âm lượng đầu ra · hai lượt")
+            if c.get("output_normalize"):num("output_lufs","Âm lượng đích (LUFS)",-24,-10,-16)
             choice("resolution","Cạnh ngắn",{0:"Theo thiết lập bên dưới",720:"720p",1080:"1080p",1440:"1440p",2160:"2160p"},0)
             choice("custom","Độ phân giải mẫu",{False:"Tự động · Theo video gốc",True:"Tùy chỉnh"},False)
             num("width","Chiều rộng",64,7680,1920,1)
@@ -1868,7 +1933,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if wav.is_file():m.addAction("Xuất âm lồng MP3",lambda:self.mp3(wav))
             m.addAction("Mở thư mục",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(d))))
             m.addAction("Mở trong Edit Video",lambda:self.host.projects.file_command("open",r["project"]))
-            for f in ["Review-phim.srt","translation.srt","aligned.srt","Review-phim.wav","voice.wav"]:
+            for f in ["Review-phim.srt","spoken.srt","translation.srt","aligned.srt","Review-phim.wav","voice.wav"]:
                 if (d/f).is_file():m.addAction("Lưu "+f,lambda f=f:self.copy_file(d/f))
         m.exec(self.queue.viewport().mapToGlobal(pos))
 
@@ -1971,6 +2036,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.place_progress()
         QTimer.singleShot(0,self.place_progress)
         self.timeline.setDisabled(busy)
+        self.strip.selection_changed()
         self.see.setEnabled(False)
         self.preview.setEnabled(True)
         self.run.setText("Dừng xử lý" if busy else "Bắt đầu xử lý")

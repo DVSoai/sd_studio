@@ -46,13 +46,31 @@ def inspect_project(folder):
     check_review(folder)
     check_review(folder, final=True)
     script = json.loads((folder / ".review-script.json").read_text("utf8"))
-    if (folder/".review-timing.json").is_file():script["windows"]=json.loads((folder/".review-timing.json").read_text("utf8"))
+    measured=folder/".review-timing.json"
+    if measured.is_file():
+        planned=script.get("windows") or []
+        actual=json.loads(measured.read_text("utf8"))
+        if len(actual)!=len(planned) or any(a<0 or b<=a or b>script["span"]+1 for a,b,*_ in actual):
+            raise ValueError("Các phần giọng Review không khớp kế hoạch.")
+        if any(b>c for (_,b,*_),(c,*_) in zip(actual,actual[1:])):
+            raise ValueError("Các đoạn giọng Review bị chồng thời gian.")
+        result["planned_ms"]=sum(b-a for a,b,*_ in planned)
+        result["spoken_ms"]=sum(b-a for a,b,*_ in actual)
+        result["unvoiced_tail_ms"]=script["span"]-actual[-1][1] if actual else script["span"]
+        result["coverage_ratio"]=round(result["spoken_ms"]/max(1,result["planned_ms"]),4)
+        result["missing_ms"]=max(0,result["planned_ms"]-result["spoken_ms"])
+        result["gaps_ms"]=[c-b for (_,b,*_),(c,*_) in zip(actual,actual[1:])]
+        if result["coverage_ratio"]<.6:
+            result["warning"]="Thời lượng giọng dưới 60% các khoảng có lời. Kiểm tra mật độ, tốc độ và nội dung nguồn."
+        script["windows"]=actual
     result["words"] = len(script["words"].split())
     result["windows"] = []
     with wave.open(str(folder / "Review-phim.wav"),"rb") as wav:
         if wav.getsampwidth()!=2:
             raise ValueError("Cần WAV PCM 16-bit.")
         rate = wav.getframerate()
+        if measured.is_file() and actual and abs(wav.getnframes()*1000/rate-actual[-1][1])>2:
+            raise ValueError("Độ dài WAV không khớp phần lời dẫn cuối.")
         for left, right, _, _ in script.get("windows") or []:
             wav.setpos(min(wav.getnframes(),round(rate*left/1000)))
             pcm = np.frombuffer(wav.readframes(round(rate*(right-left)/1000)),dtype="<i2")

@@ -27,6 +27,39 @@ def level(samples,a,b):
     return round(10*np.log10(max(1e-10,np.mean(np.square(block,dtype=np.float64))/32768**2)),2)
 
 
+def dialogue_pairs(ref, other, master, test, out):
+    """Order-preserving matches by wording near the same scene, independent of overlap."""
+    n,m=len(ref),len(other)
+    dp=np.zeros((n+1,m+1))
+    choices={}
+    for i,(start,end,text) in enumerate(ref,1):
+        for j,(left,right,line) in enumerate(other,1):
+            dp[i,j]=max(dp[i-1,j],dp[i,j-1])
+            if abs(left-start)>3000:continue
+            similarity=score(text,line)
+            if similarity<.55:continue
+            value=dp[i-1,j-1]+similarity-.1*abs(start-left)/3000
+            if value>dp[i,j]:
+                dp[i,j]=value
+                choices[i,j]=similarity
+    pairs=[]
+    i,j=n,m
+    while i and j:
+        if (i,j) in choices:
+            a,b,t=ref[i-1]
+            x,y,l=other[j-1]
+            pairs.append((i,j,choices[i,j],a,x,x-a,b,y,y-b,level(master,a,b),level(test,x,y),t,l))
+            i-=1
+            j-=1
+        elif dp[i-1,j]>=dp[i,j-1]:i-=1
+        else:j-=1
+    with out.open("w",encoding="utf-8-sig",newline="") as f:
+        writer=csv.writer(f)
+        writer.writerow(["Rinachi","SD","Trùng từ","Đầu R","Đầu SD","Δ đầu ms","Cuối R","Cuối SD","Δ cuối ms","R dBFS","SD dBFS","Lời R","Lời SD"])
+        writer.writerows(reversed(pairs))
+    return dict(count=len(pairs),median_abs_ms=[float(np.median([abs(row[k]) for row in pairs])) for k in (5,8)] if pairs else None)
+
+
 def compare(ref,other,master,test,out):
     with out.open("w",encoding="utf-8-sig",newline="") as f:
         writer=csv.writer(f)
@@ -74,6 +107,12 @@ if __name__=="__main__":
                     "Chênh đầu ms","Chênh cuối ms","Rinachi dBFS","SD dBFS","Lời Rinachi","Lời SD"])
                 for i,((x,y,ref),(left,right,*_),words) in enumerate(zip(r,spans,prose),1):
                     writer.writerow([i,x,y,left,right,left-x,right-y,level(a,x,y),level(b,left,right),ref,words])
+    else:
+        spoken=sd.parent/"spoken.srt"
+        units=parse_srt(spoken) if spoken.is_file() else s
+        data["comparison_source"]=spoken.name if spoken.is_file() else sd.name
+        data["wording_pairs"]=dialogue_pairs(r,units,a,b,output/"Dialogue.csv")
+        data["unmatched"]={"rinachi":len(r)-data["wording_pairs"]["count"],"sd":len(units)-data["wording_pairs"]["count"]}
     data["videos"]=[inspect_video(p) for p in (original,video)]
     (output/"metrics.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
     print(data["rinachi"],data["sd"],[(v["LUFS"],v["true_peak"]) for v in data["videos"]])

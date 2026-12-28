@@ -6,7 +6,15 @@ _TIP=re.compile(r"(?i)(?:\s*[(（]?\s*)(?:mẹo nhỏ|mẹo hữu ích|tip|quick
 _ERROR=re.compile(r"(?i)\b(?:i (?:seem to be encountering|encountered|ran into) an error|something went wrong|there was an error processing|please try again later|i (?:can't|cannot|can’t|am unable to) (?:help with|assist|fulfill|comply|provide|process|complete)|as an ai (?:language model|assistant)|tôi (?:không thể (?:hỗ trợ|đáp ứng|thực hiện yêu cầu|xử lý yêu cầu)|đã gặp lỗi)|đã xảy ra lỗi|gemini (?:can make mistakes|có thể mắc lỗi))\b")
 
 _PROMO=re.compile(r"(?i)(?:đăng nhập|tài khoản google|sign in|log in|google account).{0,180}(?:lịch sử|trò chuyện|đoạn chat|cuộc hội thoại|chat history|save your|conversation history)|(?:lịch sử trò chuyện|lưu cuộc trò chuyện|chat history).{0,140}(?:đăng nhập|google account|sign in)")
+_ASSISTANT_LABEL=re.compile(
+    r"(?im)^[ \t]*(?:Gemini|ChatGPT)[ \t]+(?:said|đã nói|đã trả lời|đã phản hồi)(?=[\s:：]|$)[ \t]*[:：]?[ \t]*(?:\r?\n[ \t]*)*")
+
+def strip_assistant_labels(text):
+    return _ASSISTANT_LABEL.sub("",text)
+
+
 def clean_web_reply(text):
+    text=strip_assistant_labels(text)
     text=_TIP.split(text,1)[0].rstrip()
     if _PROMO.search(" ".join(text.split())):
         sentences=re.split(r"(?<=[.!?])\s+|\n+",text)
@@ -31,6 +39,12 @@ def validate_part(text,language="",minimum=1):
             if len(sentence.split())>=6 and sentence.isascii() and re.search(r"\b(the|you|i|this|that|your|and|are|was|is|can|would)\b",sentence):
                 raise ValueError("Lời dẫn lẫn câu tiếng Anh.")
     return " ".join(tokens)
+
+def validate_visual(text,style):
+    if style not in {"visual_scenes","street_food_south_asia"}:return
+    if re.search(r"\b(?:trong (?:cảnh|khung hình|bức ảnh)|khung hình này|cảnh tiếp theo|theo mô tả|mô hình cục bộ|the (?:scene|frame|image) shows|according to the description)\b",text,re.I):
+        raise ValueError("Viết lời kể tự nhiên, không đọc nhãn cảnh, khung hình hay mô tả của mô hình.")
+
 
 def validate_script(script,language=""):
     parts=script.words.split("\n\n") if script.windows else [script.words]

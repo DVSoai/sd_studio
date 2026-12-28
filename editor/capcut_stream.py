@@ -163,12 +163,16 @@ async def synthesize(service, speaker, text, target, progress=None):
     with TemporaryDirectory(dir=target.parent, prefix="capcut-direct-") as scratch:
         sample = Path(scratch) / "speech.mp3"
         options = SynthOptions(speaker=speaker, max_chunk=240, out_format="wav")
-        try:
-            if progress:
-                progress(1, len(chunks(text)), 1)
-            result = await asyncio.to_thread(Synthesizer(retries=2).synth_text, text, sample, options)
-            check_wav(str(result))
-            os.replace(result, target)
-        except Exception as error:
-            raise RuntimeError(f"CapCut không tạo được giọng {speaker}: {error}") from error
-    return
+        for attempt in range(4):
+            try:
+                if progress:
+                    progress(1, len(chunks(text)), attempt + 1)
+                result = await asyncio.to_thread(Synthesizer(retries=2).synth_text, text, sample, options)
+                check_wav(str(result))
+                os.replace(result, target)
+                return
+            except Exception as error:
+                if "exceededqpsquota" not in str(error).lower() or attempt == 3:
+                    raise RuntimeError(f"CapCut không tạo được giọng {speaker}: {error}") from error
+                # QPS is a temporary rate limit. Leave the voice and account unchanged.
+                await asyncio.sleep(15 * 2**attempt)

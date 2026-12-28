@@ -38,7 +38,7 @@ def create(request):
     mode, provider = review_defaults() if run["Writer"] == "shared-review" else ("", "")
     context = run["Context"] or (review_profile_notes(run["Style"]) if mode else "")
     timing = review_timing()
-    if request.get("part_done") and run.get("ReviewMode")=="detailed" and not preference("review-pause-ms"):
+    if request.get("part_done") and run.get("ReviewMode") in ("detailed","summary","Review tóm tắt") and not preference("review-pause-ms"):
         timing["review_pause"]=105
     timing["voice_speed"] = run["Speed"]
     if run.get("Density"):timing["review_density"]=max(25,min(100,int(run["Density"])))
@@ -46,7 +46,7 @@ def create(request):
                             "\n".join(filter(None, (context, run["Plot"]))), voice, run["Language"],
                             engine, False, stage, model=model, api_key=key, capcut_url=capcut_url,
                             review_mode="summary" if run.get("ReviewMode") in ("summary","Review tóm tắt") else "detailed",
-                            pace=run["Pace"], style=run["Style"], genre=run["Genre"],
+                            terms=request.get("terms",""), pace=run["Pace"], style=run["Style"], genre=run["Genre"],
                             tone=run["Tone"], writer_mode=mode, writer_provider=provider, configured_pacing=bool(mode),
                             reference_audio=preference("review-reference") if preference("review-reference-enabled")=="1" else "",
                             **timing)
@@ -60,21 +60,30 @@ def create(request):
     from review_guard import validate_script
     script=None
     language=options.voice_language if provider!="extract" else ""
-    if steps and checkpoint.is_file():
+    if (steps or imported) and checkpoint.is_file():
         try:
+            from review_guard import strip_assistant_labels
             script=ReviewScript(**json.loads(checkpoint.read_text("utf8")))
+            cleaned=strip_assistant_labels(script.words)
+            if cleaned!=script.words:
+                if imported:raise ValueError("Giọng nhập có kịch bản lẫn nhãn trợ lý.")
+                script.words=cleaned
             validate_script(script,language)
+            if steps and not imported:
+                temp=checkpoint.with_suffix(".tmp")
+                temp.write_text(json.dumps(asdict(script),ensure_ascii=False),"utf8")
+                temp.replace(checkpoint)
         except (ValueError,TypeError,IndexError,AttributeError):
+            if imported:raise ValueError("Kịch bản Review đã lưu không hợp lệ. Hãy tạo lại trước khi nhập giọng.")
             checkpoint.unlink(missing_ok=True)
             script=None
     if imported:
         if engine != "capcut-web":
             raise ValueError("Chỉ nhập tệp audio ở chế độ CapCut Web.")
-        script = ReviewScript(**json.loads(checkpoint.read_text(encoding="utf-8")))
+        if script is None:raise ValueError("Thiếu kịch bản Review. Hãy tạo lời dẫn trước khi nhập giọng.")
     elif script is None:
         captions = [SimpleNamespace(start=start, text=words)
                     for start, _, words in parse_srt(Path(request["captions"])) if start < clip.duration]
-        if steps and captions:captions[0].start=0
         if not captions:
             raise ValueError("Không có lời thoại SRT trong thời lượng video.")
         script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"))
@@ -87,8 +96,17 @@ def create(request):
         if engine == "capcut-web":
             checkpoint.write_text(json.dumps(asdict(script), ensure_ascii=False), encoding="utf-8")
             return script.words
+    plan=asdict(script)
     if callable(request.get("on_voice")):request["on_voice"]()
     start, generated = finish_review(script, options, lambda _: None, Path(imported) if imported else None,request.get("part_done"))[0]
+    if steps and script.words!=plan["words"]:
+        plan["words"]=script.words
+        temp=checkpoint.with_suffix(".tmp")
+        temp.write_text(json.dumps(plan,ensure_ascii=False),"utf8")
+        temp.replace(checkpoint)
+    if script.package:
+        from review_package import save_package
+        save_package(stage/"review-script.txt",script.words,script.package)
     if steps and script.windows:
         # Keep the source plan intact for retries and record the measured voice spans separately.
         (stage/".review-timing.json").write_text(json.dumps(script.windows),"utf8")

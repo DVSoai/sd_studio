@@ -47,3 +47,25 @@ def write_cues(path, cues):
                            for index, (start, end, text) in enumerate(cues, 1))
     with path.open("x", encoding="utf-8") as stream:
         stream.write(content + "\n")
+
+
+def connected_dialogue(cues, continuations=()):
+    """Group one source and speaker for translation, with times in milliseconds."""
+    grouped = []
+    for index,(start,end,line) in enumerate(cues):
+        text = line.strip()
+        if not text:
+            continue
+        if grouped:
+            left,right,prev = grouped[-1]
+            forced = index-1 in continuations
+            boundary = re.search(r'[。！？!?…；.]["”’）】]*$', prev)
+            speaker = re.match(r'[-—–【♪♫]|\[|[^：:]{1,12}[：:]', text)
+            # A timestamp discontinuity or explicit speaker label starts a new unit.
+            if (not speaker and (forced or not boundary) and -20 <= start-right <= 1200
+                    and end-left <= (25000 if forced else 12000)
+                    and len(prev)+len(text)+1 <= 600):
+                grouped[-1] = left,max(right,end),prev+" "+text
+                continue
+        grouped.append((start,end,text))
+    return grouped

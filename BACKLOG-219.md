@@ -1,5 +1,7 @@
 # Đối chiếu Rinachi 219 · Các mục cần kiểm tra và xử lý
 
+**Cập nhật Fast Edit ngày 28/12** — [Báo cáo kiểm tra 219](FAST-EDIT-219-AUDIT.md) thay cho các số liệu Fast Edit cũ bên dưới. Đã qua 54 kiểm thử, xuất ba chế độ trên phim mẫu và kiểm tra lại nhãn Gemini khi phục hồi. Còn rà tên riêng, nhận dạng sai đồng âm, độ dài lời giữa nhiều lần sinh, lệch một khung hình, giao diện chưa so hết, hồ sơ đăng nhập thật và tệp dự án nhiều lớp. Chưa chuyển sang nhóm tiếp theo trong lúc chờ duyệt Fast Edit.
+
 Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã mới trước khi đánh dấu hoàn thành.
 
  Tôi đã đọc báo cáo rà soát dichnguoc/analysis/SD-Studio-vs-Rinachi-219-full-review.md và kiểm tra lại vài
@@ -319,3 +321,12 @@ Phạm vi thực hiện trước khi tiếp tục backlog
 - RNCX được bảo vệ vẫn chưa hỗ trợ. Chỉ hỗ trợ nhập .rnc JSON rõ, cần kiểm tra thêm tệp thực có nhiều lớp chữ, hiệu ứng và watermark.
 - Chỉ thử phiên khách thật. Chờ người dùng cho phép thử hồ sơ đăng nhập riêng để kiểm tra hết phiên, đăng nhập lại và tự tiếp tục. Chưa có bản Rinachi 219 cùng phim cho Lồng tiếng và Review đầy đủ.
 - Chờ duyệt Fast Edit trước khi chuyển module.
+
+## Fast Edit 219 · Kiểm tra tiếng Trung thủ công ngày 28/12/2026
+
+Dùng film.mp4 dài 18 phút 50 giây, Whisper Small, zh, Gemini Web khách, CapCut BV074_streaming 100%. Rinachi chạy từ giao diện. SD dùng hàng đợi Qt trên bin/Release/SD Studio.exe qua --fast-edit-batch, nhận dạng từ đầu. Giữ thiết lập tiếng Trung trong Rinachi. SD chỉ đặt ngôn ngữ ở công việc thử. Thư mục kiểm tra là bin/phase8/long219/chinese219. Hai tệp tham chiếu trong preset-parity/original là film - Fast Edit (4).mp4 và (5).mp4. Các số dưới đây chỉ áp dụng cho lần chạy này.
+
+1. Đã thử Lồng tiếng. 81 cụm SD và 84 cụm Rinachi. 49 cặp ghép theo thứ tự, cách nhau tối đa 3 giây và độ giống từ tối thiểu 0,55. Trung vị sai lệch tuyệt đối đầu/cuối 40/280 ms trong nhóm này. Không suy ra cho tất cả các câu. Câu Theo kịp lệch +4 ms hai đầu. SD −14,2 LUFS, Rinachi −13,8 LUFS. Xem Release-Dub/Dialogue.csv và hai bảng đầy đủ theo chiều Rinachi và SD. Tệp xuất ở release-voiceover. Còn lỗi từ thừa đầu phim, danh từ riêng và nội dung sai nghĩa. Kiểm tra lại các câu tách hoặc nhập khác bản gốc.
+2. Đã thử Review đầy đủ. 11 phần, SD 4280 từ và 858,029 giây lời dẫn, Rinachi 3879 và 815,692. Âm lượng −12,1 và −12,2 LUFS. Tệp xuất ở rerun-review. Dùng Release-Review/Review-parts.csv. Không dùng trung vị giao nhau của 726 dòng hiển thị SD với 11 đoạn Rinachi để kết luận về từng câu. Phần 10 kết thúc muộn 47,529 giây. Chưa có tham chiếu từng câu bên Rinachi. Ba lần gọi cùng một yêu cầu riêng trên Gemini Web qua SD trả 215, 160 và 191 từ. Chưa đo độ biến thiên qua nhiều lần Rinachi. Đã nghe mẫu, chưa duyệt thủ công toàn bộ.
+3. Đã sửa thu âm theo mốc từ, giữ cờ nối, bỏ quét khoảng trống Fast Edit, kiểm tra đoạn lặp và đầu câu ngắn bằng VAD khi có, căn cuối theo PCM, chặn chữ Hán còn sót, thử lại giới hạn QPS, bỏ tái sử dụng mốc cũ. Review thử viết lại theo ngân sách từng phần, giữ bản hợp lệ ngắn hơn trong giới hạn dự phòng, kiểm tra checkpoint nhập giọng. Kiểm thử 37 ca trong qt_video/test_fast_edit.py. Timeline dùng độ dài WAV, đếm phần Review, lấy mẫu 17 ảnh. Ảnh chụp widget Qt ở timeline.png.
+4. Còn chờ kiểm tra lần lượt nội dung sai tên và diễn giải, Review tóm tắt cùng cấu hình zh, dự án .rnc JSON nhiều lớp thật (7 mẫu đã thấy đều RNCX, cần bản xuất JSON), khôi phục đăng nhập thật khi được phép, script_package, liên kết tình tiết giữa các phần và prompt thể loại. Xác minh thêm phạm vi tự nhận diện nhiều cửa sổ trên Auto/Edit Video, cân âm đường ngoài Fast Edit, sai lệch thời lượng với nhiều bộ phim. Chưa đánh dấu tương đương hoàn toàn. Chờ người dùng duyệt Fast Edit trước các nhóm khác.

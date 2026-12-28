@@ -145,13 +145,14 @@ def export_stt(ai, source, output, language, precise=False):
 
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         raw = Path(scratch) / "audio.f32"
-        filters = ["-af","aresample=16000:async=1:first_pts=0"] if precise else []
+        fast = os.environ.get("SD_FAST_STT_RESUME")=="1" and not precise
+        filters = ["-af","aresample=16000:async=1:first_pts=0"] if precise or fast else []
         subprocess.run(["ffmpeg.exe", "-nostdin", "-v", "error", "-i", str(source), *filters,
                         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
                         "-f", "f32le", str(raw)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if raw.stat().st_size < 4:
             raise ValueError("Không tìm thấy âm thanh trong tệp.")
-        resume=os.environ.get("SD_FAST_STT_RESUME")=="1" and not precise
+        resume=fast
         threads = max(1, (os.cpu_count() or 2) - 1)
         limit = os.getenv("SD_FAST_STT_THREADS", "")
         if limit.isdecimal():
@@ -177,32 +178,30 @@ def export_stt(ai, source, output, language, precise=False):
                 count=len(valid)
                 output.write_text("".join(b+"\n\n" for b in valid),encoding="utf8")
                 if offset_ms*16>=len(audio):return
-            if precise:
+            if not language:
+                language=model.detect_language(audio=audio,language_detection_segments=5,
+                                               language_detection_threshold=0.8)[0]
+            if precise or fast:
                 sys.path.insert(0,str(Path(__file__).resolve().parent))
                 sys.path.append(str(ai / "voice-runtime" / "Lib" / "site-packages"))
                 from subtitle_timing import captions
-                segments, info = captions(model, audio, language)
+                segments, info = captions(model, audio[offset_ms*16:], language, recheck_missing=precise,
+                                          skip_lyrics=fast and os.getenv('SD_SKIP_LYRICS')=='1')
             else:
-                # Keep the language stable on resume even when the next scene is music.
-                detection = {}
-                if resume and not language:
-                    detection = dict(language_detection_segments=5, language_detection_threshold=0.8)
-                    if offset_ms:
-                        language = model.detect_language(audio=audio, **detection)[0]
-                segments, info = model.transcribe(audio[offset_ms*16:], language=language or None,
-                                                  beam_size=5, vad_filter=False, **detection)
+                segments, info = model.transcribe(audio, language=language or None, beam_size=5, vad_filter=False)
             print("language", info.language, info.language_probability, flush=True)
             with output.open("a" if resume else "x", encoding="utf-8") as stream:
                 for segment in segments:
                     line = segment.text.strip()
-                    if resume and re.fullmatch(r"字幕\s*by\s*[\w.·-]+", line, re.I):
+                    if resume and (line.casefold()=="zither harp" or re.fullmatch(r"(?:字幕\s*by|subtitles?\s+by|phụ đề\s+bởi)\s*[\w.·-]+[.!。]?", line, re.I)):
                         continue
                     start, end = offset_ms+round(segment.start * 1000), offset_ms+round(segment.end * 1000)
                     if not line or end <= start:
                         continue
                     count += 1
                     a, b = stamp(start), stamp(end)
-                    stream.write(f"{count}\n{a} --> {b}\n{line}\n\n")
+                    suffix = " X-Continue:1" if fast and segment.continues else ""
+                    stream.write(f"{count}\n{a} --> {b}{suffix}\n{line}\n\n")
                     if resume:stream.flush()
                     print(f"[{a} – {b}] {line}".replace(",", ".", 2), flush=True)
         finally:

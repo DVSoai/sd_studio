@@ -27,7 +27,7 @@ def translate_dialogue(cues, options, work, progress):
         request = work / "translation.json"
         request.write_text(json.dumps({"Mode": options.dubbing_translation, "Source": options.language,
                                        "Target": target, "Lines": [text for _, _, text in cues],
-                                       "Cast": bool(options.dubbing_male or options.dubbing_female)},
+                                       "Names": getattr(options,"name_hint",""), "Cast": bool(options.dubbing_male or options.dubbing_female)},
                                       ensure_ascii=False), encoding="utf-8")
         result = json.loads(invoke_with_timeout(900, "--timeline-dub-translate", request))
         for message in result["messages"]:
@@ -142,8 +142,16 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
             filters.append(f"atempo={tempo:.6f}")
             target = stage / f"Loi-thoai-{index:03}.wav"
             subprocess.run([ffmpeg_tool("ffmpeg"), "-v", "error", "-nostdin", "-i", str(speech), "-vn",
-                            "-af", ",".join(filters), "-t", f"{limit / 1000:.3f}", str(target)],
+                            "-af", ",".join(filters), "-t", f"{limit / 1000:.3f}", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(target)],
                            check=True, capture_output=True, timeout=180, creationflags=subprocess.CREATE_NO_WINDOW)
+            import wave
+            from speech_master import master_pcm
+            with wave.open(str(target),"rb") as take:
+                params=take.getparams()
+                mastered=master_pcm(take.readframes(take.getnframes()))
+            with wave.open(str(target),"wb") as take:
+                take.setparams(params)
+                take.writeframes(mastered)
             _, length, audio, *_ = probe(target)
             if not audio or not length or start + length > MAX_TIME:
                 raise ValueError("Đoạn giọng đọc sau khi căn thời lượng không hợp lệ.")

@@ -1,4 +1,5 @@
-﻿param([string]$Configuration='Release',[switch]$DeployOnly)
+﻿param([string]$Configuration='Release',[switch]$DeployOnly,[switch]$StageOnly)
+if($StageOnly -and $DeployOnly){throw 'Choose one build step.'}
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 $python=Get-Command python -ErrorAction Stop
@@ -38,6 +39,7 @@ foreach($name in 'title_presets.json','music_presets.json','review_context_catal
         throw "Missing or outdated editor catalog: $name"
     }
 }
+if($StageOnly){Write-Output $stage;return}
 [IO.Directory]::CreateDirectory($output)|Out-Null
 $backup=Join-Path $work ('previous-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($backup)|Out-Null

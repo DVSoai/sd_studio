@@ -97,8 +97,9 @@ def process(job):
             if saved["key"]!=stages.key or not ready(previous,c):raise ValueError("Kết quả AI đã thay đổi hoặc thiếu tệp. Hãy xử lý lại.")
         audio=previous/("voice.wav" if dub else "Review-phim.wav")
         subtitles=previous/("translation.srt" if dub and c.get("translate",True) else "aligned.srt" if dub else "Review-phim.srt")
+        if dub and (previous/"spoken.srt").is_file():subtitles=previous/"spoken.srt"
         import shutil
-        for file in [audio,subtitles,previous/"Loi-dan.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt"]:
+        for file in [audio,subtitles,previous/"translation.srt",previous/"Loi-dan.txt",previous/"review-script.txt",previous/".review-script.json",previous/".review-timing.json",previous/"aligned.srt"]:
             if file.is_file():shutil.copyfile(file,folder/file.name)
         if c.get("voice",True):
             item["a"]=str((folder/audio.name).resolve(strict=True))
@@ -124,11 +125,27 @@ def process(job):
             if stages.previous and "recognizing" in stages.restorable and (stages.previous/"speech.srt").is_file():
                 shutil.copyfile(stages.previous/"speech.srt",folder/"speech.srt")
             stages.save("recognizing")
-            item["s"]=auto.caption(media,folder,{"fast":True,"model":c.get("model"),"language":c.get("language")})
+            item["s"]=auto.caption(media,folder,{"fast":True,"model":c.get("model"),"language":c.get("language"),"skip_lyrics":c.get("lyrics",True)})
         from timeline_project import probe
         limit=probe(media)[1]
-        cues=[(a,min(b,limit),text) for a,b,text in parse_srt(Path(item["s"])) if a<limit and b>a]
+        original=list(parse_srt(Path(item["s"])))
+        cues=[(a,min(b,limit),text) for a,b,text in original if a<limit and b>a]
+        if not aligned and c.get("lyrics",True):
+            from subtitle_timing import mask_lyrics
+            cues=[(a,b,t) for a,b,s in cues if (t:=mask_lyrics(s).strip())]
+        from fast_names import FilmNames
+        names=FilmNames(c.get("terms",""))
+        if not aligned:
+            cues=list(names.align(cues,start,speed,limit))
         if not cues:raise ValueError("Không có lời thoại trong video.")
+        generated_dialogue = (dub and not c.get("gender") and c.get("voice",True)
+                              and not (srt.is_file() and not c.get("autoOnly")))
+        if generated_dialogue and not aligned and c.get("translate",True):
+            from subtitle_tracks import connected_dialogue
+            times=[line for line in Path(item["s"]).read_text("utf8").splitlines() if " --> " in line]
+            joins={(original[i][0],original[i+1][0]) for i,t in enumerate(times)
+                   if i+1<len(original) and t.endswith(" X-Continue:1")}
+            cues=connected_dialogue(cues,{i for i,(a,b) in enumerate(zip(cues,cues[1:])) if (a[0],b[0]) in joins})
         if not aligned:write_cues(folder/"aligned.srt",cues)
         item["s"]=str(folder/"aligned.srt")
         stages.save("aligned")
@@ -151,12 +168,12 @@ def process(job):
                 report(17,"Đang dịch lời thoại")
                 translated=stages.restore("translated","translation.srt")
                 if translated:item["s"]=translated
-                else:stages.attempt(lambda:auto.translate(item,{**cast,"Target":c.get("target","vi"),"Source":c.get("language","").replace("auto","")},folder,
+                else:stages.attempt(lambda:auto.translate(item,{**cast,"names":names,"steps":stages,"Target":c.get("target","vi"),"Source":c.get("language","").replace("auto","")},folder,
                                c.get("local",False),dubbing=True))
                 stages.save("translated")
             if c.get("voice",True):
                 report(29,"Đang tạo giọng lồng tiếng")
-                stages.attempt(lambda:auto.speech(item,dict(**cast,steps=stages,fast=True,gap=c.get("gap",500),engine=engine,voice=voice,speed=c.get("rate",100),skip_lyrics=c.get("lyrics",True)),folder))
+                stages.attempt(lambda:auto.speech(item,dict(**cast,steps=stages,fast=True,follow_audio=generated_dialogue,gap=c.get("gap",500),engine=engine,voice=voice,speed=c.get("rate",100),skip_lyrics=c.get("lyrics",True)),folder))
         else:
             report(17,"Đang viết và đọc "+("Review tóm tắt" if mode=="review_summary" else "Review"))
             if stages.restore("script",".review-script.json"):
@@ -165,7 +182,7 @@ def process(job):
                 if stage=="write":report(17+11.9*n/total,f"Đã viết lời dẫn {n}/{total} phần")
                 else:report(29+10.9*n/total,f"Đã tạo giọng {n}/{total} phần")
             part_done.cache=stages.fragment
-            stages.attempt(lambda:auto.review(item,dict(steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
+            stages.attempt(lambda:auto.review(item,dict(terms=c.get("terms",""),steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
                         Engine=engine,Voice=voice,Plot=c.get("plot",""),Character=c.get("character",""),Speed=c.get("rate")),folder))
     if not dub and (item.get("s") or item.get("a")):check_review(folder)
     if ready(folder,c):stages.save("generated")
@@ -257,6 +274,7 @@ def process(job):
     staged=folder/("render."+ext)
     auto.event(destination=str(dest),percent=45,message="Đang xuất video")
     export_timeline(p,staged,ExportOptions(prefer_gpu=c.get("gpu",True),crf=c.get("crf",21),
+                    normalize_output=bool(c.get("output_normalize",False)),target_lufs=float(c.get("output_lufs",-16)),
                     rate_control="bitrate" if c.get("kbps") else "crf",video_kbps=c.get("kbps") or 8000,
                     short_edge=c.get("resolution") or None,codec=c.get("codec",""),speed_preset=c.get("exportSpeed","balanced"),
                     brightness=c.get("brightness",0),contrast=c.get("contrast",1),saturation=c.get("saturation",1)),

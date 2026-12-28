@@ -33,6 +33,21 @@ class FastProjectTest(unittest.TestCase):
         self.w.load(self.p)
         self.w.add([str(path/f"{i}.mp4") for i in range(3)])
 
+    def test_names_dialog_per_film(self):
+        from PySide6.QtWidgets import QDialog,QPlainTextEdit
+        w=self.w
+        w.all.setChecked(True)
+        def confirm(d):
+            d.findChild(QPlainTextEdit).setPlainText("张明|章明 => Trương Minh")
+            return 1
+        with patch.object(QDialog,"exec",confirm):
+            w.edit_film_names()
+        for i,row in enumerate(w.records):
+            self.assertEqual("terms" in row["options"],i==w.index)
+        self.assertNotIn("terms",w.new_options)
+        w.apply({"rate":130})
+        self.assertIn("terms",w.record()["options"])
+
     def test_empty_controls_and_queue(self):
         w=self.w
         self.assertTrue(w.run.isEnabled())
@@ -183,6 +198,15 @@ class FastProjectTest(unittest.TestCase):
         write_cues(path,[(0,15000,first),(90000,110000,first)])
         with self.assertRaises(ValueError):check_review(folder,True)
 
+    def test_summary_soft_limit(self):
+        from timeline_review import write_review,ReviewOptions
+        opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
+        text=" ".join(["giọng"]*120)
+        with patch("timeline_review._global_pace",return_value=.0042),patch(
+                "timeline_review.configured_narration",return_value=text) as writer:
+            self.assertEqual(write_review([(0,"x")],opts,400,windows=[(0,25000,0,1)]),text)
+            self.assertEqual(writer.call_count,1)
+
     def test_summary_window_rewrites_over_budget(self):
         from timeline_review import write_review,ReviewOptions
         opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
@@ -190,6 +214,7 @@ class FastProjectTest(unittest.TestCase):
         lines=[(i*1000,str(i)) for i in range(12)]
         with patch("timeline_review.configured_narration",side_effect=[good*80,good]) as writer:
             result=write_review(lines,opts,400,windows=[(0,120000,0,12)])
+            self.assertLess(writer.call_args_list[1].args[2],writer.call_args_list[0].args[2])
         self.assertEqual(result,good)
         self.assertEqual(writer.call_count,2)
 
@@ -218,7 +243,40 @@ class FastProjectTest(unittest.TestCase):
         self.assertEqual(len(plan),9)
         self.assertEqual(plan[-1],(1004258,1129790,8,9))
         self.assertEqual(narration_windows([(0,"a"),(260000,"b")],390000),
-                         [(0,130000,0,1),(260000,390000,1,2)])
+                         [(0,65000,0,1),(260000,325000,1,2)])
+
+    def test_summary_joins_measured_audio(self):
+        import wave
+        from timeline_review import render_review_passages
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            def take(speech,out,tempo,pcm):
+                with wave.open(str(out),"wb") as f:
+                    f.setparams((1,2,24000,0,"NONE",""))
+                    f.writeframes(b"\x01\x00"*24000)
+            opts=SimpleNamespace(review_mode="summary",review_density=100,review_pause=105,
+                                 writer_provider="extract",voice_speed=100,configured_pacing=False)
+            script=SimpleNamespace(words="first\n\nsecond",windows=[(0,60000,0,1),(60000,120000,1,2)],span=120000)
+            with patch("review_guard.validate_script"),patch("timeline_review.render_voice"),patch(
+                    "timeline_review.probe",return_value=(0,1000)),patch("timeline_review.fit_review_take",take):
+                render_review_passages(script,opts,root,root/"test.wav")
+            self.assertEqual(script.windows,[(0,1000,0,0),(1105,2105,0,0)])
+            with wave.open(str(root/"test.wav")) as audio:
+                self.assertEqual(audio.getnframes(),2105*24)
+                audio.setpos(24000)
+                self.assertEqual(audio.readframes(105*24),bytes(105*48))
+
+    def test_summary_budget_219(self):
+        from timeline_review import summary_limit,narration_windows
+        opts=SimpleNamespace(review_pause=105,review_density=100,voice_speed=100)
+        windows=[(0,100000,0,2),(100000,200000,2,4)]
+        self.assertEqual(summary_limit(windows,0,opts,.005),475)
+        opts.review_density=50
+        self.assertEqual(summary_limit(windows,1,opts,.005),238)
+        opts.voice_speed=120
+        self.assertEqual(summary_limit(windows,1,opts,.005),285)
+        self.assertEqual(len(narration_windows([(i*10000,'x') for i in range(60)],600000)),6)
+        self.assertEqual(len(narration_windows([(i*10000,'x') for i in range(110)],1100000)),8)
 
     def test_detailed_review_windows(self):
         from timeline_review import narration_windows
@@ -359,6 +417,59 @@ class FastProjectTest(unittest.TestCase):
             self.assertTrue(clip.watermark.background)
             self.assertEqual(clip.text_effects["background_padding"],21)
 
+    def test_timeline_selection_and_seek(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import QPoint,Qt
+        w=self.w
+        t=w.strip
+        w.seek.setMaximum(120000)
+        w.options.update(start=10,end=110,speed=2)
+        t.reload()
+        t.resize(1106,t.height())
+        self.assertEqual(t.height(),174)
+        self.assertFalse(w.delete_layer.isEnabled())
+        with patch.object(w,"seek_to") as seek:
+            QTest.mouseClick(t,Qt.LeftButton,Qt.NoModifier,QPoint(594,110))
+            seek.assert_called_with(60000)
+            self.assertEqual(t.selected,{"video"})
+            self.assertEqual(w.volume_layer.currentIndex(),1)
+            self.assertTrue(w.delete_layer.isEnabled())
+            QTest.mouseClick(t,Qt.LeftButton,Qt.ShiftModifier,QPoint(594,73))
+            self.assertEqual(t.selected,{"sub","video"})
+            QTest.mouseClick(t,Qt.LeftButton,Qt.ControlModifier,QPoint(594,110))
+            self.assertEqual(t.selected,{"sub"})
+            QTest.mouseClick(t,Qt.LeftButton,Qt.NoModifier,QPoint(594,147))
+            self.assertFalse(t.selected)
+            self.assertFalse(w.delete_layer.isEnabled())
+            QTest.keyClick(t,Qt.Key_A,Qt.ControlModifier)
+            self.assertEqual(t.selected,{"sub","video","placeholder"})
+            QTest.mouseClick(t,Qt.LeftButton,Qt.NoModifier,QPoint(594,9))
+            self.assertFalse(t.selected)
+        self.assertFalse(t.grab().isNull())
+
+    def test_timeline_voice_bounds_and_undo(self):
+        from PySide6.QtCore import QPointF
+        w=self.w
+        w.seek.setMaximum(100000)
+        t=w.strip
+        t.reload()
+        t.resize(1106,t.height())
+        t.voice_ms=40000
+        t.enabled_rows.add("voice")
+        self.assertEqual(t.bar_width("voice"),400)
+        self.assertEqual(t.hit_row(QPointF(490,146)),"voice")
+        self.assertIsNone(t.hit_row(QPointF(510,146)))
+        t.choose("voice")
+        self.assertEqual(w.volume_layer.currentIndex(),2)
+        self.assertFalse(t.grab().isNull())
+        t.choose("video")
+        w.delete_layer.click()
+        self.assertNotIn("video",t.enabled_rows)
+        w.restore(False)
+        self.assertIn("video",t.enabled_rows)
+        w.restore(True)
+        self.assertNotIn("video",t.enabled_rows)
+
     def test_multi_delete_preserves_queue(self):
         w=self.w
         w.all.setChecked(False)
@@ -405,6 +516,231 @@ class FastProjectTest(unittest.TestCase):
         for invalid in (rows+[new_title("title")],[rows[0],rows[0]]):
             with self.assertRaises(ValueError):
                 validate_titles(dict(projectTexts=invalid))
+
+    def test_chinese_dialogue(self):
+        from subtitle_tracks import connected_dialogue
+        rows=[(0,1000,"你好"),(1550,2400,"朋友！"),(2500,3100,"今天"),
+              (5100,6500,"明天"),(6500,8000,"甲：等一下"),(8000,21000,"没问题")]
+        self.assertEqual(connected_dialogue(rows),[(0,2400,"你好 朋友！"),*rows[2:]])
+
+    def test_retry_short_scene_keeps_valid_narration(self):
+        import timeline_review as review
+        opts=review.ReviewOptions("subtitle","zh","","","BV074_streaming","vi-VN",
+                                  "capcut",False,self.p.parent,writer_mode="online")
+        lines=[(i*10000,"một dòng nguồn") for i in range(10)]
+        valid=" ".join(f"Anh đến nhà thứ {i}." for i in range(44))
+        with patch.object(review,"_global_pace",return_value=None), patch.object(
+                review,"configured_narration",side_effect=[valid,"Sai chữ 中","quá ngắn","quá ngắn"]):
+            self.assertEqual(review.write_review(lines,opts,425,windows=[(0,100000,0,10)]),valid)
+        with patch.object(review,"configured_narration",return_value=valid+" 中"):
+            with self.assertRaises(ValueError):
+                review.write_review(lines,opts,425,windows=[(0,100000,0,10)])
+
+    def test_review_timeline_lengths(self):
+        import wave
+        folder=self.p.parent
+        (folder/".review-timing.json").write_text("[[0,500,0,0],[605,1000,0,0]]")
+        (folder/"Review-phim.srt").write_text("1\\n00:00:00,000 --> 00:00:00,500\\nHello\\n")
+        with wave.open(str(folder/"Review-phim.wav"),"wb") as dst:
+            dst.setparams((1,2,24000,0,"NONE",""))
+            dst.writeframes(bytes(48000))
+        self.w.options["mode"]="review"
+        self.w.record()["project"]=str(folder/"test")
+        self.w.strip.reload()
+        self.assertEqual(self.w.strip.cue_count,2)
+        self.assertEqual(self.w.strip.voice_ms,1000)
+        self.assertEqual(self.w.strip.rows[:4],["placeholder","sub","video","voice"])
+
+    def test_partial_translation_resume(self):
+        from auto_worker import translate_checked
+        from fast_artifacts import Stages
+        source=[(0,1000,"第一"),(1100,2000,"第二")]
+        calls=[]
+        stages=Stages(dict(source=str(self.p),options=dict(mode="voiceover")),self.p.parent,lambda **_:None)
+        def translator(batch):
+            calls.append(batch)
+            return [(a,b,"Câu đầu" if t=="第一" else t) for a,b,t in batch]
+        with self.assertRaises(ValueError):translate_checked(source,translator,"vi",stages)
+        self.assertEqual([len(x) for x in calls],[2,1,1])
+        def resume(batch):
+            self.assertEqual(batch,source[1:])
+            return [(0,200,"Câu sau")]
+        self.assertEqual(translate_checked(source,resume,"vi",stages),[(0,1000,"Câu đầu"),(1100,2000,"Câu sau")])
+
+    def test_review_tracking_and_candidates(self):
+        from review_package import select_reply,web_prompt,unpack
+        prompt=web_prompt("instructions\n{}","{}",True)
+        self.assertIn("Tracking marker:",prompt)
+        text="1. KỊCH BẢN VOICE\nLời kể.\n2. CAPTION\nLời mô tả.\n3. GỢI Ý 3 TIÊU ĐỀ\n1. Một\n2. Hai\n3. Ba"
+        info=dict(echo="wrong",first="Python\nprint(1)",reply="",blocks=[text])
+        self.assertFalse(select_reply(info,"new",True))
+        info["echo"]="new"
+        self.assertEqual(unpack(select_reply(info,"new",True),"vi")[0],"Lời kể.")
+
+    def test_confirmed_cue_ranges(self):
+        from fast_names import FilmNames
+        names=FilmNames("@cue 4 6 sửa\n@cue 7 9 bù")
+        rows=[(0,1100,"trước"),(1100,1800,"sai"),(1900,2400,"sau")]
+        self.assertEqual(list(names.align(rows,2,2,3000)),[(0,1000,"trước"),(1000,2000,"sửa"),(2000,2400,"sau"),(2500,3000,"bù")])
+        with self.assertRaises(ValueError):FilmNames("@cue 1 5 x\n@cue 4 6 y")
+
+    def test_film_names(self):
+        from fast_names import FilmNames
+        names=FilmNames("张明|章明 => Trương Minh|Chương Minh\n张明月|章明月 => Minh Nguyệt\n@end 7")
+        self.assertEqual(list(names.align([(0,4000,"叫章明月"),(4000,5000,"章明")],1,2)),[(0,3000,"叫张明月")])
+        self.assertEqual(names.target("CHƯƠNG MINH! Chương MinhAn"),"Trương Minh! Chương MinhAn")
+        self.assertNotIn("章明",names.hint)
+        for bad in ("x|y\nz|y","@end nan","@end -1","a => |b"):
+            with self.assertRaises(ValueError):FilmNames(bad)
+
+    def test_gemini_assistant_labels(self):
+        from review_package import body_only
+        from review_guard import clean_web_reply,validate_part,strip_assistant_labels
+        self.assertEqual(body_only("Gemini said\n\nNội dung."),"Nội dung.")
+        self.assertEqual(clean_web_reply("Gemini đã trả lời: Mở đầu."),"Mở đầu.")
+        self.assertEqual(strip_assistant_labels("A.\n\nGemini said B."),"A.\n\nB.")
+        self.assertEqual(body_only("Anh ấy hỏi Gemini để tìm đường."),"Anh ấy hỏi Gemini để tìm đường.")
+        with self.assertRaises(ValueError):validate_part("Gemini said Người đàn ông bước tới.")
+
+    def test_gemini_list_numbering(self):
+        from review_package import unpack
+        data="1. 1.\nKỊCH BẢN VOICE\nLời kể.\n2. 2.\nCAPTION\nMô tả.\n3. 3.\nGỢI Ý 3 HOOK KHÁC\n4. 4.\nMột.\n5. 5.\nHai.\n6. 6.\nBa."
+        voice,extra=unpack(data,"vi")
+        self.assertEqual(voice,"Lời kể.")
+        self.assertEqual(extra,dict(caption="Mô tả.",hooks=["Một.","Hai.","Ba."]))
+
+    def test_web_reply_with_extraneous_code(self):
+        from review_package import unpack,body_only
+        mixed='Python\nprint("extra")\nJSON\n{"voice":"Lời kể.", "caption":"Mô tả", "hooks":["Một","Hai","Ba"]}'
+        self.assertEqual(unpack(mixed,"vi")[0],"Lời kể.")
+        self.assertEqual(body_only(mixed),"Lời kể.")
+        with self.assertRaises(ValueError):body_only("Python\nprint(3)")
+
+    def test_visual_and_normalization_options(self):
+        from review_guard import validate_visual
+        with self.assertRaises(ValueError):validate_visual("Trong khung hình này, một người đi tới.","visual_scenes")
+        validate_visual("Bức ảnh trong khung hình này thuộc về mẹ.","chinese_movie_story")
+        conf=dict(output_normalize=True,output_lufs=-17.5)
+        c=self.w.import_rnc(dict(kind="rinachi-fast-edit",version=1,title="test",records=[],config=conf))["options"]
+        self.assertTrue(c["output_normalize"])
+        self.assertEqual(c["output_lufs"],-17.5)
+
+    def test_song_tags_keep_offsets(self):
+        from subtitle_timing import mask_lyrics,phrases
+        s="Xin ♪hát♪ chào"
+        self.assertEqual(mask_lyrics(s),"Xin       chào")
+        self.assertEqual(mask_lyrics("Xin [hát] test").strip(),"Xin")
+        self.assertFalse(mask_lyrics("🎶 nhạc").strip())
+        words=[SimpleNamespace(word=w,start=i,end=i+.2) for i,w in enumerate(["Xin ","♪hát♪"," chào"])]
+        seg=SimpleNamespace(start=0,end=2.2,text=s,words=words)
+        self.assertEqual([(a,t) for a,b,t,_ in phrases(seg,True)],[(0,"Xin"),(2,"chào")])
+
+    def test_music_detection_preserves_voiced_speech(self):
+        from subtitle_timing import SongFilter
+        import numpy as np
+        x=np.arange(16000)/16000
+        signal=np.concatenate([np.sin(x*2*np.pi*f) for f in (220,330)]).astype('f')
+        self.assertTrue(SongFilter(signal,lambda x:np.zeros(40)).singing(0,2))
+        self.assertFalse(SongFilter(signal,lambda x:np.ones(40)).singing(0,2))
+        self.assertFalse(SongFilter(signal).singing(0,1))
+
+    def test_review_intervals_and_conclusion(self):
+        from timeline_review import narration_windows,short_take
+        w=narration_windows([(0,"a"),(11000,"b"),(19000,"c"),(30000,"d")],40000,
+                            intervals=[(0,10000),(10002,15000),(29000,40000)])
+        self.assertEqual(w,[(0,15000,0,2),(29000,40000,3,4)])
+        self.assertEqual(short_take("Mở đầu. Kết thúc.",2,True),"Kết thúc.")
+        self.assertEqual(short_take("Mở đầu. Kết thúc.",2),"Mở đầu.")
+
+    def test_tail_never_cuts_nonzero_samples(self):
+        import wave
+        from timeline_review import trim_silent_tail
+        wav=self.p.with_suffix(".wav")
+        for sample,n in [(1,500),(0,400)]:
+            with wave.open(str(wav),"wb") as f:
+                f.setparams((1,2,24000,0,"NONE",""))
+                f.writeframes(b"\x01\x00"*400+bytes([sample,0])*100)
+            self.assertEqual(trim_silent_tail(wav,400),n)
+            with wave.open(str(wav)) as f:self.assertEqual(f.getnframes(),n)
+
+    def test_review_package(self):
+        from review_package import unpack,save_package,repeated_phrases
+        text="VOICE\nMột nhóm người đang đi tìm lối thoát.\nCAPTION\nMột cuộc tìm kiếm.\nHOOKS\n1. Ai ở trong rừng?\n2. Họ sẽ đi đâu?\n3. Con đường nào an toàn?"
+        voice,extra=unpack(text,"vi")
+        self.assertNotIn("HOOKS",voice)
+        self.assertEqual(len(extra["hooks"]),3)
+        save_package(self.p.parent/"review-script.txt",voice,extra)
+        with self.assertRaises(ValueError):unpack(text.split("3.")[0],"vi")
+        self.assertTrue(repeated_phrases(voice) & repeated_phrases("Anh đến. "+voice))
+
+    def test_credits_and_pause_boundary(self):
+        from timeline_review import clean_transcript
+        from subtitle_timing import phrases
+        self.assertEqual(clean_transcript([(0,"Phụ đề bởi Solanya."),(10,"Đừng đi!")]),[(10,"Đừng đi!")])
+        words=[SimpleNamespace(start=104,end=104.1,word="a"),SimpleNamespace(start=104.55,end=105,word="b")]
+        self.assertEqual(len(list(phrases(SimpleNamespace(words=words,text="ab")))),2)
+
+    def test_timed_fast_edit(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from subtitle_timing import captions
+        from subtitle_tracks import connected_dialogue
+        audio=np.zeros(16*16000)
+        audio[1600:]=.01
+        words=[SimpleNamespace(start=a,end=b,word=t) for a,b,t in
+               [(0,6,"A"),(6,7,"B"),(7.5,8,"C.")]]
+        model=Mock()
+        model.transcribe.return_value=([SimpleNamespace(words=words,text="ABC.")],None)
+        rows=list(captions(model,audio,"zh",recheck_missing=False)[0])
+        self.assertEqual(model.transcribe.call_count,1)
+        self.assertEqual([r.continues for r in rows],[True,False,False])
+        self.assertAlmostEqual(rows[0].start,.09)
+        cues=[(0,6000,"A"),(6010,13000,"B")]
+        self.assertEqual(connected_dialogue(cues),cues)
+        self.assertEqual(connected_dialogue(cues,{0}),[(0,13000,"A B")])
+
+    def test_speech_onset(self):
+        from subtitle_timing import speech_onset
+        detect=lambda *args,**kw:[dict(start=32000,end=48000)]
+        self.assertEqual(speech_onset([],10,13,"Go",detect),12)
+        self.assertEqual(speech_onset([],10,13,"Already speaking",detect),10)
+        self.assertEqual(speech_onset([],10,13,"Go",lambda *args,**kw:[]),10)
+
+    def test_repeated_transcript(self):
+        from subtitle_timing import check_repetitions
+        rows=[SimpleNamespace(start=i,end=i+1,text="快") for i in range(5)]
+        def detect(*args,**kwargs):
+            return [{"start":0,"end":16000},{"start":64000,"end":80000}]
+        self.assertEqual(list(check_repetitions(rows,[],detect)),[rows[0],rows[-1]])
+        self.assertEqual(list(check_repetitions(rows[:3],[],detect)),rows[:3])
+
+    def test_fit_spoken_line(self):
+        import wave
+        from speech_master import dialogue_filter
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"input.wav"
+            with wave.open(str(p),"wb") as dst:
+                dst.setparams((1,2,24000,0,"NONE",""))
+                dst.writeframes(bytes(4800)+b"xx"*24000)
+            chain=dialogue_filter(p,2000,1)
+            self.assertIn("start_sample=2160",chain)
+            self.assertIn("end_sample=24240",chain)
+            self.assertNotIn("atempo",chain)
+            self.assertIn("end_sample=9600",dialogue_filter(p,400,1))
+
+    def test_capcut_qps(self):
+        import asyncio
+        import capcut_stream
+        from unittest.mock import AsyncMock, Mock
+        client=Mock()
+        client.synth_text.side_effect=[RuntimeError("ExceededQPSQuota"),RuntimeError("bad voice")]
+        module=SimpleNamespace(Synthesizer=lambda **kw:client,SynthOptions=dict)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules,capcut_tts=module), \
+                patch.object(capcut_stream,"direct_voices",return_value=[{"id":"BV074_streaming"}]), \
+                patch.object(asyncio,"sleep",new_callable=AsyncMock) as sleep:
+            with self.assertRaisesRegex(RuntimeError,"bad voice"):
+                asyncio.run(capcut_stream.synthesize("", "BV074_streaming","Xin chào",Path(temp)/"test.wav"))
+            sleep.assert_awaited_once_with(15)
 
     def test_virtual_frame_plan(self):
         from fast_canvas import frame_plan

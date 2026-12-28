@@ -56,7 +56,16 @@ def cli(args):
                 source=Path(row["source"]).resolve(strict=True)
                 opts=DEFAULT|row["options"]
                 if opts["mode"] not in MODES:raise ValueError("Invalid mode")
-                ui.records.append(dict(source=str(source),options=opts,checked=True))
+                record=dict(source=str(source),options=opts,checked=True)
+                if row.get("resume"):
+                    checkpoint=Path(row["resume"]).resolve(strict=True)
+                    if checkpoint.name!="fast-ai.json" or checkpoint.stat().st_size>2**20:
+                        raise ValueError("Invalid Fast Edit checkpoint")
+                    artifact=json.loads(checkpoint.read_text("utf8"))
+                    if Path(artifact["directory"]).resolve()!=checkpoint.parent:
+                        raise ValueError("Invalid Fast Edit checkpoint directory")
+                    record["artifact"]=artifact
+                ui.records.append(record)
             ui.refresh(0)
             QTimer.singleShot(0,ui.start_stop)
             code=app.exec()
