@@ -47,8 +47,56 @@ class MediaNode(QObject):
             self.sink.videoFrameChanged.connect(self.on_frame)
             self.player.setVideoSink(self.sink)
         self.player.mediaStatusChanged.connect(self.on_status)
-        self.player.errorOccurred.connect(lambda _, message: self.error.emit(message))
-        self.player.setSource(QUrl.fromLocalFile(clip.path))
+        self.proxy_offset = 0
+        self.proxy = None
+        self.proxy_attempted = False
+        self.proxy_timer = QTimer(self,interval=200)
+        self.proxy_timer.timeout.connect(self.finish_proxy)
+        self.player.errorOccurred.connect(self.playback_error)
+        if clip.kind=="video":
+            from preview_proxy import cached
+            try:
+                path = cached(clip)
+                if path.is_file():
+                    self.proxy = path
+                    self.proxy_offset = clip.trim
+            except OSError:
+                pass
+        self.player.setSource(QUrl.fromLocalFile(str(self.proxy or clip.path)))
+
+    def playback_error(self, code, message):
+        if self.clip.kind=="video" and not self.proxy_attempted and not self.proxy:
+            self.request_proxy()
+        else:
+            self.error.emit(message)
+
+    def request_proxy(self):
+        if self.proxy or self.proxy_timer.isActive() or self.clip.kind!="video":
+            return
+        from preview_proxy import build
+        from threading import Event
+        self.proxy_attempted = True
+        self.proxy_stop = Event()
+        self.proxy_job = self.parent().audio_cache.executor.submit(build,deepcopy(self.clip),self.proxy_stop)
+        self.proxy_timer.start()
+        self.error.emit("Đang tạo bản xem trước nhẹ…")
+
+    def finish_proxy(self):
+        if not self.proxy_job.done():
+            return
+        self.proxy_timer.stop()
+        try:
+            from preview_proxy import cached
+            path = self.proxy_job.result()
+            if not path or cached(self.clip)!=path:
+                return
+            self.loaded = False
+            self.proxy_offset = self.clip.trim
+            self.proxy = path
+            self.player.setSource(QUrl.fromLocalFile(str(path)))
+            self.error.emit("Đã tạo bản xem trước nhẹ. Xuất video vẫn dùng tệp gốc.")
+        except Exception as exc:
+            self.error.emit(str(exc))
 
     def on_status(self, status):
         if status == QMediaPlayer.MediaStatus.LoadedMedia:
@@ -87,7 +135,7 @@ class MediaNode(QObject):
             return
         if not self.playing and self.preroll.isActive():
             stamp = frame.startTime() // 1000
-            if stamp >= 0 and abs(stamp - self.target) > 170:
+            if stamp >= 0 and abs(stamp + self.proxy_offset - self.target) > 170:
                 return
         image = frame.toImage()
         if image.isNull():
@@ -102,7 +150,7 @@ class MediaNode(QObject):
     def refresh_filter(self):
         if self.raw is not None:
             self.effect = deepcopy(self.clip.visual_signature)
-            self.image = apply_filter(self.clip, self.raw, not (self.clip.cover and self.clip.cover.track_id))
+            self.image = apply_filter(self.clip, self.raw, not (self.clip.cover and (self.clip.cover.track_id or self.clip.cover.source_spans)))
 
     def update_sound(self, seek):
         signature = (self.clip.trim, self.clip.duration, self.clip.speed, self.clip.audio_effects, self.clip.audio_tuning)
@@ -178,9 +226,9 @@ class MediaNode(QObject):
             self.player.setPlaybackRate(self.clip.speed)
         self.audio.setVolume(min(1, gain))
         self.audio.setMuted(not playing or gain == 0 or self.clip.processed_audio)
-        if seek or (playing and abs(self.player.position() - target) > 240 and monotonic() - self.last_seek > .4):
+        if seek or (playing and abs(self.player.position() + self.proxy_offset - target) > 240 and monotonic() - self.last_seek > .4):
             self.last_seek = monotonic()
-            self.player.setPosition(target)
+            self.player.setPosition(max(0,target-self.proxy_offset))
             if not playing and self.clip.kind == "video":
                 self.preroll.start()
                 self.player.play()
@@ -194,6 +242,9 @@ class MediaNode(QObject):
             self.refresh_filter()
 
     def stop(self):
+        self.proxy_timer.stop()
+        if hasattr(self,"proxy_stop"):
+            self.proxy_stop.set()
         self.player.blockSignals(True)
         if self.clip.kind == "video":
             self.sink.blockSignals(True)
@@ -232,7 +283,7 @@ class TimelinePreview(QObject):
 
     def draw(self):
         self.draw_pending = False
-        self.image_changed.emit(compose(self.project, self.position, self.frame_at, self.size))
+        self.image_changed.emit(compose(self.project, self.position, self.frame_at, self.size, preview=True))
 
     def schedule_draw(self):
         if not self.draw_pending:
@@ -251,7 +302,7 @@ class TimelinePreview(QObject):
                 record = deepcopy(clip.visual_signature), apply_filter(clip, picture)
                 self.stills[clip.id] = record
             return record[1]
-        cover_active = clip.cover is None or clip.cover.active_at(self.project, self.position)
+        cover_active = clip.cover is None or clip.cover.active_at(self.project, self.position, clip)
         if not self.playing and (clip.filters or self.project.color_settings != (0., 1., 1.)):
             key = clip.path, clip.source_position(local)
             if key in self.filtered_stills:
@@ -260,7 +311,7 @@ class TimelinePreview(QObject):
                 if not image.isNull():
                     return apply_filter(clip, image, cover_active)
         node = self.nodes.get(clip.id)
-        if node is not None and node.raw is not None and clip.cover and clip.cover.track_id and cover_active:
+        if node is not None and node.raw is not None and clip.cover and (clip.cover.track_id or clip.cover.source_spans) and cover_active:
             if getattr(node, "timed_cover_key", None) != (node.raw.cacheKey(), clip.visual_signature):
                 node.timed_cover_image = apply_filter(clip, node.raw, True)
                 node.timed_cover_key = (node.raw.cacheKey(), deepcopy(clip.visual_signature))
@@ -309,6 +360,15 @@ class TimelinePreview(QObject):
             if clip.kind in ("image", "text"):
                 continue
             node = self.nodes.get(clip.id)
+            if node is not None and node.proxy:
+                from preview_proxy import cached
+                try:
+                    valid = cached(clip)==node.proxy
+                except OSError:
+                    valid = False
+                if not valid:
+                    self.nodes.pop(clip.id).stop()
+                    node = None
             if node is None:
                 node = MediaNode(clip, self)
                 node.image_changed.connect(self.schedule_draw)

@@ -11,10 +11,10 @@ from effects_engine import effect_controls
 from timeline_project import Clip, Transition
 from timeline_render import draw_transition
 from waveform_ui import PresetButton
-from visual_effects_ui import EffectArtwork
+from visual_effects_ui import EffectArtwork, ARTWORK
 
 
-ART = Path(__file__).resolve().parents[1] / "assets" / "effect-art"
+ART = ARTWORK
 
 
 def transition_art(effect):

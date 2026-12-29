@@ -350,7 +350,7 @@ class StageGraph(QWidget):
         # Source 2%, STT 20%, writing 20%, speech 27%, apply 1%, encode 29%, save 1%.
         weights=(0,0,0,1,2,99,100) if self.reused else (2,22,42,69,70,99,100)
         for i,(a,b) in enumerate(zip(self.bounds,self.bounds[1:])):
-            if self.value<b:return weights[i]+(weights[i+1]-weights[i])*round(max(0,self.value-a)*100/(b-a))/100
+            if self.value<b:return weights[i]+(weights[i+1]-weights[i])*max(0,self.value-a)/(b-a)
         return 100
 
     def paintEvent(self,event):

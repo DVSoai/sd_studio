@@ -38,8 +38,6 @@ def create(request):
     mode, provider = review_defaults() if run["Writer"] == "shared-review" else ("", "")
     context = run["Context"] or (review_profile_notes(run["Style"]) if mode else "")
     timing = review_timing()
-    if request.get("part_done") and run.get("ReviewMode") in ("detailed","summary","Review tóm tắt") and not preference("review-pause-ms"):
-        timing["review_pause"]=105
     timing["voice_speed"] = run["Speed"]
     if run.get("Density"):timing["review_density"]=max(25,min(100,int(run["Density"])))
     options = ReviewOptions("subtitle", "", run["Character"],
@@ -104,7 +102,10 @@ def create(request):
         temp=checkpoint.with_suffix(".tmp")
         temp.write_text(json.dumps(plan,ensure_ascii=False),"utf8")
         temp.replace(checkpoint)
-    if script.package:
+    package_file=generated.parent/"Kich-ban-Review.txt"
+    if package_file.is_file():
+        package_file.replace(stage/"review-script.txt")
+    elif script.package:
         from review_package import save_package
         save_package(stage/"review-script.txt",script.words,script.package)
     if steps and script.windows:
@@ -113,7 +114,8 @@ def create(request):
     if not steps:checkpoint.unlink(missing_ok=True)
     audio = stage / "Review-phim.wav"
     generated.replace(audio)
-    generated.parent.rmdir()
+    if not any(generated.parent.iterdir()):
+        generated.parent.rmdir()
     voice_track = project.add_track()
     voice_track.name = "Lời dẫn review"
     narration = project.import_clip(audio, voice_track, start)

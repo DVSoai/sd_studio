@@ -366,6 +366,9 @@ class Editor(QWidget, TimelineActions):
         self.redo_button = self.button(header, "Làm lại", self.redo, "redo", True)
         self.button(header, "Lưu", self.save, "save")
         self.button(header, "Help", self.show_help, "help")
+        self.voice_stop = Event()
+        self.stop_speech = self.button(header, "Dừng tạo giọng", self.cancel_speech)
+        self.stop_speech.hide()
         self.export_button = self.button(header, "Xuất video", self.export, "export")
         self.export_button.setObjectName("primary")
         layout.addLayout(header)
@@ -411,12 +414,17 @@ class Editor(QWidget, TimelineActions):
         self.button(stage_header, "Che Sub", self.edit_subtitle_cover, "mask-sub").setObjectName("stageTool")
         stage_layout.addLayout(stage_header)
         self.picture = PreviewLabel(self)
+        self.picture.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.picture.customContextMenuRequested.connect(self.preview_context)
         self.picture.text_double_clicked.connect(self.begin_inline_title)
         stage_layout.addWidget(self.picture, 1)
         self.preview_scrub = SeekSlider(Qt.Orientation.Horizontal)
         self.preview_scrub.setFixedHeight(14)
         self.preview_scrub.setAccessibleName("Vị trí phát")
-        self.preview_scrub.valueChanged.connect(self.seek)
+        self.scrub_timer = QTimer(self, interval=35, singleShot=True)
+        self.scrub_timer.timeout.connect(lambda: self.seek(self.preview_scrub.value()))
+        self.preview_scrub.valueChanged.connect(self.scrub_request)
+        self.preview_scrub.sliderReleased.connect(self.scrub_finish)
         transport = QHBoxLayout()
         transport.setSpacing(4)
         self.time = QLabel()
@@ -469,7 +477,8 @@ class Editor(QWidget, TimelineActions):
         self.button(playback, "Thu âm", self.record_audio, "mic", True)
         self.button(playback, "Tách âm", self.extract_audio, "audio")
         self.button(playback, "Xóa mục", self.remove_clip, "trash", True)
-        self.button(playback, "Keyframe", self.open_keyframes, "key")
+        self.key_toggle = self.button(playback, "Keyframe", self.open_keyframes, "key")
+        self.key_toggle.setCheckable(True)
         playback.addStretch()
         self.button(playback, "Lồng tiếng", self.voiceover, "voice").setObjectName("editorVoice")
         self.button(playback, "Review phim", self.review_movie, "review").setObjectName("editorReview")
@@ -486,7 +495,7 @@ class Editor(QWidget, TimelineActions):
         self.zoom.setAccessibleName("Thu phóng timeline")
         self.zoom.valueChanged.connect(self.zoom_changed)
         playback.addWidget(self.zoom)
-        self.button(playback, "Toàn bộ", self.fit_timeline, "fit")
+        self.button(playback, "Toàn bộ", self.fit_timeline, "settings")
         lower_layout.addLayout(playback)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -516,7 +525,11 @@ class Editor(QWidget, TimelineActions):
             QShortcut(QKeySequence(shortcut), self.timeline, activated=action,
                       context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.scroll.setWidget(self.timeline)
-        lower_layout.addWidget(self.scroll, 1)
+        lower_layout.addWidget(self.scroll, 2)
+        from keyframe_panel import KeyframePanel
+        self.key_panel = KeyframePanel(self)
+        lower_layout.addWidget(self.key_panel, 3)
+        self.key_panel.hide()
         split.addWidget(lower)
         split.setSizes([530, 340])
         split.setStretchFactor(0, 1)
@@ -705,17 +718,27 @@ class Editor(QWidget, TimelineActions):
             text_layout.addWidget(card)
         text_layout.addStretch()
         add_page("Văn bản", text_page)
-        transition_tabs = QTabWidget()
+        transition_page = QWidget()
+        transition_layout = QVBoxLayout(transition_page)
+        transition_layout.setContentsMargins(10,10,9,0)
+        transition_layout.setSpacing(6)
+        transition_layout.addWidget(QLabel("Chuyển cảnh", objectName="section"))
+        hint = QLabel("Hiệu ứng ở mép clip, mặc định 1,5 giây.", objectName="effectSectionHint")
+        hint.setWordWrap(True)
+        transition_layout.addWidget(hint)
+        transition_tabs = QTabWidget(objectName="visualEffectTabs")
+        transition_tabs.tabBar().setExpanding(True)
+        transition_layout.addWidget(transition_tabs,1)
         self.transition_cards = {}
         self.edge_motion_cards = {}
         ordered = sorted(EFFECT_GROUPS["transition"].values(), key=lambda effect: effect.id.startswith("wipe_"))
         transition_tabs.addTab(self.transition_library(ordered, self.transition_cards, TRANSITION_MIME,
                                                        self.open_linked_transition,
-                                                       "Kéo mẫu vào điểm nối hai clip. Mặc định 1,5 giây."), "Giữa hai cảnh")
+                                                       "Nhấp để gắn ở mép gần đầu phát, hoặc kéo thả vào đầu hay cuối clip."), "Giữa hai cảnh")
         transition_tabs.addTab(self.transition_library(EFFECT_GROUPS["object"].values(), self.edge_motion_cards,
                                                        EDGE_MOTION_MIME,
                                                        lambda key: self.edit_catalog_effect("object", key, edge=True),
-                                                       "Kéo mẫu vào đầu hoặc cuối clip."), "Vào / ra")
+                                                       "Kéo vào mép clip; thời lượng có thể chỉnh sau khi gắn."), "Vào / ra")
         subtitles = QWidget()
         column = QVBoxLayout(subtitles)
         column.addWidget(QLabel("Phụ đề", objectName="section"))
@@ -725,7 +748,8 @@ class Editor(QWidget, TimelineActions):
         self.button(column, "Tạo phụ đề tự động", self.start_subtitles, "subtitle").setObjectName("mediaImport")
         self.button(column, "Nhập tệp SRT", self.import_subtitles)
         self.button(column, "Xuất lớp chữ ra SRT", self.save_subtitles)
-        self.button(column, "Xuất lớp lồng tiếng ra MP3", self.save_voice_layer)
+        self.button(column, "Xuất lớp lồng tiếng ra MP3", self.save_voice_layer, "audio")
+        self.button(column, "Giọng đọc đã tạo", self.speech_history, "voice")
         column.addStretch()
         add_page("Phụ đề", subtitles)
         crop = QScrollArea()
@@ -790,10 +814,10 @@ class Editor(QWidget, TimelineActions):
         self.button(audio_effects, "Gỡ hiệu ứng âm thanh cuối", self.remove_last_audio_effect, "undo")
         audio_effects.addStretch()
         add_page("Âm thanh", audio_page)
-        add_page("Chuyển cảnh", transition_tabs)
+        add_page("Chuyển cảnh", transition_page)
         effects, self.visual_effect_tabs, light, texture = effect_page(
             "Hiệu ứng", "Hiệu ứng hình ảnh áp dụng suốt video hoặc ảnh.",
-            ("Ánh sáng & nét", "ÁNH SÁNG & CHI TIẾT", "Kéo vào video hoặc ảnh để làm nổi bật khung hình."),
+            ("Ánh sáng & nét", "ÁNH SÁNG & CHI TIẾT", "Kéo thả vào video hoặc ảnh để làm nổi bật khung hình."),
             ("Chất liệu", "CHẤT LIỆU HÌNH ẢNH", "Thêm sắc thái và kết cấu cho khung hình."),
         )
         self.visual_effect_cards = {}
@@ -946,6 +970,40 @@ class Editor(QWidget, TimelineActions):
             except (OSError, ValueError) as error:
                 self.status.setText(str(error))
 
+    def speech_history(self):
+        from editor_speech import speech_files
+        from datetime import datetime
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Giọng đọc đã tạo")
+        dialog.resize(640,420)
+        layout = QVBoxLayout(dialog)
+        listing = QListWidget()
+        layout.addWidget(listing)
+        for stamp,path,title in speech_files():
+            item = QListWidgetItem(f"{title} · {path.name} · {datetime.fromtimestamp(stamp/1e9):%d/%m/%Y %H:%M}")
+            item.setData(Qt.UserRole,str(path))
+            item.setToolTip(str(path))
+            listing.addItem(item)
+        bar = QHBoxLayout()
+        layout.addLayout(bar)
+        def forget():
+            if listing.currentItem():
+                speech_files(forget=[listing.currentItem().data(Qt.UserRole)])
+                listing.takeItem(listing.currentRow())
+        self.button(bar,"Bỏ khỏi danh sách",forget)
+        bar.addStretch()
+        self.button(bar,"Đóng",dialog.reject)
+        self.button(bar,"Thêm vào timeline",dialog.accept,"plus")
+        listing.itemDoubleClicked.connect(dialog.accept)
+        if listing.count():
+            listing.setCurrentRow(0)
+        if dialog.exec()==QDialog.Accepted and listing.currentItem():
+            path = Path(listing.currentItem().data(Qt.UserRole))
+            try:
+                self.add_voice_clips([(self.position,path)],"Giọng đọc")
+            except RUN_ERRORS as exc:
+                self.status.setText(str(exc))
+
     def save_voice_layer(self):
         if self.pending is not None or self.voice_job is not None or self.subtitle_job is not None:
             self.status.setText("Hãy đợi tác vụ hiện tại hoàn tất trước khi xuất MP3.")
@@ -1058,7 +1116,10 @@ class Editor(QWidget, TimelineActions):
         scroll.setWidget(page)
         rows = QVBoxLayout(page)
         rows.setContentsMargins(4, 5, 7, 5)
-        label = QLabel(hint)
+        rows.setSpacing(8)
+        title = "CHUYỂN CẢNH" if mime == TRANSITION_MIME else "CHUYỂN ĐỘNG VÀO / RA"
+        rows.addWidget(QLabel(title, objectName="effectSectionTitle"))
+        label = QLabel(hint, objectName="effectSectionHint")
         label.setWordWrap(True)
         rows.addWidget(label)
         for effect in effects:
@@ -1078,13 +1139,21 @@ class Editor(QWidget, TimelineActions):
         active = self.clip()
         selected_path = selected.data(Qt.ItemDataRole.UserRole + 2) if selected else active.path if active else ""
         selected_paths = {item.data(Qt.ItemDataRole.UserRole + 2) for item in self.library_media.selectedItems()}
-        self.library_media.blockSignals(True)
-        self.library_media.clear()
         kinds = {"audio": "AUDIO", "image": "ẢNH", "video": "VIDEO"}
         media = dict(self.project.media)
         for clip in self.project.clips:
             if clip.kind != "text" and clip.waveform is None:
                 media.setdefault(clip.path, [clip.kind, clip.duration])
+        signature = tuple((path, *details) for path, details in media.items())
+        if (getattr(self, "_media_signature", None) == signature and self.library_media.count() == len(media)
+                and (selected or not active)):
+            self.sync_media_checks()
+            return
+        for obsolete in self.media_thumbnails.keys() - media.keys():
+            del self.media_thumbnails[obsolete]
+        self._media_signature = signature
+        self.library_media.blockSignals(True)
+        self.library_media.clear()
         for path, (kind, duration) in media.items():
             name = Path(path).name
             item = QListWidgetItem(f"{kinds[kind]} · {name}\n{clock(duration).split('.')[0]}")
@@ -1656,6 +1725,8 @@ class Editor(QWidget, TimelineActions):
         self.timeline.position, self.timeline.selected, self.timeline.track = self.position, self.selected, self.track_id
         self.timeline.selected_ids = {clip.id for clip in self.selection_members()}
         self.timeline.resize_canvas()
+        if not self.key_panel.isHidden():
+            self.key_panel.refresh()
         self.sync_transport()
         self.refresh_project_colors()
         size = (self.project.width, self.project.height)
@@ -1871,7 +1942,7 @@ class Editor(QWidget, TimelineActions):
             return
         self.pause()
         local = self.position - clip.start
-        if clip.keys.get(key) and not 0 <= local <= clip.duration:
+        if (clip.keys.get(key) or self.recording_keys()) and not 0 <= local <= clip.duration:
             self.refresh_property()
             self.status.setText("Đặt đầu phát trong clip để chỉnh giá trị keyframe.")
             return
@@ -1880,8 +1951,8 @@ class Editor(QWidget, TimelineActions):
         self.changed()
 
     def set_clip_property(self, clip, key, local, value):
-        if clip.keys.get(key):
-            previous = next((p for p in clip.keys[key] if round(p["time"] * 1000) == local), {})
+        if clip.keys.get(key) or (self.recording_keys() and 0 <= local <= clip.duration):
+            previous = next((p for p in clip.keys.get(key, []) if round(p["time"] * 1000) == local), {})
             clip.set_key(key, local, value, previous.get("easing", "linear"))
         else:
             clip.base[key] = value
@@ -2006,7 +2077,7 @@ class Editor(QWidget, TimelineActions):
             image = source_video_frame(clip.path, clip.source_position(local), full=True)
             if image.isNull():
                 raise ValueError("Không đọc được khung video.")
-            return apply_filter(clip, image, not clip.cover or clip.cover.active_at(self.project, position))
+            return apply_filter(clip, image, not clip.cover or clip.cover.active_at(self.project, position, clip))
 
         try:
             image = compose(self.project, position, frame_at)
@@ -2044,6 +2115,8 @@ class Editor(QWidget, TimelineActions):
         anchor = self.timeline.time_at(x + bar.value())
         self.timeline.zoom = value
         self.timeline.resize_canvas()
+        if not self.key_panel.isHidden():
+            self.key_panel.refresh()
         bar.setValue(round(self.timeline.x_at(anchor) - x))
 
     def fit_timeline(self):
@@ -2060,14 +2133,28 @@ class Editor(QWidget, TimelineActions):
             self.inspector_toggle.setText("Hiện Chi tiết" if visible else "Ẩn Chi tiết")
 
     def open_keyframes(self):
-        if self.clip() is None:
+        opening = self.key_panel.isHidden()
+        if opening and self.clip() is None:
+            self.key_toggle.setChecked(False)
             self.status.setText("Chọn clip trên timeline để đặt keyframe.")
             return
-        self.inspector.show()
-        if self.host is None:
-            self.inspector_toggle.setText("Ẩn Chi tiết")
-        self.inspector_tabs.setCurrentIndex(0)
-        self.property.setFocus()
+        if opening:
+            self.normal_sizes = self.workspace_split.sizes()
+            size = sum(self.normal_sizes)
+            height = min(350, round(size*.48))
+            self.workspace_split.setSizes([size-height, height])
+        else:
+            self.workspace_split.setSizes(self.normal_sizes)
+        self.key_toggle.setChecked(opening)
+        self.key_panel.setVisible(opening)
+        if opening:
+            self.inspector.show()
+            self.inspector_tabs.setCurrentIndex(0)
+            self.key_panel.refresh()
+            self.key_panel.lanes.setFocus()
+
+    def recording_keys(self):
+        return not self.key_panel.isHidden() and self.key_panel.auto.isChecked()
 
     def update_preview_size(self):
         factor = min(1., 960 / max(self.project.width, self.project.height))
@@ -3039,11 +3126,15 @@ class Editor(QWidget, TimelineActions):
         clips, options = dialog.job()
         self.status.setText("Đang chuẩn bị lồng tiếng…")
         self.export_button.setEnabled(False)
+        self.voice_stop.clear()
+        self.stop_speech.setEnabled(True)
+        self.stop_speech.show()
         self.voice_job = self.executor.submit(
             create_dubbing, deepcopy(clips), options, dialog.manual.toPlainText().strip(), self.position,
             dialog.rate.value() if dialog.rate.isEnabled() else 0,
             dialog.original_captions.isChecked(), dialog.dubbed_captions.isChecked(),
-            dialog.cover_original.isChecked(), self.review_progress.emit)
+            dialog.cover_original.isChecked(), self.speech_progress,
+            deepcopy([c for c in self.project.clips if c.kind == "video" and not c.cover]), self.voice_stop)
         self.voice_layer_name = "Lồng tiếng"
         self.poll_voice.start()
 
@@ -3064,16 +3155,34 @@ class Editor(QWidget, TimelineActions):
         self.status.setText("Đang chuẩn bị Review phim…")
         self.export_button.setEnabled(False)
         self.voice_layer_name = "Review phim"
+        self.voice_stop.clear()
+        self.stop_speech.setEnabled(True)
+        self.stop_speech.show()
         self.voice_job = self.executor.submit(create_review, deepcopy(clips), options, self.project.duration,
-                                              self.review_progress.emit)
+                                              self.speech_progress, self.voice_stop)
         self.poll_voice.start()
 
+    def speech_progress(self, message):
+        if self.voice_stop.is_set():
+            raise RuntimeError("Đã dừng tạo giọng.")
+        self.review_progress.emit(message)
+
+    def cancel_speech(self):
+        if self.voice_job is not None:
+            self.voice_stop.set()
+            self.stop_speech.setEnabled(False)
+            self.voice_job.cancel()
+            self.status.setText("Đang dừng sau tác vụ hiện tại…")
+
     def finish_voiceover(self):
-        if not self.voice_job.done():
+        if self.voice_job is None or not self.voice_job.done():
             return
         job, self.voice_job = self.voice_job, None
         self.poll_voice.stop()
+        self.stop_speech.hide()
         try:
+            if self.voice_stop.is_set():
+                raise RuntimeError("Đã dừng tạo giọng.")
             rows = job.result()
             if isinstance(rows, DubbingResult):
                 self.add_dubbing_result(rows)
@@ -3082,8 +3191,9 @@ class Editor(QWidget, TimelineActions):
             if isinstance(rows, ReviewScript):
                 dialog = CapCutWebDialog(self, rows.words)
                 if dialog.exec() == QDialog.DialogCode.Accepted:
+                    self.stop_speech.show()
                     self.voice_job = self.executor.submit(finish_review, rows, self.review_options,
-                                                          self.review_progress.emit, dialog.path)
+                                                          self.speech_progress, dialog.path)
                     self.poll_voice.start()
                     return
                 self.review_options = None
@@ -3094,7 +3204,7 @@ class Editor(QWidget, TimelineActions):
             if self.voice_layer_name == "Review phim":
                 self.seek(rows[0][0])
                 self.status.setText(f"Đã thêm Review phim vào timeline. Kết quả lưu tại {rows[0][1].parent}")
-        except RUN_ERRORS as error:
+        except Exception as error:
             self.status.setText(str(error))
         self.review_options = None
         self.export_button.setEnabled(bool(self.project.clips) and self.pending is None)
@@ -3108,10 +3218,8 @@ class Editor(QWidget, TimelineActions):
         videos = [clip for clip in self.project.clips if clip.kind == "video"]
         locked = any(self.project.find_track(clip.track).locked for clip in videos)
         if result.cover and videos and not locked:
-            cover = self.project.subtitle_cover or next((clip.cover for clip in videos if clip.cover), None)
-            self.project.subtitle_cover = cover or SubtitleCover()
             for clip in videos:
-                clip.cover = self.project.subtitle_cover
+                clip.cover = clip.cover or self.project.subtitle_cover or (result.covers or {}).get(clip.id)
         self.select_clip(voice.id)
         self.seek(voice.start)
         self.changed()
@@ -3139,6 +3247,9 @@ class Editor(QWidget, TimelineActions):
             self.project.clips.append(clip)
         self.select_clip(clip.id)
         self.changed()
+        if label in ("Lồng tiếng","Review phim"):
+            from editor_speech import speech_files
+            speech_files([path for _,path,_ in prepared],self.project.name)
         self.status.setText(f"Đã thêm {len(prepared)} clip âm thanh vào timeline.")
 
     def drop_edge_motion(self, key, clip_id, edge):
@@ -3150,13 +3261,13 @@ class Editor(QWidget, TimelineActions):
         clip = next((item for item in self.project.clips if item.id == incoming_id), None)
         edge = self.project.transition_into(clip) if clip else None
         if edge:
-            self.open_linked_transition(edge.effect, incoming_id)
+            self.open_linked_transition(edge.effect, incoming_id, editing=True)
 
     def remove_linked_transition(self, incoming_id):
         self.select_clip(incoming_id)
         self.remove_transition()
 
-    def open_linked_transition(self, effect, incoming_id=None):
+    def open_linked_transition(self, effect, incoming_id=None, *, editing=False):
         definition = EFFECT_GROUPS["transition"].get(effect)
         if definition is None:
             return
@@ -3169,7 +3280,8 @@ class Editor(QWidget, TimelineActions):
                 choices = [right for left, right in zip(track, track[1:])
                            if selected.id in (left.id, right.id) and left.kind != "audio" and right.kind != "audio"
                            and (project.transition_into(right) or 0 <= right.start - left.end <= 1000)]
-                incoming = min(choices, key=lambda clip: abs(clip.start - self.position), default=None)
+                entering = abs(self.position-selected.start) <= abs(self.position-selected.end)
+                incoming = next((right for right in choices if (right is selected) == entering),None)
         outgoing = project.previous_clip(incoming) if incoming else None
         if (not incoming or not outgoing or project.find_track(incoming.track).locked
                 or incoming.kind == "audio" or outgoing.kind == "audio"):
@@ -3183,6 +3295,20 @@ class Editor(QWidget, TimelineActions):
             return
         self.pause()
         duration = min(maximum, current.duration if current else 1500)
+        if not editing and not legacy:
+            from effects_engine import default_effect_params
+            self.snapshot()
+            try:
+                project.set_centered_transition(incoming, effect, min(maximum,1500),
+                                                default_effect_params(effect,"transition"))
+            except ValueError as error:
+                self.undo_history.pop()
+                self.status.setText(str(error))
+                return
+            self.select_clip(incoming.id)
+            self.changed(seek=True)
+            self.seek(sum(project.transition_into(incoming).bounds(incoming))//2)
+            return
         dialog = TransitionDialog(self, definition, duration, maximum,
                                   current.params if current and current.effect == effect else {})
 
@@ -3257,6 +3383,28 @@ class Editor(QWidget, TimelineActions):
         self.changed(seek=True)
         self.seek(clip.start + duration // 2)
 
+    def preview_context(self, pos):
+        nodes = [node for node in self.preview.nodes.values() if node.clip.kind=="video"]
+        if not nodes:
+            return
+        node = next((n for n in nodes if n.clip.id==self.selected),nodes[-1])
+        menu = QMenu(self)
+        action = menu.addAction(editor_icon("video"),"Tạo bản xem trước nhẹ")
+        action.setEnabled(not node.proxy and not node.proxy_timer.isActive())
+        if menu.exec(self.picture.mapToGlobal(pos))==action:
+            node.request_proxy()
+
+    def scrub_request(self, value):
+        if self.preview_scrub.isSliderDown():
+            if not self.scrub_timer.isActive():
+                self.scrub_timer.start()
+        else:
+            self.seek(value)
+
+    def scrub_finish(self):
+        self.scrub_timer.stop()
+        self.seek(self.preview_scrub.value())
+
     def seek(self, position):
         self.position = max(0, min(position, self.project.duration))
         if self.playing:
@@ -3266,6 +3414,7 @@ class Editor(QWidget, TimelineActions):
 
     def show_position(self, seek=False):
         self.timeline.position = self.position
+        self.key_panel.lanes.update()
         self.timeline.update()
         self.sync_transport()
         self.preview.render_at(self.position, self.playing, seek)
@@ -3556,8 +3705,8 @@ QScrollBar::add-page, QScrollBar::sub-page, QAbstractScrollArea::corner { backgr
 QAbstractItemView { outline: 0; }
 QListWidget::item:focus { border: 1px solid #526587; }
 QSlider::groove:horizontal { height: 4px; background: #343e50; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #a7b2d1; border-radius: 2px; }
-QSlider::handle:horizontal { width: 11px; margin: -4px 0; background: #dedaf3; border-radius: 5px; }
+QSlider::sub-page:horizontal { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #7165ff,stop:1 #47bfff); border-radius: 2px; }
+QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: #f0f7ff; border: 2px solid #736bff; border-radius: 7px; }
 """
 
 

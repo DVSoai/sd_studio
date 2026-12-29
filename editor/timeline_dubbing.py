@@ -18,6 +18,7 @@ class DubbingResult:
     originals: list
     translations: list
     cover: bool
+    covers: dict | None = None
 
 
 def translate_dialogue(cues, options, work, progress):
@@ -96,7 +97,7 @@ def fast_speech_room(start, end, next_start, timeline_end, gap):
     return max(1, min(boundary, end + max(0, allowance)) - start)
 
 
-def create_dubbing(clips, options, manual, position, rate, keep_original, keep_dubbed, cover, progress):
+def create_dubbing(clips, options, manual, position, rate, keep_original, keep_dubbed, cover, progress, videos=(), stop=None):
     options.directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".dubbing-", dir=options.directory) as temporary:
         work = Path(temporary)
@@ -118,7 +119,11 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
             source, roles = zip(*speaker_lines(cues))
         else:
             source, roles = cues, [""] * len(cues)
-        dialogue = translate_dialogue(source, options, work, progress)
+        from editor_speech import grouped_dialogue, request
+        dialogue = request(lambda: translate_dialogue(source, options, work, progress), progress, stop)
+        original_cues = cues
+        if options.source != "manual":
+            cues,dialogue,roles = grouped_dialogue(cues,dialogue,roles,clips)
         stage = work / "result"
         stage.mkdir()
         originals, dubbed, tracks = [], [], []
@@ -165,11 +170,15 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
             tracks.append((start, target.name))
             originals.append((start, min(MAX_TIME, end or start + length), text))
             dubbed.append((start, min(MAX_TIME, start + length), translated))
+        if options.source != "manual":
+            originals = original_cues
         if keep_original:
             write_cues(stage / "Phu-de-goc.srt", originals)
         if keep_dubbed:
             write_cues(stage / "Phu-de-long-tieng.srt", dubbed)
+        from auto_subtitle_cover import detect
+        covers = detect(videos, originals, work, progress) if cover else {}
         destination = options.directory / f"Long-tieng-{uuid4().hex[:10]}"
         stage.rename(destination)
     return DubbingResult([(start, destination / name) for start, name in tracks],
-                         originals if keep_original else [], dubbed if keep_dubbed else [], cover)
+                         originals if keep_original else [], dubbed if keep_dubbed else [], cover, covers)

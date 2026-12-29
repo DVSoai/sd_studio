@@ -277,6 +277,8 @@ class Timeline(QWidget):
         if key and key not in self.thumbnails and frame is not None and not frame.isNull():
             thumb = frame.scaled(100, 54, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                  Qt.TransformationMode.SmoothTransformation)
+            if len(self.thumbnails) >= 512:
+                self.thumbnails.pop(next(iter(self.thumbnails)))
             self.thumbnails[key] = QPixmap.fromImage(thumb)
             self.update()
 

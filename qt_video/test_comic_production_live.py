@@ -65,7 +65,8 @@ try:
     from comic_production import SpeechDialog
     from timeline_render import clip_audio_filters
     voice=Clip(new_id(),v.project.tracks[0].id,"voice.wav","audio",1000,0)
-    assert "atempo" not in clip_audio_filters(voice,export_gain="1")
+    assert "atempo=1.000000" in clip_audio_filters(voice,export_gain="1")
+    assert "atempo" not in clip_audio_filters(voice,export_gain="1",layer_mp3=True)
     voice.speed=1.25
     assert "atempo=1.250000" in clip_audio_filters(voice,export_gain="1")
     options=ExportDialog(v,v.project,d/"sample.mp4",compact=True)

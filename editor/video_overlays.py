@@ -22,8 +22,14 @@ class SubtitleCover:
     feather: float = .35
     color: str = "#16121d"
     track_id: str = ""
+    source_spans: tuple = ()
 
     def validate(self):
+        if not isinstance(self.source_spans, (list, tuple)) or any(
+                not isinstance(pair,(list,tuple)) or len(pair)!=2 or
+                any(type(t) is not int for t in pair) or not 0 <= pair[0] < pair[1]
+                for pair in self.source_spans):
+            raise ValueError("Khoảng che phụ đề không hợp lệ.")
         if len(self.region) != 4 or not all(unit(value) for value in self.region):
             raise ValueError("Vùng che phụ đề không hợp lệ.")
         x, y, w, h = self.region
@@ -34,7 +40,10 @@ class SubtitleCover:
         ):
             raise ValueError("Thông số che phụ đề không hợp lệ.")
 
-    def active_at(self, project, position):
+    def active_at(self, project, position, clip=None):
+        if self.source_spans and clip is not None:
+            t = clip.source_position(position-clip.start)
+            return any(a <= t < b for a,b in self.source_spans)
         if not self.track_id:
             return True
         track = project.find_track(self.track_id)

@@ -7,6 +7,22 @@ from time import monotonic
 current = ContextVar("timeline_export", default=None)
 
 
+def activity(process):
+    """CPU seconds and bytes transferred by this FFmpeg child on Windows."""
+    import ctypes as ct
+    try:
+        handle = ct.c_void_p(int(process._handle))
+        kernel = ct.windll.kernel32
+        times = (ct.c_ulonglong * 4)()
+        io = (ct.c_ulonglong * 6)()
+        if (kernel.GetProcessTimes(handle, *(ct.byref(times, i*8) for i in range(4)))
+                and kernel.GetProcessIoCounters(handle, ct.byref(io))):
+            return (times[2]+times[3])/1e7, io[3], io[4]
+    except (AttributeError, OSError, TypeError):
+        pass
+    return None
+
+
 class Journal:
     def __init__(self, callback, cancel, destination, duration):
         self.callback = callback
@@ -17,6 +33,7 @@ class Journal:
         self.progress_callback = None
         self.direct = False
         self.frames = 0
+        self.floor = 15
         self.last_detail = monotonic()
         self.last_percent = 14
         self.pct = 0
@@ -38,7 +55,7 @@ class Journal:
         except ValueError:
             return
         self.frames = frame
-        pct = max(self.pct, min(95, 15 + round(seconds * 80000 / self.duration)))
+        pct = max(self.pct, min(95, self.floor + round(seconds * (95-self.floor)*1000 / self.duration)))
         self.pct = pct
         if self.progress_callback:
             self.progress_callback(pct)
@@ -54,7 +71,7 @@ class Journal:
 
     def monitor(self, process, read_stats, timeout=300):
         done = Event()
-        state = {"advance": monotonic(), "stalled": False}
+        state = {"advance": monotonic(), "stalled": False, "started": False}
 
         def read():
             batch = {}
@@ -66,13 +83,27 @@ class Journal:
                     point = tuple(batch.get(k) for k in ("frame", "out_time_us", "total_size"))
                     if point != previous:
                         state["advance"] = monotonic()
+                        if any(v and v.isdigit() and int(v)>0 for v in point[:2]):
+                            state["started"] = True
                         previous = point
                     self.stats(batch)
                     batch = {}
 
         def watch():
+            last_active = state["advance"]
+            previous = activity(process) if read_stats else None
             while not done.wait(.2) and process.poll() is None:
-                state["stalled"] = read_stats and monotonic() - state["advance"] > timeout
+                if read_stats:
+                    now = monotonic()
+                    sample = activity(process)
+                    if sample and previous and (sample[0]-previous[0]>=.02 or sample[1:]!=previous[1:]):
+                        last_active = now
+                        previous = sample
+                    limit = timeout if state["started"] else min(timeout,180)
+                    if sample and now-max(last_active,state["advance"])>min(timeout,120):
+                        state["stalled"] = "FFmpeg không có tiến độ hoặc hoạt động CPU và I/O."
+                    elif now-state["advance"] > limit:
+                        state["stalled"] = f"FFmpeg không tiến thêm trong {limit:g} giây."
                 if state["stalled"] or (self.cancel and self.cancel.is_set()):
                     process.kill()
                     return
@@ -92,5 +123,5 @@ class Journal:
             if self.cancel and self.cancel.is_set():
                 raise CancelledError("Đã hủy xuất video.")
             if state["stalled"]:
-                raise TimeoutError("FFmpeg không tiến thêm trong 300 giây.")
+                raise TimeoutError(state["stalled"])
         return finish

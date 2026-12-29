@@ -158,6 +158,7 @@ class Projects(QWidget):
         head.addWidget(label("Dự án","projectTitle"),1)
         btn = workspace.button
         head.addWidget(btn("Hướng dẫn","help",104,33,self.guide,"","#a7b9f0"))
+        head.addWidget(btn("Khóa .rnc","settings/key",106,33,self.configure_key,"","#a7b9f0"))
         head.addWidget(btn("Mở từ tệp","open",97,33,self.browse,"","#ffdb92"))
         head.addWidget(btn("Tạo dự án","add",107,37,self.create,"create","#75e7fb"))
         layout.addLayout(head)
@@ -222,13 +223,21 @@ class Projects(QWidget):
     def guide(self):
         QMessageBox.information(self,"Hướng dẫn · SD Studio",
             "Chọn Tạo dự án để chọn video nguồn và mở trình biên tập.\n\n"
-            "Dùng Mở từ tệp để mở dự án .rncclone có sẵn. Bạn có thể tìm theo tên hoặc đường dẫn, "
+            "Mở từ tệp nhận dự án SD Studio và bản JSON của Rinachi. SD Studio tự đọc .rnc "
+            "mã hóa sau khi bạn lưu khóa ở mục Khóa .rnc. Để dùng khóa khác một lần, chọn bộ lọc "
+            "Nhập bằng tệp khóa. Khóa chỉ dùng cho lần mở đó.\n\nBạn có thể tìm theo tên hoặc đường dẫn, "
             "nhấn ảnh xem trước để mở dự án hoặc dùng nút … để mở thư mục và sao chép đường dẫn.")
 
+    def configure_key(self):
+        from edit_project_key import configure
+        configure(self)
+
     def browse(self):
-        path,_ = QFileDialog.getOpenFileName(self,"Mở từ tệp","","Dự án SD Studio (*.rncclone)")
+        keyed = "Nhập bằng tệp khóa (*.rnc)"
+        path,selected = QFileDialog.getOpenFileName(self,"Mở dự án","",
+            "Dự án video (*.rncclone *.rnc *.rinachi *.json);;"+keyed)
         if path:
-            self.file_command("open",path)
+            self.file_command("open-key" if selected==keyed else "open",path)
 
     def create(self):
         path,_ = QFileDialog.getOpenFileName(self,"Tạo dự án","","Video (*.mp4 *.mkv *.mov *.avi *.webm *.rnv)")

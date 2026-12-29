@@ -32,6 +32,100 @@ class DirectExport(unittest.TestCase):
         self.project = TimelineProject("Test")
         self.clip = self.project.import_clip(src, None, 0)
 
+    def test_shifted_video_pts(self):
+        # Matroska with AAC priming starts video roughly 21 ms after the audio clock.
+        import numpy as np
+        source = self.folder / "delayed.mkv"
+        subprocess.run([self.ffmpeg, "-v", "error", "-i", self.clip.path, "-c", "copy", str(source)], check=True)
+        p = TimelineProject("Nonzero video PTS")
+        p.import_clip(source, None, 0)
+        opts = ExportOptions(fps=30, prefer_gpu=False)
+        fast = self.folder / "fast.mp4"
+        painted = self.folder / "qt.mp4"
+        messages = []
+        export_timeline(p, fast, opts, update=lambda a,b,msg: messages.append(msg))
+        self.assertTrue(any(m.startswith("FFmpeg ·") for m in messages))
+        with patch("native_layers.build",return_value=None):
+            export_timeline(p, painted, opts)
+
+        def luma(path):
+            raw = subprocess.check_output([self.ffmpeg, "-v","error","-i",str(path),"-pix_fmt","gray",
+                                            "-f","rawvideo","pipe:1"])
+            return np.frombuffer(raw, dtype=np.uint8).reshape(-1,180,320).astype(float)
+
+        expected, actual = luma(fast), luma(painted)
+        self.assertEqual(expected.shape, actual.shape)
+        # A one-frame lag is most apparent in the moving region of testsrc2.
+        difference = abs(actual-expected).mean(axis=(1,2))
+        self.assertLess(difference.mean(), 2.0)
+        self.assertLess(difference.max(), 4.0)
+
+    def test_resume_windows(self):
+        from PySide6.QtGui import QImage
+        project = self.project
+        photo = self.folder / "sample.png"
+        image = QImage(64, 64, QImage.Format_RGB32)
+        image.fill(0xff22aaaa)
+        self.assertTrue(image.save(str(photo)))
+        track = None
+        for i in range(41):
+            clip = project.import_clip(photo, track, i*80, adopt_canvas=False)
+            track = project.find_track(clip.track)
+            clip.duration = 80
+        path = self.folder / "recovered.mp4"
+        cancel = Event()
+        logs = []
+
+        def update(stage, percent, text):
+            logs.append(text)
+            if "Đã lưu đoạn 1/" in text:
+                cancel.set()
+
+        options = ExportOptions(fps=25, prefer_gpu=False)
+        for _ in range(2):
+            cancel.clear()
+            with self.assertRaises(CancelledError):
+                export_timeline(project, path, options, journal=True, update=update, cancel=cancel)
+            self.assertFalse(path.exists())
+            part = next(self.folder.glob(".sd-export-*/part-*.mkv"))
+            if not _:
+                part.write_bytes(b"broken")
+        self.assertEqual(sum("Đã lưu đoạn 1/" in msg for msg in logs), 2)
+        cancel.clear()
+        export_timeline(project, path, options, journal=True, update=update, cancel=cancel)
+        self.assertTrue(any("Khôi phục đoạn 1/" in msg for msg in logs))
+        self.assertFalse(list(self.folder.glob(".sd-export-*")))
+        report = subprocess.check_output([self.probe, "-v","error","-count_frames","-show_streams",
+                                          "-of","json",str(path)])
+        video, audio = json.loads(report)["streams"]
+        self.assertEqual(int(video["nb_read_frames"]),82)
+        self.assertEqual(audio["codec_type"],"audio")
+        self.assertLess(abs(float(video["duration"])-float(audio["duration"])),.03)
+
+    def test_source_cover_and_keys(self):
+        from auto_subtitle_cover import band, cue_spans
+        from keyframe_panel import scaled_keys
+        from video_overlays import SubtitleCover
+        clip = self.clip
+        static = [(i, (.4,.8,.6,.88), "logo") for i in range(4)]
+        self.assertIsNone(band(static))
+        region = band([(i,box,str(i)) for i,box,_ in static])
+        spans = cue_spans(clip,[(100, 300,"abc"),(400,501,"too short")])
+        self.assertEqual(spans,[(100,300)])
+        clip.cover = SubtitleCover(region, source_spans=spans)
+        clip.set_key("x", 100, .35, "linear")
+        clip.set_key("x", 800, .65, "linear")
+        path = self.folder / "sample.sd"
+        self.project.save(path)
+        loaded = TimelineProject.load(path).clips[0]
+        loaded.trim, loaded.speed, loaded.start = 100, 2, 2000
+        self.assertTrue(loaded.cover.active_at(None,2000,loaded))
+        self.assertFalse(loaded.cover.active_at(None,2100,loaded))
+        repeated = scaled_keys(clip, loaded.keys, loaded.duration, 2)
+        self.assertEqual([point["time"] for point in repeated["x"]],[.05,.4,1.05,1.4])
+        with self.assertRaises(ValueError):
+            scaled_keys(clip,{"x":[dict(time=0,value=900)]},1000)
+
     def check_export(self, options, suffix=".mp4", audio=True):
         path = self.folder / ("kết quả" + suffix)
         logs = []
@@ -51,6 +145,9 @@ class DirectExport(unittest.TestCase):
         self.assertFalse(any("dự phòng" in x for x in logs), logs)
         self.assertTrue(any("Direct 1-Pass" in x for x in logs))
         self.assertIn("[finalv]", commands[0])
+        if suffix == ".mp4":
+            self.assertIn(b"moof", path.read_bytes())
+            self.assertIn("-frag_duration", commands[0])
         self.assertEqual(audio, "[out]" in commands[0])
         self.assertFalse(list(self.folder.glob(".rinachi-*")))
         report = subprocess.check_output([self.probe, "-v", "error", "-show_streams",

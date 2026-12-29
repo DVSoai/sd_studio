@@ -26,10 +26,14 @@ def transform(body, key, nonce):
     return bytes(result)
 
 
-def project_key():
+class ProjectKeyRequired(ValueError):
+    pass
+
+
+def project_key(filename=None):
     # Only explicit owner-supplied project keys. No installation or cache lookup.
-    value = os.getenv("RINACHI_RNV_KEY_HEX", "").strip()
-    filename = os.getenv("RINACHI_RNV_KEY_FILE", "").strip()
+    value = "" if filename else os.getenv("RINACHI_RNV_KEY_HEX", "").strip()
+    filename = filename or os.getenv("RINACHI_RNV_KEY_FILE", "").strip()
     if not value and filename:
         path = Path(filename)
         if not path.is_absolute() or len(path.drive) != 2 or not path.is_file():
@@ -63,13 +67,16 @@ def encode(data):
     return header + hmac.digest(key, header + body, "sha256") + body
 
 
-def decode(data):
+def decode(data, *, key_file=None, key_loader=None):
     if data.startswith(MAGIC):
         if len(data) <= 53:
             raise ValueError(INVALID)
-        key = project_key()
+        if key_file:
+            key = project_key(key_file)
+        else:
+            key = (key_loader() if key_loader else None) or project_key()
         if len(key) != 32:
-            raise ValueError("Thiếu khóa dự án RNCX. Cấu hình RINACHI_RNV_KEY_FILE hoặc RINACHI_RNV_KEY_HEX.")
+            raise ProjectKeyRequired("Thiếu khóa dự án RNCX. Cấu hình RINACHI_RNV_KEY_FILE hoặc RINACHI_RNV_KEY_HEX.")
         nonce, tag, body = data[5:21], data[21:53], data[53:]
         if not body or not hmac.compare_digest(tag, hmac.digest(key, data[:21] + body, "sha256")):
             raise ValueError("Sai khóa định dạng hoặc tệp RNCX đã thay đổi.")

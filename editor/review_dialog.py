@@ -59,6 +59,10 @@ class ReviewDialog(QDialog):
         }
         self.tracks = project.tracks
         self.mode = "audio" if self.sources["audio"] and (not self.sources["subtitles"] or selected in self.sources["audio"]) else "subtitles"
+        self.visual_review = not dubbing and preference("review-style") in ("visual_scenes","street_food_south_asia")
+        if self.visual_review:
+            self.sources["visual"] = [c for c in project.clips if c.kind=="video"]
+            self.mode = "visual"
         if dubbing and not any(self.sources.values()):
             self.mode = "manual"
         self.choices = {}
@@ -145,6 +149,8 @@ class ReviewDialog(QDialog):
         source_modes = [("subtitles", "Layer phụ đề", "subtitle"), ("audio", "Âm thanh gốc", "audio")]
         if dubbing:
             source_modes.append(("manual", "Nhập văn bản", "text"))
+        if self.visual_review:
+            source_modes = [("visual","Đọc cảnh cục bộ · không dùng âm thanh gốc","video")]
         for mode, label, icon in source_modes:
             button = QPushButton(editor_icon(icon), label)
             button.setCheckable(True)
@@ -364,6 +370,8 @@ class ReviewDialog(QDialog):
         self.selection.setVisible(not manual)
         self.items.setVisible(not manual and self.selection.isChecked())
         self.layer_heading.setText("Âm thanh để tạo phụ đề" if mode == "audio" else "Layer phụ đề")
+        if mode == "visual":
+            self.layer_heading.setText("Layer video" if self.sources["visual"] else "Review đọc cảnh cần có video.")
         self.language.setEnabled(mode == "audio" or self.dubbing)
         self.layer.blockSignals(True)
         self.layer.clear()
@@ -526,6 +534,8 @@ class ReviewDialog(QDialog):
             "local": "Dùng nguồn cục bộ đã cài. Với M2M100, hãy chọn ngôn ngữ nguồn."
         }.get(source, "Lời thoại sẽ được gửi đến Gemini để dịch." if self.dubbing else
               "Phụ đề hoặc bản chép lời và ngữ cảnh sẽ được gửi đến Gemini để viết lời dẫn."))
+        if self.visual_review:
+            self.remote_notice.setText("Ảnh được đọc trên máy. Chỉ mô tả cảnh và ngữ cảnh được gửi đến AI viết lời dẫn.")
         self.remote_notice.setVisible(remote or source in ("online", "local"))
         self.get_models.setEnabled(bool(self.key.text().strip()) and "gemini" not in self.lookups)
         address = self.capcut_url.text().strip()

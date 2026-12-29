@@ -92,7 +92,11 @@ def title_layout(clip, local, width, height):
     bounds = metrics.boundingRect(extent, flags, clip.text)
     spacing = clip.text_effects.get("line_spacing", 1)
     lines = []
-    if spacing != 1:
+    if not clip.text_wrap:
+        lines = [(s,metrics.horizontalAdvance(s)) for s in clip.text.split("\n")]
+        bounds.setWidth(max(advance for _,advance in lines))
+        bounds.setHeight(metrics.height() + (len(lines)-1)*metrics.lineSpacing()*spacing)
+    elif spacing != 1:
         option = QTextOption()
         option.setWrapMode(QTextOption.WrapMode.WrapAnywhere)
         for paragraph in clip.text.split("\n"):
@@ -136,7 +140,7 @@ def paint_text(painter, clip, local, width, height):
     if lines:
         bounds=title_layout(clip,local,width,height)[1]
         metrics = QFontMetricsF(font)
-        line_step = metrics.lineSpacing() * clip.text_effects["line_spacing"]
+        line_step = metrics.lineSpacing() * clip.text_effects.get("line_spacing",1)
         baseline = bounds.top() + metrics.ascent()
         def draw_text(dx=0, dy=0):
             for index, (line, advance) in enumerate(lines):
@@ -214,6 +218,13 @@ def crop_rectangles(clip, source_width, source_height, width, height):
     return source, visible
 
 
+def focus_in(image, strength):
+    if image is None or image.isNull() or strength<=0:
+        return image
+    return apply_preview_image_effects(image,[dict(effect_id="gaussian_blur",
+        params={"radius":max(.1,9*strength)})],max_width=None)
+
+
 def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1, 0, 1)):
     if clip.kind == "audio":
         return
@@ -232,11 +243,26 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
         if clip.kind == "text":
             if reveal<1:
                 painter.setClipRect(QRectF(-width/2,-height/2,width*reveal,height),Qt.IntersectClip)
-            paint_text(painter, clip, local, width, height)
+            if clip.logo and clip.logo["preset"] == "Orbit" and not rotation and not clip.keys.get("scale") and 0 < scale <= 1:
+                from project_logo import orbit_image
+                src = orbit_image(clip.text,clip.font_family,clip.logo["subtitle"],clip.logo["color"])
+                w = max(1,round(width*scale))
+                h = max(1,round(src.height()*w/src.width()))
+                image = src.scaled(w,h,Qt.IgnoreAspectRatio,Qt.SmoothTransformation)
+                painter.scale(1/scale,1/scale)
+                painter.drawImage(QPointF(int(x*width-w/2)-x*width,int(y*height-h/2)-y*height),image)
+            else:
+                paint_text(painter, clip, local, width, height)
         else:
             frame = frame_at(clip, local)
             if frame is None or frame.isNull():
                 return
+            for anim in clip.motions:
+                if anim.start<=local<anim.start+anim.duration and anim.effect=="blur_in":
+                    t = (local-anim.start)/anim.duration
+                    intensity = anim.params.get("intensity",1)
+                    intensity *= t if anim.reverse else 1-t
+                    frame = focus_in(frame,min(1,intensity))
             source, visible = crop_rectangles(clip, frame.width(), frame.height(), width, height)
             if reveal<1:
                 painter.setClipRect(QRectF(visible.x(),visible.y(),visible.width()*reveal,visible.height()),Qt.IntersectClip)
@@ -274,10 +300,95 @@ def wipe_path(direction, t, width, height):
     return path
 
 
-def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height):
-    start, _ = edge.bounds(incoming)
-    progress = min(1, max(0, (position - start) / edge.duration)) ** edge.params.get("curve", 1)
-    frame = evaluate_transition(edge.effect, progress)
+def sampled_edge(edge, side, progress):
+    """Match 221's edge keyframe grid instead of easing the whole pair twice."""
+    from effects_engine import evaluate_edge_transition
+    samples = max(2, min(12, round((edge.duration // 2) * .012)))
+    t = max(0., min(1., progress)) * samples
+    lo = min(samples - 1, int(t))
+    a = evaluate_edge_transition(edge.effect, lo / samples, side, edge.params)
+    b = evaluate_edge_transition(edge.effect, (lo + 1) / samples, side, edge.params)
+    return {k: v + (b[k] - v) * (t - lo) for k, v in a.items()}
+
+
+@lru_cache(maxsize=1)
+def iris_radius():
+    import numpy as np
+    yy,xx = np.ogrid[:90,:160]
+    return np.hypot((xx-80)/80,(yy-45)/45)*.70710678
+
+
+def iris_in_frame(layer, reveal, swirl):
+    """221 export uses a fixed-canvas rotate and a separate 160x90 reveal mask."""
+    import numpy as np
+    w,h = layer.width(),layer.height()
+    image = QImage(w,h,QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.black)
+    painter = QPainter(image)
+    try:
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.translate(w/2,h/2)
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.rotate(90*swirl)
+        painter.drawImage(QPointF(-w/2,-h/2),layer)
+    finally:
+        painter.end()
+    mask = np.clip((reveal-iris_radius())*45+.5,0,1)
+    pixels = (mask*255).astype(np.uint8)
+    grey = QImage(pixels.data,160,90,160,QImage.Format_Grayscale8)
+    image.setAlphaChannel(grey.scaled(w,h,Qt.IgnoreAspectRatio,Qt.SmoothTransformation))
+    return image
+
+
+def draw_pair(painter, outgoing, incoming, edge, position, frame_at, width, height, progress):
+    from effects_engine import REVEAL_TRANSITIONS
+    for clip, side in ((outgoing, "out"), (incoming, "in")):
+        state = sampled_edge(edge, side, progress)
+        motion = tuple(state[k] for k in ("x","y","scale","rotation","opacity"))
+        if side == "in" and edge.effect in REVEAL_TRANSITIONS:
+            mode = {"slide_left":"wipe_left", "slide_right":"wipe_right", "slide_up":"wipe_up",
+                    "slide_down":"wipe_down", "vertical_push":"wipe_up"}.get(edge.effect,edge.effect)
+            layer = QImage(width,height,QImage.Format_ARGB32_Premultiplied)
+            layer.fill(Qt.transparent)
+            blend = QPainter(layer)
+            try:
+                blend.setRenderHint(QPainter.SmoothPixmapTransform)
+                draw_clip(blend,clip,position,frame_at,width,height,motion)
+            finally:
+                blend.end()
+            if mode == "iris_in":
+                layer = iris_in_frame(layer,state["reveal"],state.get("swirl",0))
+            else:
+                layer = apply_preview_image_effects(layer, [], max_width=None,
+                    reveal_mode=mode, reveal_amount=state["reveal"], swirl_amount=state.get("swirl",0))
+            painter.drawImage(0,0,layer)
+        else:
+            draw_clip(painter,clip,position,frame_at,width,height,motion)
+
+
+def transition_overlay(edge, progress, preview):
+    t = min(1.,max(0.,progress))
+    if preview:
+        curve = min(3.,max(.3,edge.params.get("curve",1.)))
+        amount = sin(pi * t**curve)**2
+    else:
+        amount = 1-abs(2*t-1)
+    white = edge.effect=="flash_white"
+    return amount*(.92 if white else 1.), "white" if white else "black"
+
+
+def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, fps=None):
+    start, finish = edge.bounds(incoming)
+    # Overlay movement uses continuous time. Alpha masks instead count frames
+    # from the incoming stream, which can start half a frame before the cut.
+    origin = start
+    if fps and edge.paired and edge.effect not in {"push_left","push_right","whip_left","whip_right"}:
+        origin = (start * fps // 1000) * 1000 / fps
+    if edge.paired:
+        return draw_pair(painter, outgoing, incoming, edge, position, frame_at, width, height,
+                         min(1.,max(0.,(position-origin)/(finish-start))))
+    progress = min(1, max(0, (position - origin) / (finish-start))) ** edge.params.get("curve", 1)
+    frame = evaluate_transition(edge.effect, progress, "linear" if edge.paired else "smooth")
     zoom = edge.params.get("zoom", 0) * sin(pi * frame.progress)
     fade = edge.params.get("fade", 1)
     out_motion = (frame.outgoing_x, frame.outgoing_y, frame.outgoing_scale + zoom,
@@ -311,7 +422,10 @@ def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width
     layer.fill(Qt.GlobalColor.black if edge.effect == "fade_black" else Qt.GlobalColor.transparent)
     blend = QPainter(layer)
     render_frame = frame_at
-    if edge.effect == "blur_dissolve":
+    if edge.effect=="blur_in":
+        def render_frame(clip,local):
+            return focus_in(frame_at(clip,local),sin(pi*frame.progress))
+    elif edge.effect == "blur_dissolve":
         def render_frame(clip, local):
             image = frame_at(clip, local)
             if image is None or image.isNull():
@@ -334,21 +448,56 @@ def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width
     painter.drawImage(0, 0, layer)
 
 
-def compose(project, position, frame_at, resolution=None):
+def past_overlap_source(project, clip, position):
+    if clip.kind != "video" or not project.imported_layers:
+        return False
+    edge = project.transition_into(clip)
+    if not edge or edge.overlap_extension is None:
+        return False
+    media = project.media.get(clip.path)
+    if not media or media[0] != "video":
+        return False
+    # FFmpeg rounds the speed-adjusted source and tpad separately.
+    frames = int(max(0, media[1] - clip.trim) * project.fps / (1000 * clip.speed) + .5)
+    frames += (edge.overlap_extension * project.fps + 500) // 1000
+    return (position - clip.start) * project.fps + 1e-6 >= frames * 1000
+
+
+def compose(project, position, frame_at, resolution=None, *, preview=False):
     width, height = resolution or (project.width, project.height)
     canvas = QImage(width, height, QImage.Format.Format_RGBA8888)
     canvas.fill(0xff000000)
     painter = QPainter(canvas)
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        overlays = []
         for track, clips, edge in project.presentation_tracks(position):
             if not track.visible:
                 continue
+            if project.imported_layers:
+                clips = [c for c in clips if not past_overlap_source(project, c, position)]
+                if not clips:
+                    continue
             if len(clips) == 2:
                 outgoing, incoming = clips
-                draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height)
+                if edge.paired and edge.effect in ("fade_black","flash_white"):
+                    left,right=edge.bounds(incoming)
+                    if not preview:
+                        # The overlay source starts at a truncated PTS. FFmpeg
+                        # rounds each fade half independently to whole frames.
+                        span=min(right,project.duration)-left
+                        half_frames=max(1,int(max(20,span/2)*project.fps/1000+.5))
+                        left=(left*project.fps//1000)*1000/project.fps
+                        right=left+2*half_frames*1000/project.fps
+                    overlays.append(transition_overlay(edge,(position-left)/max(1,right-left),preview))
+                draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, project.fps)
             else:
                 draw_clip(painter, clips[0], position, frame_at, width, height)
+        # 221 overlays the completed composite, including text on higher tracks.
+        for amount, name in ([max(overlays)] if preview and overlays else overlays):
+            color=QColor(name)
+            color.setAlphaF(amount)
+            painter.fillRect(0,0,width,height,color)
     finally:
         painter.end()
     if project.color_settings != (0., 1., 1.):
@@ -378,10 +527,10 @@ def clip_audio_filters(clip, mix_rate=48000, *, export_gain=None, layer_mp3=Fals
     effects = build_audio_filter_chain(list(clip.audio_effects), clip.duration / 1000,
                                        params=clip.audio_effects, tuning=clip.audio_tuning)
     rate = []
-    # Even at 1x, FFmpeg atempo shifts samples around speech transients.
-    # Keep PCM narration sample-aligned with its page cuts.
+    # The 221 video renderer also runs atempo on 1x narration before trimming.
+    # Standalone WAV previews and layer MP3 retain their own timing.
     pcm_voice = clip.kind == "audio" and Path(clip.path).suffix.lower() == ".wav"
-    if clip.speed != 1 or (export_gain is not None and not pcm_voice):
+    if clip.speed != 1 or (export_gain is not None and not (layer_mp3 and pcm_voice)):
         speed = clip.speed
         if speed < .5:
             rate.append("atempo=0.5")
@@ -449,6 +598,32 @@ def ffmpeg_process(executable, args, stdin=None, stdout=None):
             raise RuntimeError(errors.read().decode("utf-8", "replace").strip() or "FFmpeg gặp lỗi.")
 
 
+def export_filter_chain(clip):
+    if not clip.filters or clip.cover or clip.watermark_removal or clip.chroma:
+        return ""
+    from effects_engine import build_video_filter_chain
+    return build_video_filter_chain(list(clip.filters),clip.filters)
+
+
+def export_still(executable,clip,source):
+    chain = export_filter_chain(clip)
+    if not chain:
+        return apply_filter(clip,source)
+    w,h = source.width(),source.height()
+    raw = source.convertToFormat(QImage.Format_RGBA8888)
+    result = subprocess.run([executable,"-v","error","-filter_threads","1",
+        "-f","rawvideo","-pix_fmt","rgba","-s",f"{w}x{h}","-i","pipe:0",
+        "-vf",chain,"-frames:v","1","-f","rawvideo","-pix_fmt","rgba","pipe:1"],
+        input=bytes(raw.constBits()),capture_output=True,timeout=60,creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode or len(result.stdout)!=w*h*4:
+        raise RuntimeError(result.stderr.decode("utf8","replace")[-600:] or "Thiếu khung hình sau khi lọc.")
+    out = QImage(result.stdout,w,h,w*4,QImage.Format_RGBA8888).copy()
+    if source.hasAlphaChannel():
+        import numpy as np
+        np.frombuffer(out.bits(),np.uint8)[3::4] = np.frombuffer(raw.constBits(),np.uint8)[3::4]
+    return out
+
+
 class Decoder:
     def __init__(self, executable, project, clip, stack):
         from timeline_project import probe
@@ -458,10 +633,14 @@ class Decoder:
         self.clip, self.index, self.image = clip, -1, None
         self.raw, self.cover_active = None, None
         self.fps = project.fps
+        self.chain = export_filter_chain(clip)
+        filters = f"setpts=PTS-STARTPTS,fps={self.fps},scale={self.width}:{self.height}"
+        if self.chain:
+            filters += "," + self.chain
         self.process = stack.enter_context(ffmpeg_process(executable, [
             "-ss", seconds(clip.trim), "-hwaccel", "none",
             "-threads", str(max(2,min(4,(os.cpu_count() or 4)//2))), "-i", clip.path, "-map", "0:V:0", "-an",
-            "-filter_threads", "1", "-vf", f"fps={self.fps},scale={self.width}:{self.height}",
+            "-filter_threads", "1", "-vf", filters,
             "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "pipe:1",
         ], stdout=subprocess.PIPE))
         self.process.partial_read = True
@@ -482,12 +661,12 @@ class Decoder:
             self.raw = image.copy()
             self.image = None
         if self.raw is not None and (self.image is None or cover_active != self.cover_active):
-            self.image = apply_filter(self.clip, self.raw, cover_active)
+            self.image = self.raw if self.chain else apply_filter(self.clip, self.raw, cover_active)
             self.cover_active = cover_active
         return self.image
 
 
-def stream_composite(executable, project, command, cancel):
+def stream_composite(executable, project, command, cancel, first=0, last=None):
     decoders, stills = {}, {}
     spectrum = SpectrumCache()
 
@@ -499,7 +678,7 @@ def stream_composite(executable, project, command, cancel):
                 source = load_image(clip.path)
                 if source.isNull():
                     raise RuntimeError(f"Không đọc được ảnh {Path(clip.path).name}.")
-                stills[clip.id] = apply_filter(clip, source)
+                stills[clip.id] = export_still(executable,clip,source)
             return stills[clip.id]
         if clip.id not in decoders:
             stack = ExitStack()
@@ -508,13 +687,14 @@ def stream_composite(executable, project, command, cancel):
             except BaseException:
                 stack.close()
                 raise
-        cover_active = clip.cover is None or clip.cover.active_at(project, clip.start + local)
-        return decoders[clip.id][0].read(clip.source_position(local) - clip.trim, cover_active)
+        cover_active = clip.cover is None or clip.cover.active_at(project, clip.start + local, clip)
+        # Keep fractional frame times until Decoder.read selects the frame.
+        return decoders[clip.id][0].read(local * clip.speed, cover_active)
 
     count = (project.duration * project.fps + 999) // 1000
     with ffmpeg_process(executable, command, stdin=subprocess.PIPE) as encoder:
         try:
-            for index in range(count):
+            for index in range(first, count if last is None else last):
                 if cancel and cancel.is_set():
                     raise CancelledError("Đã hủy xuất video.")
                 position = index * 1000 / project.fps
@@ -542,23 +722,56 @@ def stream_composite(executable, project, command, cancel):
                 stack.close()
 
 
-def metadata_args(target, source_index, export_id):
+def metadata_args(target, source_index, export_id, *, direct=False):
     source = str(source_index)
     flags = ["-map_metadata", source, "-map_chapters", source]
     if source_index < 0:
         flags += ["-map_metadata:s", "-1"]
     if target.suffix.lower() in {".mp4", ".mov"}:
-        flags += ["-movflags", "+faststart+use_metadata_tags" if export_id or source_index >= 0 else "+faststart"]
+        # 221 fragments direct exports, so AAC priming is reported consistently.
+        # Plain stream-copy exports retain faststart.
+        mux = "+frag_keyframe+delay_moov+default_base_moof" if direct else "+faststart"
+        if export_id or source_index >= 0:
+            mux += "+use_metadata_tags"
+        flags += ["-movflags", mux]
+        if direct:
+            flags += ["-frag_duration", "5000000", "-frag_size", "16777216"]
+    elif direct and target.suffix.lower() in {".mkv", ".webm"}:
+        flags += ["-cluster_size_limit", "4194304", "-cluster_time_limit", "5000"]
     if export_id:
         flags += ["-metadata", f"rinachi_export_uuid={export_id}"]
     return flags
 
 
 @lru_cache(maxsize=4)
-def has_rubberband(executable):
+def available_filters(executable):
     result = subprocess.run([executable, "-hide_banner", "-filters"], capture_output=True, text=True,
                             encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
-    return result.returncode == 0 and any("rubberband" in row.split()[:2] for row in result.stdout.splitlines())
+    if result.returncode:
+        raise RuntimeError("Không đọc được danh sách bộ lọc FFmpeg.")
+    return frozenset(parts[1] for row in result.stdout.splitlines()
+                     if len(parts := row.split()) >= 3 and "->" in parts[2])
+
+
+def has_rubberband(executable):
+    return "rubberband" in available_filters(executable)
+
+
+def preflight(executable,project,audible,options,picture):
+    import re
+    chains = list(picture)
+    chains.extend(export_filter_chain(clip) for clip in project.clips
+                  if clip.kind in ("image","video") and project.find_track(clip.track).visible)
+    source = next((clip for clip in audible if clip.kind=="video"),None)
+    if source is not None:
+        chains.append(source_audio_filters(executable,source,options,44100))
+    if audible and options.normalize_output:
+        chains.append("loudnorm")
+    required = {name for chain in chains for name in re.findall(r"(?:^|,)([a-zA-Z0-9_]+)(?==|,|$)",chain)}
+    if required:
+        missing = required - available_filters(executable)
+        if missing:
+            raise ValueError("FFmpeg thiếu bộ xử lý: " + ", ".join(sorted(missing)))
 
 
 def source_audio_filters(executable, clip, options, mix_rate):
@@ -727,13 +940,17 @@ def audio_mix_graph(executable, project, audible, graph, options, mix_rate, firs
 
 def direct_audio(executable, project, audible, directory, audio_codec, options, cancel):
     if not audible:
+        if project.imported_layers and not options.mute_source and audio_codec == "aac":
+            return (["-f","lavfi","-t",seconds(project.duration),"-i","anullsrc=channel_layout=stereo:sample_rate=44100"],
+                    [],["-map","0:a:0","-c:a",audio_codec,"-ar",str(options.sample_rate or 44100),
+                        "-ac",str(options.channels or 2),"-b:a",f"{options.audio_kbps or 192}k"])
         return [], [], ["-an"]
     rate = 44100  # Timeline mixing rate. The requested encoding rate is applied after mixing.
     graph = directory / "audio.txt"
     inputs = audio_mix_graph(executable, project, audible, graph, options, rate, 0, cancelled=cancel)
     channels = ["-ac", str(options.channels)] if options.channels else []
     flags = ["-map", "[out]", "-c:a", audio_codec, "-b:a", f"{options.audio_kbps or 192}k", *channels]
-    flags += ["-ar", str(options.sample_rate or 48000)]
+    flags += ["-ar", str(options.sample_rate or (44100 if project.imported_layers and audio_codec == "aac" else 48000))]
     if not options.normalize_output:
         return inputs, graph.read_text("ascii").split(";\n"), flags
     # Loudness analysis needs the entire mixed signal, but never an encoded video.
@@ -774,9 +991,16 @@ def direct_export(executable, project, result, directory, audio, encoders, pictu
     offset = audio_inputs.count("-i")
     filters, threads = export_threads(project)
     job = current.get()
-    plan = build(project, picture_filters, offset)
+    from native_layers import imported_crossfades
+    plan = imported_crossfades(project, picture_filters, offset, directory) or build(project, picture_filters, offset)
+    from export_windows import intervals, render_windows
+    windows = intervals(project, [*audio_inputs, *(plan[0] if plan else [])])
+    if windows:
+        inputs = render_windows(job, project, windows, executable, directory, stream_composite, notify)
+        filters_video = [f"setpts=N/({project.fps}*TB)", *picture_filters, "format=yuv420p"]
+        plan = inputs, [f"[{offset}:v:0]" + ",".join(filters_video) + "[finalv]"], windows[-1][1]
     script = directory / "filters.txt"
-    for native in ([True, False] if plan else [False]):
+    for native in ([True] if windows else [True, False] if plan else [False]):
         if native:
             visual_inputs, graph, count = plan
         else:
@@ -797,15 +1021,15 @@ def direct_export(executable, project, result, directory, audio, encoders, pictu
                        *inputs, "-/filter_complex", str(script), "-map", "[finalv]", *audio_flags,
                        "-t", f"{project.duration / 1000:.6f}", "-r", str(project.fps),
                        "-threads:v", str(threads), "-c:v", *encoder, "-pix_fmt", "yuv420p",
-                       *metadata_args(result, source_index, export_id), "-max_muxing_queue_size", "256",
+                       *metadata_args(result, source_index, export_id, direct=True), "-max_muxing_queue_size", "256",
                        "-max_interleave_delta", "1000000", str(result)]
             if len(subprocess.list2cmdline([executable, *command]).encode("utf-16-le")) >= 65400:
-                if native:
+                if native and not windows:
                     break
                 raise RuntimeError("Dòng lệnh xuất quá dài. Hãy chia timeline thành các đoạn nhỏ.")
             mode = "FFmpeg" if native else "Qt + FFmpeg"
             notify(1, max(15, job.pct), mode + " · " + encoder[0])
-            job.log(f"Direct 1-Pass | {len(branches)} nhánh | encoder={encoder[0]} | "
+            job.log(f"{'Window export' if windows else 'Direct 1-Pass'} | {len(branches)} nhánh | encoder={encoder[0]} | "
                     f"filter_threads={filters} | encode_threads={threads}")
             job.last_percent = 14
             job.last_detail = monotonic()
@@ -821,7 +1045,7 @@ def direct_export(executable, project, result, directory, audio, encoders, pictu
                     raise RuntimeError(f"FFmpeg xuất {job.frames}/{count} khung hình.")
                 return
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                if isinstance(error, TimeoutError) or (not native and encoder is encoders[-1]):
+                if isinstance(error, TimeoutError) or ((windows or not native) and encoder is encoders[-1]):
                     raise
                 job.log(f"Thử phương án dự phòng sau lỗi {mode} {encoder[0]} | {str(error)[:500]}")
             finally:
@@ -946,15 +1170,20 @@ def export_timeline(project, destination, options=None, *, update=None, cancel=N
     job = Journal(update if journal else None, cancel, destination, project.duration)
     if update and not journal:
         job.progress_callback = lambda pct: update(1, pct, "")
+    from export_windows import release_windows
+    success = False
     token = current.set(job)
     try:
         job.log(f"Bắt đầu xuất {job.format} | {len(project.tracks)} layer | {len(project.clips)} clip")
-        return _export_timeline(project, destination, options, update=update, cancel=cancel)
+        output = _export_timeline(project, destination, options, update=update, cancel=cancel)
+        success = True
+        return output
     except Exception as error:
         job.log(f"WORKER FAILED | {type(error).__name__}: {error}")
         raise
     finally:
         current.reset(token)
+        release_windows(job, success)
 
 
 def _export_timeline(project, destination, options=None, *, update=None, cancel=None):
@@ -996,6 +1225,8 @@ def _export_timeline(project, destination, options=None, *, update=None, cancel=
                 if options.prefer_gpu and not original else None)
     video_args = encoding_args(suffix, options)
     picture_filters = options.picture_filters(project.width, project.height)
+    if not original:
+        preflight(executable,project,audible,options,picture_filters)
 
     # Reserve the output beside the destination so Windows gives it the destination folder's ACL.
     with NamedTemporaryFile(prefix=".rinachi-", suffix=suffix, dir=destination.parent, delete=False) as file:

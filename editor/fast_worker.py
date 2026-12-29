@@ -203,8 +203,8 @@ def process(job):
             if stages.restore("script",".review-script.json"):
                 report(28.9,"Tiếp tục với kịch bản Review đã lưu")
             def part_done(stage,n,total):
-                if stage=="write":report(17+11.9*n/total,f"Đã viết lời dẫn {n}/{total} phần")
-                else:report(29+10.9*n/total,f"Đã tạo giọng {n}/{total} phần")
+                if stage=="write":report(17+12*n/total,f"Đã viết lời dẫn {n}/{total} phần")
+                else:report(29+11*n/total,f"Đã tạo giọng {n}/{total} phần")
             part_done.cache=stages.fragment
             stages.attempt(lambda:auto.review(item,dict(ocr_names=words,terms=c.get("terms",""),steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
                         Engine=engine,Voice=voice,Plot=c.get("plot",""),Character=c.get("character",""),Speed=c.get("rate")),folder))

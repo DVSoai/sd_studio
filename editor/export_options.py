@@ -4,7 +4,7 @@ from math import cos, radians, sin
 from export_presets import AUDIO_PRESETS, COLOR_PRESETS
 
 RESOLUTIONS = {720: "HD · 720p", 1080: "Full HD · 1080p", 1440: "2K · QHD", 2160: "4K · UHD"}
-FPS_CHOICES = (24, 30, 60, 120)
+FPS_CHOICES = (24, 25, 30, 50, 60, 120)
 QUALITY = {18: "Rất cao · tệp lớn", 21: "Cân bằng", 25: "Gọn nhẹ"}
 CODEC_LABELS = {"h264": "H.264 / AVC", "hevc": "H.265 / HEVC", "vp9": "VP9"}
 CONTAINER_CODECS = {

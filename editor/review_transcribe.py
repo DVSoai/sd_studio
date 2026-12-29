@@ -178,6 +178,7 @@ def _recognize(ai,source,output,language,precise,device):
         raw = Path(scratch) / "audio.f32"
         fast = os.environ.get("SD_FAST_STT_RESUME")=="1" and not precise
         filters = ["-af","aresample=16000:async=1:first_pts=0"]
+        if os.getenv("SD_FAST_STT_RESUME"):print("Extracting audio with FFmpeg...",flush=True)
         subprocess.run(["ffmpeg.exe", "-nostdin", "-v", "error", "-i", str(source), *filters,
                         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
                         "-f", "f32le", str(raw)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -195,6 +196,7 @@ def _recognize(ai,source,output,language,precise,device):
             compute=next((v for v in ("float16","int8_float16","int8","float32") if v in kinds),None)
             if not compute:raise RuntimeError("CUDA không hỗ trợ Whisper.")
         print(f"Whisper {device.upper()} · {compute} · {threads} CPU",flush=True)
+        if os.getenv("SD_FAST_STT_RESUME"):print("Recognizing speech...",flush=True)
         model = WhisperModel(str(model_directory(ai)), device=device, compute_type=compute,
                              cpu_threads=threads,
                              local_files_only=True)

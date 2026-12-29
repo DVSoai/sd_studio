@@ -98,8 +98,14 @@ class Transition:
     params: dict = field(default_factory=dict)
     centered: bool = False
     gap: int = 0
+    # Rinachi 221 stores a pair duration but overlaps only one edge.
+    paired: bool = False
+    # Imported overlap padding is independent of the transition duration.
+    overlap_extension: int | None = None
 
     def bounds(self, incoming):
+        if self.paired:
+            return incoming.start, incoming.start + self.duration // 2
         start = incoming.start - (self.duration // 2 if self.centered else 0)
         return start, start + self.duration
 
@@ -147,6 +153,12 @@ class Clip:
     chroma: dict | None = None
     link_group: str = ""
     watermark_removal: SubtitleCover | None = None
+    speaker_gender: str = ""
+    voiceover_source_track_id: str = ""
+    voiceover_ranges: list = field(default_factory=list)
+    text_wrap: bool = True
+    editor_subtitle_path: str = ""
+    subtitle_continues: bool = False
 
     @property
     def label(self):
@@ -222,6 +234,7 @@ class TimelineProject:
     media: dict = field(default_factory=dict)
     subtitle_cover: SubtitleCover | None = None
     comic_scroll_state: dict = field(default_factory=dict)
+    imported_layers: bool = False
     watermark_removal: SubtitleCover | None = None
 
     @property
@@ -263,6 +276,9 @@ class TimelineProject:
         return next((transition for transition in self.transitions if transition.outgoing == clip.id), None)
 
     def previous_clip(self, clip):
+        edge = self.transition_into(clip)
+        if edge and edge.paired:
+            return next((other for other in self.clips if other.id == edge.outgoing),None)
         return max((other for other in self.clips if other.track == clip.track and other.start < clip.start),
                    key=lambda other: other.start, default=None)
 
@@ -279,8 +295,13 @@ class TimelineProject:
         previous, following = self.transition_into(outgoing), self.transition_from(incoming)
         room_before = outgoing.duration - (previous.duration if previous and not previous.centered
                                            else (previous.duration + 1) // 2 if previous else 0)
-        room_after = incoming.duration - (following.duration if following and not following.centered
-                                         else following.duration // 2 if following else 0)
+        current = self.transition_into(incoming)
+        extra = current.duration // 2 if current and current.paired else 0
+        reserved = (following.duration if following and not following.centered
+                    else following.duration // 2 if following else 0)
+        # The extension precedes the original clip. Its opposite edge occupies
+        # the tail, so do not subtract both from the same available interval.
+        room_after = incoming.duration - max(extra, reserved)
         return max(0, 2 * min(room_before, room_after))
 
     def set_centered_transition(self, clip, effect, duration, params=None):
@@ -289,18 +310,21 @@ class TimelineProject:
             raise ValueError("Chỉnh chuyển cảnh chồng clip bằng bảng Hiệu ứng.")
         if not effect:
             if current:
-                restored = clip.duration - current.gap
-                if current.gap and (restored < 1 or not self.fits(clip.track, clip.start + current.gap, restored, clip.id)):
+                shift = current.gap + (current.duration // 2 if current.paired else 0)
+                restored = clip.duration - shift
+                if shift and (restored < 1 or not self.fits(clip.track, clip.start + shift, restored, clip.id)):
                     raise ValueError("Không đủ chỗ để khôi phục khoảng cách ban đầu giữa hai clip.")
-                clip.start += current.gap
+                clip.start += shift
                 clip.duration = restored
                 self.transitions.remove(current)
             return
-        outgoing = self.previous_clip(clip)
+        outgoing = (next((c for c in self.clips if c.id==current.outgoing),None)
+                    if current else self.previous_clip(clip))
         if (outgoing is None or self.find_track(clip.track).locked
                 or outgoing.kind not in ("video", "image", "text") or clip.kind not in ("video", "image", "text")):
             raise ValueError("Chọn hai clip video, ảnh hoặc chữ gần nhau trên cùng layer đã mở khóa.")
-        gap = clip.start - outgoing.end
+        shift = clip.start - outgoing.end
+        gap = current.gap if current else shift
         if not 0 <= gap <= 1000:
             raise ValueError("Đặt hai clip liền nhau hoặc cách nhau tối đa 1 giây.")
         limit = self.centered_limit(outgoing, clip)
@@ -309,10 +333,12 @@ class TimelineProject:
         params = checked_parameters("transition", effect, {} if params is None else params)
         if current:
             self.transitions.remove(current)
-        clip.start -= gap
-        clip.duration += gap
-        self.transitions.append(Transition(outgoing.id, clip.id, effect, duration, dict(params), True,
-                                           current.gap if current else gap))
+        paired = True
+        offset = shift + (duration // 2 if paired else 0)
+        clip.start -= offset
+        clip.duration += offset
+        self.transitions.append(Transition(outgoing.id, clip.id, effect, duration, dict(params),
+                                           True, gap, paired, gap + duration // 2))
 
     def presentation_tracks(self, position):
         active = {track.id: (clips, self.transition_into(clips[-1]) if len(clips) == 2 else None)
@@ -360,6 +386,15 @@ class TimelineProject:
             self.transitions.append(Transition(outgoing.id, clip.id, effect, duration))
 
     def discard_linked_transitions(self, clip):
+        for edge in self.transitions:
+            if not edge.paired or clip.id not in (edge.outgoing,edge.incoming):
+                continue
+            target = next((item for item in self.clips if item.id==edge.incoming),None)
+            if target is not None:
+                shift = edge.duration//2 + edge.gap
+                if target.duration>shift:
+                    target.start += shift
+                    target.duration -= shift
         self.transitions = [edge for edge in self.transitions if clip.id not in (edge.outgoing, edge.incoming)]
 
     def fits(self, track, start, duration, ignore=""):
@@ -499,6 +534,8 @@ class TimelineProject:
             raise ValueError("Tệp timeline không hợp lệ.") from error
 
     def validate(self):
+        if type(self.imported_layers) is not bool:
+            raise ValueError("Nguồn dự án không hợp lệ.")
         if self.subtitle_cover is not None:
             self.subtitle_cover.validate()
         if self.watermark_removal is not None:
@@ -544,6 +581,15 @@ class TimelineProject:
                     or type(clip.speed) not in (float, int) or not .25 <= clip.speed <= 4
                     or not clip.duration or clip.trim + clip.source_length > MAX_TIME or clip.end > MAX_TIME):
                 raise ValueError("Clip hoặc thời gian trên timeline không hợp lệ.")
+            if (not isinstance(clip.editor_subtitle_path,str) or type(clip.text_wrap) is not bool
+                    or type(clip.subtitle_continues) is not bool):
+                raise ValueError("Thông tin phụ đề không hợp lệ.")
+            if (not isinstance(clip.speaker_gender,str) or not isinstance(clip.voiceover_source_track_id,str)
+                    or not isinstance(clip.voiceover_ranges,list) or any(
+                        not isinstance(pair,(tuple,list)) or len(pair)!=2 or
+                        not all(type(x) in (int,float) and math.isfinite(x) for x in pair)
+                        or not 0<=pair[0]<pair[1] for pair in clip.voiceover_ranges)):
+                raise ValueError("Thông tin giọng lồng không hợp lệ.")
             if (not isinstance(clip.link_group, str) or len(clip.link_group) > 64
                     or (clip.link_group and group_tracks.setdefault(clip.link_group, clip.track) != clip.track)):
                 raise ValueError("Các đối tượng trong một nhóm phải nằm trên cùng layer.")
@@ -635,10 +681,17 @@ class TimelineProject:
                     allowed = ("image", "video", "text") if edge.centered else ("image", "video")
                     if (edge.effect not in TRANSITION_NAMES or type(edge.duration) is not int
                             or type(edge.centered) is not bool or type(edge.gap) is not int
+                            or (edge.overlap_extension is not None and (type(edge.overlap_extension) is not int
+                                or not 0 <= edge.overlap_extension <= 86400000))
+                            or type(edge.paired) is not bool or (edge.paired and not edge.centered)
                             or any(item.kind not in allowed for item in (previous, following))):
                         raise ValueError("Điểm chuyển cảnh không hợp lệ.")
                     if edge.centered:
-                        if (overlap or not 50 <= edge.duration <= self.centered_limit(previous, following)
+                        # Imported pairs already contain the extension. A short original tail
+                        # need not be as long as the overlap. Triple overlaps are rejected above.
+                        limit = (2 * min(previous.duration, following.duration - edge.gap - 1) + 1
+                                 if edge.paired else self.centered_limit(previous, following))
+                        if (overlap != (edge.duration // 2 if edge.paired else 0) or not 50 <= edge.duration <= limit
                                 or not 0 <= edge.gap <= 1000 or edge.gap >= following.duration):
                             raise ValueError("Khoảng thời gian chuyển cảnh không hợp lệ.")
                     elif overlap != edge.duration or not 1 <= overlap < min(previous.duration, following.duration) or edge.gap:

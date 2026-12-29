@@ -14,7 +14,9 @@ from timeline_widget import CLIP_EFFECT_MIME
 from waveform_ui import PresetButton
 
 
-ARTWORK = Path(__file__).resolve().parent.parent / "assets" / "effect-art"
+ARTWORK = Path(__file__).resolve().parent / "effect-art"
+if not ARTWORK.is_dir():
+    ARTWORK = Path(__file__).resolve().parent.parent / "assets" / "effect-art"
 ATLAS = {
     "effects": (3, 2, ("soft_glow", "sharpen", "gaussian_blur", "neon_glow", "film_grain", "vhs")),
     "filters": (4, 3, ("grayscale", "sepia", "vignette", "cinematic", "warm_tone", "cool_tone", "dream",

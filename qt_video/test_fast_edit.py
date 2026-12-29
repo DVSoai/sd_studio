@@ -134,6 +134,22 @@ class FastProjectTest(unittest.TestCase):
         self.assertEqual(canvas_size(c,1920,1080),(1080,1920))
         self.assertEqual(canvas_size(dict(rotation=90),1920,1080),(1080,1920))
 
+    def test_fine_queue_progress_and_log(self):
+        w=self.w
+        w.pending=[1]
+        w.batch=[0,1]
+        w.records[0].pop("result",None)
+        w.graph.setStage(29+11*4/11,"review",False)
+        w.show_total(w.graph.weighted()/2)
+        self.assertEqual(w.overall.text(),"25.9% · 0 / 2 video hoàn tất")
+        w.records[0]["result"]="ok.mp4"
+        w.show_total(50)
+        self.assertEqual(w.overall.text(),"50.0% · 1 / 2 video hoàn tất")
+        w.log_event("Đã tạo giọng · 4/11 phần…")
+        self.assertTrue(w.log.toPlainText().endswith("Da tao giong | 4/11 phan..."))
+        w.progress_info(dict(options=dict(subtitles=False)))
+        self.assertEqual(w.sub_count.text(),"Không gắn phụ đề")
+
     def test_stage_weights_and_footer(self):
         w=self.w
         for value,total in ((6.97,10.2),(15.13,19.8),(17,22),(29,42),(40,69),(45,70),(99,99),(100,100)):

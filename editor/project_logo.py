@@ -3,7 +3,7 @@ from math import cos, pi, sin
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QFontMetricsF, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
@@ -20,12 +20,58 @@ def validate_logo(logo):
 
 
 def logo_bounds(width):
-    return QRectF(-width / 2, -width * .145, width, width * .29)
+    return QRectF(-width / 2, -width * .14, width, width * .28)
 
 
 @lru_cache(maxsize=8)
 def logo_image(path, modified):
     return QImage(path)
+
+
+@lru_cache(maxsize=16)
+def orbit_image(title, family, subtitle, accent):
+    image = QImage(1000,280,QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    try:
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        painter.setBrush(Qt.NoBrush)
+        for origin, curves, coords, colors in (
+            ((44,171), ((31,102,84,56,132,91),(165,117,164,181,207,184),(254,187,260,124,219,103)),
+             (0,0,260,260), ("#70E9EE",accent)),
+            ((219,103), ((176,81,149,182,102,190),(82,194,63,188,44,171)),
+             (260,10,10,250), (accent,"#72C7FF"))):
+            path = QPainterPath(QPointF(*origin))
+            for curve in curves:
+                path.cubicTo(*curve)
+            gradient = QLinearGradient(*coords)
+            for i,color in enumerate(colors):
+                gradient.setColorAt(i,QColor(color))
+            painter.setPen(QPen(gradient,36,Qt.SolidLine,Qt.RoundCap))
+            painter.drawPath(path)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#BFEFFF"))
+        painter.drawEllipse(QRectF(227,45,14,14))
+        font = QFont(family)
+        font.setBold(True)
+        font.setPixelSize(90)
+        while font.pixelSize()>42 and QFontMetricsF(font).horizontalAdvance(title)>660:
+            font.setPixelSize(font.pixelSize()-2)
+        painter.setFont(font)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(QRectF(314,63 if subtitle else 86,668,120),Qt.AlignVCenter|Qt.AlignLeft,
+                         QFontMetricsF(font).elidedText(title,Qt.ElideRight,668))
+        if subtitle:
+            sub = QFont("Segoe UI")
+            sub.setPixelSize(25)
+            sub.setLetterSpacing(QFont.AbsoluteSpacing,4)
+            painter.setFont(sub)
+            painter.setPen(QColor(accent))
+            painter.drawText(QRectF(319,180,653,44),Qt.AlignVCenter|Qt.AlignLeft,
+                             QFontMetricsF(sub).elidedText(subtitle,Qt.ElideRight,653))
+    finally:
+        painter.end()
+    return image
 
 
 def paint_logo(painter, box, logo, title, family):
@@ -51,21 +97,9 @@ def paint_logo(painter, box, logo, title, family):
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(accent)
     if preset == "Orbit":
-        color = QLinearGradient(4, 5, 53, 48)
-        color.setColorAt(0, soft)
-        color.setColorAt(1, accent)
-        painter.setPen(QPen(color, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        orbit = QPainterPath(QPointF(29, 25))
-        orbit.cubicTo(21, 8, 10, 11, 7, 23)
-        orbit.cubicTo(1, 38, 15, 43, 24, 32)
-        orbit.cubicTo(31, 23, 37, 13, 43, 20)
-        orbit.cubicTo(53, 31, 47, 42, 39, 36)
-        orbit.cubicTo(35, 34, 33, 29, 29, 25)
-        painter.drawPath(orbit)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(soft)
-        painter.drawEllipse(QPointF(45, 12), 1.35, 1.35)
+        painter.restore()
+        painter.drawImage(box, orbit_image(title,family,logo["subtitle"],logo["color"]))
+        return
     elif preset == "Bloom":
         for index in range(8):
             angle = index * pi / 4

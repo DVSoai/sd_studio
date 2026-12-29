@@ -102,5 +102,5 @@ def repeated_phrases(text):
     for sentence in re.split(r"[.!?。！？…\n]+",text):
         words=re.findall(r"\w+",sentence.casefold())
         if len(words)>=6:keys.add(tuple(words))
-        keys.update(tuple(words[i:i+11]) for i in range(len(words)-10))
+        keys.update(tuple(words[i:i+12]) for i in range(len(words)-11))
     return keys

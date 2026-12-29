@@ -45,12 +45,23 @@ def caption(media,folder,options):
         import re,tempfile
         from timeline_project import probe
         total=max(1,probe(media)[1])
-        event(message=f"Nhận dạng lời thoại · Whisper {model}")
+        event(message=f"Recognizing clip 1/1: {Path(media).name}")
+        event(message="Checking speech-recognition acceleration...")
         with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1",SD_SKIP_LYRICS="1" if options.get("skip_lyrics") else "0"),
                 stdout=subprocess.PIPE,stderr=errors,encoding="utf8",errors="replace",
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as worker:
             last=0
             for line in worker.stdout:
+                detail=line.strip()
+                if detail.startswith("Whisper "):
+                    info=re.fullmatch(r"Whisper (\w+) · (\w+) · (\d+) CPU",detail)
+                    if info:
+                        device,compute,threads=info.groups()
+                        cpus=os.cpu_count() or 2
+                        event(message=f"Speech recognition | {device} | {compute} | CPU threads {threads}/{cpus} | reserved {max(0,cpus-int(threads))}")
+                    else:event(message=detail)
+                elif detail.startswith(("Extracting audio","Recognizing speech","CUDA không","VAD unavailable","language ")):
+                    event(message=detail)
                 match=re.match(r"^\[.*? (\d+):(\d+):(\d+)[.,](\d{3})\]",line)
                 if not match:continue
                 h,m,sec,ms=map(int,match.groups())

@@ -361,10 +361,10 @@ class Desktop(Workspace):
         if command=="refresh":
             self.edit_session.refresh()
             return
-        if command.startswith(("open ","new ")):
+        if command.startswith(("open ","open-key ","new ")):
             try:
                 action,encoded=command.split(" ",1)
-                self.edit_session.open(Path(base64.b64decode(encoded,validate=True).decode()),action=="new")
+                self.edit_session.open(Path(base64.b64decode(encoded,validate=True).decode()),action=="new",with_key=action=="open-key")
             except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
                 QMessageBox.warning(self,"Edit Video",str(exc))
             return

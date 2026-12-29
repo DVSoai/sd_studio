@@ -98,7 +98,7 @@ class EditSession(QObject):
                 if old.trim:text+=f"\nĐoạn cắt {old.start_ms/1000:g} – {old.end_ms/1000:g} giây."
         return text
 
-    def open(self,path,create=False):
+    def open(self,path,create=False,*,with_key=False):
         if self.proc:
             self.shell.navigate("Edit Video")
             return
@@ -109,6 +109,35 @@ class EditSession(QObject):
                 raise ValueError("Định dạng video không hỗ trợ.")
             self.folder.mkdir(parents=True,exist_ok=True)
             project=Project(path.stem,path)
+            path=self.folder/(uuid4().hex+".rncclone")
+            project.save(path)
+            self.refresh()
+        if path.suffix.lower() in (".rnc",".rinachi",".json"):
+            from edit_import import read_project
+            from rnv import ProjectKeyRequired
+            key = None
+            if with_key:
+                from PySide6.QtWidgets import QFileDialog
+                key,_ = QFileDialog.getOpenFileName(self.shell,"Chọn khóa dự án (32 byte hoặc 64 ký tự hex)",
+                                                     "","Tệp khóa (*.key *.bin *.hex *.txt);;Tất cả (*)")
+                if not key:
+                    return
+            try:
+                from edit_project_key import load_key
+                project, warnings = read_project(path,key_file=key,key_loader=load_key)
+            except ProjectKeyRequired:
+                if with_key:
+                    raise ValueError("Tệp khóa dự án trống.") from None
+                raise ValueError(
+                    "Dự án RNCX được mã hóa. SD Studio cần khóa hợp lệ để đọc tệp này. "
+                    "Vào Edit Video → Khóa .rnc để lưu khóa một lần hoặc chọn Nhập bằng tệp khóa khi mở. "
+                    "Tệp gốc vẫn được giữ nguyên.") from None
+            if warnings and QMessageBox.question(self.shell,"Nhập dự án Rinachi",
+                    "Các mục chưa chuyển được gồm " + ", ".join(warnings) +
+                    ". Mở bản sao SD Studio và giữ nguyên bản gốc?",
+                    QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+                return
+            self.folder.mkdir(parents=True,exist_ok=True)
             path=self.folder/(uuid4().hex+".rncclone")
             project.save(path)
             self.refresh()

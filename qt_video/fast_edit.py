@@ -840,7 +840,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             w.setObjectName("pill")
             return w
         self.spec=pill("")
-        line(l,title('<span style="color:#ffcf62">⚡</span> Đang xử lý Fast Edit',21),None,self.spec,pill("Tự động đến khi xuất"))
+        self.run_type=pill("Tự động đến khi xuất")
+        line(l,title('<span style="color:#ffcf62">⚡</span> Đang xử lý Fast Edit',21),None,self.spec,self.run_type)
         self.active_title=QLabel()
         self.active_title.setTextFormat(Qt.PlainText)
         l.addWidget(self.active_title)
@@ -903,7 +904,10 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.graph.setMaximumHeight(310 if opened else 850)
 
     def log_event(self,message):
-        self.log.appendPlainText(time.strftime("[%H:%M:%S] ")+message)
+        import unicodedata
+        clean=str(message).translate(str.maketrans({"Đ":"D","đ":"d","·":"|","–":"-","—":"-","…":"..."}))
+        clean="".join(c for c in unicodedata.normalize("NFD",clean) if not unicodedata.combining(c))
+        self.log.appendPlainText(time.strftime("[%H:%M:%S] ")+clean)
 
     def progress_info(self,r):
         opts=r["options"]
@@ -912,17 +916,18 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         size=dict(width=width,height=height)
         res=str(opts.get("resolution") or "") or (f'{size["width"]} × {size["height"]}' if size.get("width") else "Gốc")
         self.spec.setText(f'{opts.get("format","mp4").upper()} · {res} · {opts.get("fps",30)} FPS')
-        self.sub_count.setText(f'Phụ đề: {int(opts.get("subtitles",True))} đối tượng')
+        self.sub_count.setText("Phụ đề: 1 đối tượng" if opts.get("subtitles",True) else "Không gắn phụ đề")
         self.voice_count.setText(f'Âm lồng: {int(opts.get("voice",True))} đối tượng · Giữ đúng thời gian')
         self.destination.setText("Hoàn tất sẽ lưu vào Kho → Đã xuất")
         self.destination.setToolTip(self.output.text())
 
     def show_total(self,n):
+        n=round(max(0,min(100,n))*10)/10
         self.total_progress=n
         self.bar.setValue(round(n*10))
         self.bar.setStyleSheet(f"QProgressBar::chunk{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ab92ff,stop:1 {('#ab92ff' if n<15 else '#abbfeb' if n<50 else '#73cbd6')});border-radius:4px}}")
         done=sum(bool(self.records[i].get("result")) for i in self.batch if i not in self.pending)
-        self.overall.setText(f"{n:.1f}% · {done}/{len(self.batch)} video hoàn tất")
+        self.overall.setText(f"{n:.1f}% · {done} / {len(self.batch)} video hoàn tất")
         self.progress_badge.setText(f"{round(n)}%")
         pix=QPixmap(32,32)
         pix.fill(Qt.transparent)
@@ -2049,14 +2054,16 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.see.setEnabled(False)
         self.progress_info(r)
         r.pop("waiting_for_ai",None)
-        self.skip_ai=False
-        self.graph.setStage(0,r["options"]["mode"],False)
+        self.skip_ai=bool(self.reuse)
+        self.run_type.setText("Dùng phụ đề và âm lồng đã lưu" if self.skip_ai else "Tự động đến khi xuất")
+        self.graph.setStage(0,r["options"]["mode"],self.skip_ai)
         for k in ("result","error"):r.pop(k,None)
         r["state"]="Đang xử lý"
         self.label(self.job)
         self.status.setText(f'{self.job+1} · {MODES[r["options"]["mode"]]}')
-        self.active_title.setText(f'Video {self.batch.index(self.job)+1}/{len(self.batch)} · {Path(r["source"]).name[:46]}')
-        self.log_event(self.active_title.text())
+        self.active_title.setText(f'Video {self.batch.index(self.job)+1} / {len(self.batch)} · {Path(r["source"]).name[:46]}')
+        if len(self.batch)>1:self.log_event(self.active_title.text())
+        self._last_message=None
         self.stage.setText("Đang chuẩn bị")
         self.show_total(100*self.batch.index(self.job)/len(self.batch))
         self.buf=b""
@@ -2096,14 +2103,19 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if data.get("waiting_for_ai"):r["waiting_for_ai"]=True
             if data.get("cues") and r["options"].get("subtitles",True):self.sub_count.setText(f"Phụ đề: 1 đối tượng · {data['cues']} câu")
             message=data.get("message","")
-            if message and message!=self.stage.text():
+            if message and message!=getattr(self,"_last_message",None):
+                self._last_message=message
                 self.stage.setText(message[:84])
                 self.log_event(message)
             if "percent" in data:
-                if message.startswith("Dùng phụ đề và âm lồng"):self.skip_ai=True
+                if message.startswith("Dùng phụ đề và âm lồng"):
+                    self.skip_ai=True
+                    self.run_type.setText("Dùng phụ đề và âm lồng đã lưu")
                 self.graph.setStage(max(self.graph.value,data["percent"]),r["options"]["mode"],self.skip_ai)
                 n=(100*self.batch.index(self.job)+self.graph.weighted())/len(self.batch)
+                if not r.get("result"):n=min(99.9,n)
                 self.show_total(max(self.total_progress,n))
+                r["state"]=f"{round(self.graph.weighted())}%"
             self.label(self.job)
             self.status.setText(f"{len(self.batch)} video · "+clock(sum(self.records[i].get("ms",0) for i in self.batch)))
 
