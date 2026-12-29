@@ -92,7 +92,7 @@ def slider(maximum=100):
     return w
 
 from fast_canvas import Preview,Timeline
-from fast_style import template, TITLE_TEMPLATES, text_rows, new_title, validate_titles
+from fast_style import DEFAULT_CAPTION_FONT, load_caption_fonts, template, TITLE_TEMPLATES, text_rows, new_title, validate_titles
 from subtitle_tracks import write_cues,parse_srt
 from PySide6.QtWidgets import QFontComboBox
 
@@ -103,6 +103,7 @@ class FastEdit(QStackedWidget,Tools):
     def __init__(self,host):
         super().__init__()
         self.host=host
+        load_caption_fonts()
         self.exe=Path(host.projects.exe)
         self.assets=self.exe.parents[2]/"assets"
         self.data=state_folder()/"FastEdit"
@@ -325,13 +326,24 @@ class FastEdit(QStackedWidget,Tools):
                     result[key]=value if high==1 else round(value)
             for field,key in (("voice_model","engine"),("filter_id","filter"),("subtitle_file","srt"),("music","music"),("music_file","music"),("logo","logo"),("logo_file","logo"),("stt_language","language"),("stt_model","model"),("format","format"),("export_speed","exportSpeed")):
                 if isinstance(src.get(field),str):result[key]=src[field]
+            for field,key,low,high in (("subtitle_weight","weight",100,900),("subtitle_columns","columns",12,100),
+                                       ("subtitle_lines","lines",1,3),("subtitle_border","border",0,12),
+                                       ("subtitle_opacity","opacity",0,1),("subtitle_rotation","angle",-360,360),
+                                       ("subtitle_scale","zoom",.05,10),("subtitle_line_spacing","spacing",.5,3),
+                                       ("subtitle_stroke","stroke",0,8),("narration_volume","gain",0,10)):
+                if field in src:
+                    value=max(low,min(high,float(src[field])))
+                    result[key]=round(value) if key in ("weight","columns","lines") else value
+            if isinstance(src.get("subtitle_outline"),str):result["outline"]=src["subtitle_outline"]
+            if src.get("subtitle_alignment") in ("left","right","center"):result["align"]=src["subtitle_alignment"]
+            if isinstance(src.get("subtitle_italic"),bool):result["italic"]=src["subtitle_italic"]
             if "output_lufs" in src:result["output_lufs"]=max(-24,min(-10,float(src["output_lufs"])))
             if result.get("filter")=="none":result["filter"]=""
             for field,key,low,high in (("trim_start","start",0,864000),("trim_end","end",0,864000),("speed","speed",.25,4),("original_volume","original",0,10),("voice_volume","gain",0,10),("music_volume","musicVolume",0,100),("logo_size","logoScale",.01,1),("logo_x","logoX",0,1),("logo_y","logoY",0,1),("logo_opacity","logoOpacity",0,1)):
                 if field in src:
                     value=max(low,min(high,float(src[field])))
                     result[key]=round(value*100 if value<=1 else value) if key=="musicVolume" else value
-            for field,key in (("subtitles","subtitles"),("voice_gender","gender"),("output_normalize","output_normalize")):
+            for field,key in (("video_enabled","showVideo"),("narration_enabled","voice"),("subtitles","subtitles"),("voice_gender","gender"),("output_normalize","output_normalize")):
                 if isinstance(src.get(field),bool):result[key]=src[field]
             tools=src.get("editor_tools") or {}
             if not isinstance(tools,dict):raise ValueError("Công cụ dự án không hợp lệ.")
@@ -377,6 +389,9 @@ class FastEdit(QStackedWidget,Tools):
                                       ("outline_width","border",0,30),("glow_intensity","glow",0,100),("glow_blur","blur",0,100),
                                       ("background_padding","padding",0,100),("background_radius","radius",0,100),("text_stroke","stroke",0,30)):
                     if isinstance(values.get(old),(int,float)):spec[new]=max(lo,min(hi,values[old]))
+                for key in ("shadow_dx","shadow_dy","shadow_blur"):
+                    if type(values.get(key)) in (int,float):spec[key]=max(0 if key=="shadow_blur" else -100,min(100,values[key]))
+                if row.get("text_alignment") in ("left","center","right"):spec["align"]=row["text_alignment"]
                 result.setdefault("projectTexts",[]).append(spec)
             marks=tools.get("watermark",{})
             if isinstance(marks,dict):marks=marks.get("marks",[])
@@ -1750,7 +1765,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 l.addWidget(b("Mẫu phụ đề",lambda:self.inspect(2),"back"))
                 check("subtitles","Hiện phụ đề",True)
             fonts=QFontComboBox()
-            fonts.setCurrentFont(QFont(c.get("font","Segoe UI")))
+            fonts.setCurrentFont(QFont(c.get("font",DEFAULT_CAPTION_FONT)))
             fonts.currentFontChanged.connect(lambda f:edit("font",f.family()))
             line(l,"Phông chữ",fonts)
             num("size","Cỡ chữ",12,300,33,1)

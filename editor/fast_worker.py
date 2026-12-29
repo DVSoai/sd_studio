@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 import auto_worker as auto
 from timeline_project import TimelineProject
-from fast_style import caption, split_cues, adjusted, text_rows, validate_titles
+from fast_style import caption, review_cues, split_cues, adjusted, text_rows, validate_titles
 from timeline_render import export_timeline, ExportOptions
 from video_overlays import SubtitleCover
 from subtitle_tracks import parse_srt, write_cues
@@ -53,6 +53,10 @@ def process(job):
     src = Path(job["source"]).resolve(strict=True)
     c = job["options"]
     validate_titles(c)
+    if not (c.get("showVideo", True) or c.get("voice", True) or c.get("subtitles", True)
+            or any(row.get("text", "").strip() for row in text_rows(c))
+            or any(c.get(k) for k in ("logo", "brand", "marks", "watermark", "music"))):
+        raise ValueError("Timeline không có đối tượng để xuất.")
     mode = c["mode"]
     root = Path(job["output"])
     root.mkdir(parents=True, exist_ok=True)
@@ -206,6 +210,11 @@ def process(job):
                 if stage=="write":report(17+12*n/total,f"Đã viết lời dẫn {n}/{total} phần")
                 else:report(29+11*n/total,f"Đã tạo giọng {n}/{total} phần")
             part_done.cache=stages.fragment
+            from threading import Lock
+            event_lock=Lock()
+            def log_part(message):
+                with event_lock:auto.event(message=message)
+            part_done.log=log_part
             stages.attempt(lambda:auto.review(item,dict(ocr_names=words,terms=c.get("terms",""),steps=stages,part_done=part_done,on_voice=lambda:report(29,"Đang tạo giọng Review"),Density=c.get("density"),ReviewMode="summary" if mode=="review_summary" else "detailed",
                         Engine=engine,Voice=voice,Plot=c.get("plot",""),Character=c.get("character",""),Speed=c.get("rate")),folder))
     if not dub and (item.get("s") or item.get("a")):check_review(folder)
@@ -217,7 +226,7 @@ def process(job):
         write_cues(folder/"clean.srt",rows)
         item["s"]=str(folder/"clean.srt")
     if "p" not in item:
-        auto.project(item,folder)
+        auto.project(item,folder,include_audio_tail=True)
     p=TimelineProject.load(Path(item["p"]))
     p.name="Fast Edit · "+src.stem
     v=next(x for x in p.clips if x.kind=="video")
@@ -225,7 +234,9 @@ def process(job):
     v.base.update(scale=c.get("scale",1),rotation=c.get("rotation",0),
                   x=c.get("x",.5),y=c.get("y",.5))
     v.crop_edges=tuple(c.get("crop",[0,0,0,0]))
-    if not c.get("showVideo",True):v.base["opacity"]=0
+    if not c.get("showVideo",True):
+        v.base["opacity"] = 0
+        v.muted = True
     v.crop=c.get("aspect","")
     v.effect=c.get("filter","")
     from fast_style import filter_values,canvas_size
@@ -244,7 +255,10 @@ def process(job):
             else:clip.base["volume"]=c.get("gain",1)
         if clip.kind=="text":p.clips.remove(clip)
     if item.get("s") and c.get("subtitles",True):
-        rows=list(split_cues(((a,min(b,v.duration),t) for a,b,t in parse_srt(Path(item["s"])) if a<v.duration),c))
+        path=Path(item["s"])
+        raw=parse_srt(path)
+        if not dub:raw=review_cues(path,raw)
+        rows=list(split_cues(((a,min(b,v.duration),t) for a,b,t in raw if a<v.duration),c))
         write_cues(folder/"Fast Edit.srt",rows)
         if not dub:check_review(folder,final=True)
         lane=p.add_track()
@@ -297,7 +311,9 @@ def process(job):
     dest=next_path(index)
     staged=folder/("render."+ext)
     auto.event(destination=str(dest),percent=45,message="Đang xuất video")
-    export_timeline(p,staged,ExportOptions(prefer_gpu=c.get("gpu",True),crf=c.get("crf",21),
+    # Keep the AAC track at the timeline mixer rate unless explicitly overridden.
+    rate=c.get("sample_rate") or (44100 if ext in ("mp4","mov","mkv") else None)
+    export_timeline(p,staged,ExportOptions(prefer_gpu=c.get("gpu",True),crf=c.get("crf",21),sample_rate=rate,
                     normalize_output=bool(c.get("output_normalize",False)),target_lufs=float(c.get("output_lufs",-16)),
                     rate_control="bitrate" if c.get("kbps") else "crf",video_kbps=c.get("kbps") or 8000,
                     short_edge=c.get("resolution") or None,codec=c.get("codec",""),speed_preset=c.get("exportSpeed","balanced"),

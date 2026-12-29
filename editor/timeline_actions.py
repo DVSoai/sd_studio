@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from subprocess import SubprocessError
 
@@ -400,19 +401,23 @@ class TimelineActions:
         clip = self.editable_clip()
         if clip is None:
             return
-        limit = min(30., clip.duration / 1000)
+        limit = min(30., clip.duration / 2000)
         duration, accepted = QInputDialog.getDouble(self, "Fade đầu/cuối", "Thời lượng (giây)",
-                                                    min(.35, limit), .001, limit, 3)
+                                                    min(.35, limit), 0., limit, 3)
         if not accepted:
             return
         self.snapshot()
         if clip.has_audio:
-            clip.audio_tuning["fade_" + edge] = duration
+            if duration:
+                clip.audio_tuning["fade_" + edge] = duration
+            else:
+                clip.audio_tuning.pop("fade_" + edge, None)
         if clip.kind != "audio":
             length = min(clip.duration, round(duration * 1000))
             start = 0 if edge == "in" else clip.duration - length
             clip.motions[:] = [motion for motion in clip.motions if motion.effect != "fade_" + edge]
-            clip.motions.append(Motion("fade_" + edge, start, length))
+            if length:
+                clip.motions.append(Motion("fade_" + edge, start, length))
         self.changed()
 
     def clip_duration_limit(self, clip):
@@ -452,15 +457,15 @@ class TimelineActions:
         if clip is None:
             return
         self.pause()
-        before = self.project.previous_clip(clip)
-        following = sorted((item for item in self.project.clips if item.track == clip.track and item.start > clip.start),
-                           key=lambda item: item.start)
-        gap = min(clip.duration, following[0].start - (before.end if before else clip.start)) if following else 0
+        candidate = replace(self.project)
+        try:
+            candidate.ripple_delete(clip)
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
         self.snapshot()
-        self.project.discard_linked_transitions(clip)
-        self.project.clips.remove(clip)
-        for item in following:
-            item.start -= max(0, gap)
+        self.project.clips, self.project.transitions = candidate.clips, candidate.transitions
+        self.position = min(self.position, clip.start)
         self.selected_ids.clear()
         self.selected = ""
         self.changed(seek=True)

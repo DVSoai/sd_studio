@@ -1,4 +1,106 @@
-# Đối chiếu Rinachi 219 · Các mục cần kiểm tra và xử lý
+# SD Studio · Backlog 219 và đối chiếu Rinachi 221
+
+## Bảng kiểm SD Studio theo Rinachi 221
+
+**Cập nhật 29/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
+
+✅ Đã xử lý · 🟨 Đã làm một phần · 🧪 Cần kiểm thử hoặc đối chứng · ⬜ Chưa xử lý · ⏸ Tạm hoãn
+
+| Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
+|---:|---:|---:|---:|---:|---:|
+| 59 | 24 | 13 | 16 | 2 | 4 |
+
+### Ưu tiên đang mở
+
+| Mã | Trạng thái | Công việc | Điều kiện hoàn tất |
+|---|---|---|---|
+| FE01 | ✅ | Xuất toàn phim với prompt mới, 11 phần giọng mới | Cả hai MP4 có 33.894 khung, 30 FPS, −12,1 LUFS. [So từng phần](bin/phase8/long219/chinese219/Compare-clockfinal221/Review-parts.csv) |
+| FE11 | 🟨 | Độ dài lời Review | Đã chặn phản hồi từ chối, xuất lại với 11 đoạn giọng, 598 trang phụ đề và lớp chữ vàng theo cấu hình 221. Khác lời do Gemini, chưa duyệt tay từng câu. |
+| FE02 | 🟨 | Tên riêng và diễn giải sai | Soát tên theo OCR, nghe lại đoạn nghi ngờ, kiểm tra trên phim khác |
+| FE03 | 🧪 | Khôi phục phiên AI thật | Kiểm tra đăng nhập lại, xoay tài khoản và chạy tiếp phần thiếu khi được phép |
+| EV01 | 🧪 | Spin, Camera Roll, Snap Zoom, Spin Zoom và Blur In | SD đã xuất được. Cần video gốc hợp lệ cho từng hiệu ứng để so từng khung |
+| EV02 | 🟨 | Chuyển cảnh và lớp phủ còn lệch | Đã sửa cặp Parallax → Whip Pan Left và thêm tùy chọn khớp khung xoay 221. FX221H giảm từ 2,13 xuống 1,6418/255 khi bật. Còn 4 khung sai số trên 20/255 ngoài hai đoạn này. |
+| EV03 | 🧪 | Review hình ảnh không thoại | Đã thử đọc cảnh 8 giây. Cần thử tiếp viết lời, tạo giọng và xuất phim dài |
+| MA01 | 🧪 | Mốc giọng từng trang DESIRES | Đã so MP4 cùng nguồn. Cần đối chiếu mốc tự động khi Rinachi không còn báo WinError 3 |
+
+### Fast Edit và Edit Video
+
+| Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
+|---|---|---|---|
+| FE04 | ✅ | Ba chế độ Fast Edit | Đã xuất phim dài ở cả ba chế độ. [Số liệu và giới hạn](FAST-EDIT-219-AUDIT.md) |
+| FE05 | ✅ | Hàng đợi và timeline | Đã kiểm tra cờ video và âm lồng khi nhập .rnc, lớp chữ độc lập, chặn xuất timeline rỗng. [Đo trên EXE](#audit-fe-ev-221) |
+| FE06 | ✅ | Lưu tiến độ và xuất lại | Dùng lại kết quả hợp lệ, kiểm tra WAV hỏng, tiếp tục từ phần đã lưu |
+| FE07 | ✅ | Tổng hàng đợi và nhật ký | Tính theo trọng số từng bước, log từng lượt viết và tạo giọng, thử hàng hai video |
+| FE08 | ✅ | Phụ đề Lồng tiếng | Mốc từng từ, tách và ghép câu theo khoảng nghỉ, mốc cuối theo giọng thực |
+| FE09 | ✅ | Review phim | Prompt theo thể loại, ngữ cảnh, hạn chế lặp, tốc độ đọc, ghép và làm mượt điểm nối |
+| FE10 | 🧪 | So sánh cả ba chế độ sau mọi lần sửa | Cần đồng nhất phụ đề đầu vào, nguồn AI và cấu hình giọng. Không dùng thời gian chạy lại để so tốc độ nhận dạng |
+| EV04 | ✅ | Mở .rnc độc lập | Đã mở 2 dự án thật, nhập thành bản sao. SD không cần gọi Rinachi |
+| EV05 | ⏸ | Khóa riêng của SD Studio | Thiết kế khi chốt định dạng lưu. Không đóng gói khóa của ứng dụng khác |
+| EV06 | ✅ | Keyframe và preview | Đường cong Bézier, đảo easing, proxy khi lỗi phát, lớp sóng âm |
+| EV07 | ✅ | Che phụ đề và OCR | Dò dải chữ, lưu khoảng nguồn, quản lý giọng theo vai và lịch sử |
+| EV08 | ✅ | Xuất video | Direct 1-Pass, chia đoạn dài, điểm khôi phục, nhật ký, thử QSV và ghép âm thanh |
+| EV09 | 🧪 | Tình huống xuất lỗi | Đã mô phỏng 3 ngưỡng treo và theo dõi tệp tăng dung lượng. Còn mất điện, đầy đĩa, GPU khác và Turbo |
+| EV10 | 🧪 | Biên tập nhiều lớp | Đã thử kéo mép, khóa, dồn lớp, Che Sub, watermark, fade, khung tự động và chọn chuyển cảnh sát nhau. Đã xuất tổ hợp 11 lớp trong SD. Chưa so từng thao tác của tổ hợp này trong Rinachi. |
+| EV11 | 🧪 | Nhập và xuất dự án phức tạp | Đã sửa ưu tiên keyframe gốc khi clip có chuyển cảnh ở cả hai đầu. Kiểm tra nhập .rnc → lưu bản SD → mở lại và xuất cả 2 và 8 lớp. Còn các tổ hợp gain, kiểu chữ, hiệu ứng khác và xuất ngược .rnc. |
+
+### Kho, Tải video và Manga
+
+| Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
+|---|---|---|---|
+| KH01 | ✅ | Kho video | Ảnh bìa, tìm kiếm giữ lựa chọn, chọn khoảng, menu chuột phải, quét và phát hiện tệp hỏng |
+| KH02 | ✅ | Ghép và phát .rnv | Ghép ảo, lịch sử, tiến trình phát riêng, tốc độ, âm lượng và toàn màn hình |
+| KH03 | 🟨 | Bộ chọn Kho | Đã nối Fast Edit. Kiểm tra tiếp Editor, TTS, ảnh và Auto |
+| KH04 | 🧪 | Trình phát nâng cao | Kiểm chứng nạp trước tập kế, đồng bộ âm thanh và chuyển tập liên tục |
+| TV01 | ✅ | Tải video và hàng đợi | Giữ chất lượng từng mục, chống trùng, tiến độ, cache, tải tiếp MP4 có ETag mạnh |
+| TV02 | ✅ | Thử phiên khách và theo dõi | Đã thử TikTok, Facebook và mùa trung gian của 2 phim Hongguo. [Chi tiết](KHO-TAI-VIDEO-219.md) |
+| TV03 | 🧪 | Nguồn bị giới hạn | Cần link Mạn kịch thật, hồ sơ đăng nhập và trường hợp giới hạn khu vực |
+| TV04 | 🧪 | Danh mục và tìm kiếm | 219 ẩn Hôm nay, TMDB và Dramabos. Không tự thêm tab. Rà tìm kiếm theo nguồn và bộ lọc |
+| MA02 | ✅ | Review Manga 221 | Hộp thoại gộp, OCR khi thiếu chữ, viết theo lô, tạo giọng, xuất 24 trang DESIRES |
+| MA03 | ✅ | Cuộn và chuyển cảnh | Cuộn liền hoặc từng trang, hai hướng, tốc độ, 8 chuyển cảnh và hoàn tác |
+| MA04 | 🟨 | Tải manga và Kho manga | Đã có 5 nguồn. Rà cache, tải song song, tiến trình riêng, nhiều thư mục và đọc tiếp |
+| MA05 | 🟨 | Đọc và sửa truyện | Kiểm tra tải ảnh khi cuộn, neo vị trí, chương, panel, cọ, thu phóng và phục hồi tệp lỗi |
+| MA06 | 🧪 | Sản xuất truyện | Đối chiếu camera giữa xem trước và video, xuất SRT từng trang và dự án .rcomic nhiều lớp |
+
+### Giọng đọc, nhận dạng, phụ đề và AI
+
+| Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
+|---|---|---|---|
+| TT01 | ✅ | TTS | Đã xuất thử Edge, Google, CapCut và VieNeu. Có kiểm PCM và thử lại câu lỗi |
+| TT02 | 🟨 | Chất lượng TTS | Đối chiếu tiếp chuẩn hóa âm lượng, giữ âm sắc, nghe khi đang tải và hiệu ứng theo nguồn |
+| TT03 | 🟨 | Hồ sơ giọng clone | Đã sửa lựa chọn theo ngôn ngữ. Cần thử micro, thiết bị thu, waveform và Chatterbox |
+| ST01 | ✅ | Nhận dạng | Đồng bộ 16 kHz, chọn CUDA theo VRAM, dự phòng CPU, lọc lời hát theo thiết lập |
+| ST02 | 🧪 | Phần cứng STT | Xác nhận CUDA thật với nhiều kích thước model, kiểm tra khi thiếu VRAM |
+| ST03 | ⏸ | Dịch sau nhận dạng | Theo yêu cầu tạm hoãn. So nội dung và thời gian từng câu cho tất cả nguồn |
+| ST04 | 🟨 | Dịch hội thoại dài | Rà phong cách, nhất quán tên, chia lô, sửa riêng câu lỗi và tiếp tục sau mất mạng |
+| SU01 | ✅ | Phụ đề Qt | Đọc và chỉnh SRT, chuẩn hóa mốc thời gian, kiểm thử trang phụ đề |
+| SU02 | 🧪 | Xuất phụ đề | Rà ghi đè, thay đuôi tệp, loại chữ logo, dòng nối và giới hạn dòng |
+| AI01 | ✅ | Cấu hình AI | Ưu tiên nguồn, giới hạn 2 × 4, lô Web/API 20/50, điều chỉnh khi lỗi và chuyển cấu hình cũ |
+| AI02 | 🟨 | Phiên Web | Kiểm lại xác minh ChatGPT khách, hồ sơ, đính kèm ảnh, phục hồi phiên và dùng chung trình duyệt |
+| AI03 | ⏸ | API đám mây thật | Đợi khóa thử được cấp, gồm Claude và Grok. Không lưu khóa trong tài liệu |
+| AI04 | 🟨 | AI MCP | Đã có cửa sổ Qt, nhóm công cụ theo trang và xử lý tác vụ chờ. Rà gateway, quyền dữ liệu, công cụ và khôi phục phản hồi |
+
+### Auto, công cụ và hệ thống
+
+| Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
+|---|---|---|---|
+| AU01 | ✅ | Lịch và nhật ký Auto | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
+| AU02 | 🟨 | Auto nhiều nguồn | Kiểm lại nguồn series, chọn Kho, đăng ký kết quả, theo dõi lời thoại và khóa thao tác |
+| AU03 | 🧪 | Đăng video | Kiểm tra OAuth nhiều kênh, chia khối TikTok trên 16 MB, ảnh bìa và tiếp tục tải. Chưa đăng công khai để thử |
+| AU04 | 🧪 | Chạy máy khác | Xác nhận worker không cần Python trên PATH và mở được lịch cũ |
+| HT01 | ✅ | Khởi động và cấu hình | Cửa sổ chính Python Qt, Thiết lập chung, Trung tâm tài nguyên và dữ liệu đã có |
+| HT02 | ✅ | Dung lượng build | Dọn bản build cũ, giữ bản sao gần nhất. Ngày 29/12 giảm từ 41,21 xuống 13,53 GiB |
+| HT03 | ⬜ | Hoàn tất chuyển sang Qt | Thay các tiện ích hệ thống còn dùng WinForms, sau đó gỡ phụ thuộc SDStudio.Services.exe |
+| HT04 | ⬜ | Công cụ sáng tạo | Trình chỉnh ảnh tích hợp, Soạn lời thoại và biên tập SRT đa ngôn ngữ |
+| HT05 | 🟨 | Hỗ trợ và vận hành | Rà chủ đề, dọn theo nhóm, kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
+| HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
+
+**Cách cập nhật** — Khi xử lý một mục, sửa ngay dòng có mã tương ứng và thêm bằng chứng vào nhật ký. Chỉ đánh ✅ khi đã kiểm tra đúng phạm vi. [Đối chiếu mã 219 và 221](AUDIT-219-LOGIC.md) · [Fast Edit](FAST-EDIT-219-AUDIT.md) · [Kho và Tải video](KHO-TAI-VIDEO-219.md)
+
+---
+
+## Nhật ký đối chiếu và báo cáo gốc
+
+Các nhận xét bên dưới được giữ theo thời điểm ghi nhận. Bảng ở đầu tệp thể hiện trạng thái hiện tại.
 
 ## Rà lại 219 trước Edit Video
 
@@ -459,3 +561,118 @@ Dùng film.mp4 dài 18 phút 50 giây, Whisper Small, zh, Gemini Web khách, Cap
 - Đã bỏ nghỉ 105 ms gán cứng khi không đặt. Mật độ 100%, gap và pause đều 0, hai cửa sổ tiếp giáp trong 25 ms thì dò đỉnh PCM mỗi 10 ms. Phân bổ thời gian dư vào khoảng nghỉ 85–380 ms, giữ đuôi tối đa 75 ms, đặt mốc tiếp theo cách cuối tiếng 180 ms khi đủ chỗ. Không sửa tệp giọng cache. Nâng revision Review lên 9. Với 11 đoạn giọng thật đã lưu, 10 điểm nối đo được 250–290 ms kể cả khoảng trống đầu đoạn sau. Xem bin/edit221/join-marks.json và Review-joins-221.mp4 (12 giây, 360 khung, AAC).
 - Mờ đen và chớp trắng phủ cả lớp trên, xem trước sin² theo curve, xuất làm tròn từng nửa theo FPS. Module lấy từ EXE Release qua 88/88 test, còn cảnh báo Opus. Hủy rồi tiếp tục xuất theo đoạn 82 khung, sai số độ sáng 0 và PCM giống bản liền mạch. Chưa bao phủ mất điện và mọi điểm ngắt.
 - Đối chiếu bản FX221H.mp4 Rinachi đã xuất trước đó, 2.586 khung, MAE RGB 2,13/255. Mờ đen 1,01, chớp trắng 1,25. Xem bin/edit221/fx/joins-metrics.csv và joins-frames.csv. Cặp Parallax / Whip Pan Left chung clip vẫn khác vì giữ đủ hình. Năm hiệu ứng không có bản đối chứng riêng vẫn giữ lưu ý cũ. Tệp xuất so sánh tạm đã dọn.
+
+### 221 · Kiểm tra Review ngày 29/12/2026 và dọn bản build
+
+- Cùng film.mp4, tiếng Trung, CapCut BV074_streaming tốc độ 100. Rinachi nhận dạng lại, có chuyển nguồn AI khi Gemini Web không ổn định. SD dùng aligned.srt 210 câu có sẵn. Gemini Web viết mới 11 phần, phần 3 viết lại sau khi lọc từ nhiễu. Ghép checkpoint chữ từ hai lượt và tạo mới toàn bộ 11 phần giọng. Không dùng phép đo này để kết luận tốc độ STT.
+- MP4 thực tế Rinachi / SD dài 1129,800 / 1129,767 s, cùng −12,1 LUFS, đỉnh −1,8 / −1,9 dBTP. Lời kết thúc 974,038 / 859,759 s. Kiểm tra theo phần tại bin/phase8/long219/chinese219/Compare-221/Review-parts.csv. Còn tên đáng nghi ở cả hai bên. Chưa kiểm chứng toàn bộ nội dung bằng tai.
+- Đã sửa lỗi dọn thư mục chứa kịch bản, lọc nhiễu nhận dạng, bổ sung nhật ký theo phần, tỷ lệ hàng đợi và một mục tiêu độ dài theo tốc độ giọng đo được. Cần chạy lại toàn phim với prompt chốt sau lượt xuất trên, cùng nguồn AI và đầu vào để đánh giá đuôi chưa có giọng. Release đã qua 94 kiểm thử và xuất clip 5 s, xác minh giải mã.
+- bin từ 41,21 còn 13,53 GiB. Chỉ dọn bản đóng gói cũ, bản thử, WAV thử lỗi và video thử trùng. Giữ bản sao Release gần nhất, thư mục có liên kết và dữ liệu dự án. Chi tiết bin/edit221/size-before.txt, size-audit.txt, cleanup221.csv.
+
+### FE01 và FE11 · Review đầy đủ ngày 29/12/2026, 16h06
+
+- EXE Release, cùng film.mp4, SRT Trung 210 câu, Gemini Web viết lại, CapCut BV074_streaming tốc độ 100. 11 WAV khác nhau tạo từ 15h38 đến 15h42. Bỏ khoảng 85–100% còn sót trong prompt tiếng Việt, kiểm thử trực tiếp yêu cầu gửi AI.
+- Sửa sai lệch một khung khi âm thanh dài hơn hình 40 ms ở cả nhập Fast Edit và tạo dự án Review. Lần xuất cuối giữ chính xác WAV mới, kiểm bằng SHA-256. 96 kiểm thử đạt. Hai bên cùng 480×200, 33.894 khung và 1.129,800 giây. Cùng −12,1 LUFS, đỉnh SD −1,9 và Rinachi −1,8 dBTP.
+- SD 4.038 từ, lời kết thúc 846,293 giây. Rinachi 221 bản (10) 4.721 từ, kết thúc 974,038 giây. Khoảng nghỉ cộng lại đều 1,050 giây. Còn nghi vấn Phàm Thành và Hoắc/Họa Hứa Niên. Rinachi nhận dạng lại và có chuyển nguồn AI, không thể quy chênh lệch cho riêng prompt. Chưa nghe thủ công toàn bộ. Tệp đo tại bin/phase8/long219/chinese219/Compare-clockfinal221/metrics.json.
+
+## FE11 · Kiểm tra cùng SRT và Gemini Web ngày 29/12/2026
+
+Cả hai bên dùng film.mp4 (1.129,79 s), aligned.srt SHA-256 8A41991311516409FEA3F5DC60AD3FE0E3C1074EE2F18DC46F821CAC41A3AFA2, Gemini Web, Review đầy đủ và CapCut BV074_streaming 100%. Rinachi đã khôi phục thứ tự Gemini Web → ChatGPT Web → Google Dịch.
+
+- So sánh cũ 974,038 và 846,293 s lệch 127,745 s, chưa kiểm soát nguồn AI và transcript. Lần mới đổi cả mốc tham chiếu.
+- SD 1 là lượt chạy EXE toàn phim với giọng mới, sau khi sửa hiệu chuẩn, mục tiêu từ và căn tốc độ tối đa 1,18×. SD 2 và 3 chỉ viết kịch bản lần nữa. SD mới dùng module từ EXE sau khi bổ sung target_length, length_unit, duration_seconds và bỏ ràng buộc số đoạn cho Review đầy đủ. Các lượt cùng 208 dòng đã làm sạch và 11 cửa sổ. SD mới đã tạo WAV mới đủ 11 phần từ kịch bản lần 4 bằng CapCut, chưa render lại MP4. Thời điểm cuối 1098.319 s, chênh +23.225 s với Rinachi.
+- Hai MP4 đều −12,1 LUFS. Với tốc độ từng phần của Rinachi, chênh số từ tương ứng −115,605 s. Nhịp đọc và độ dài câu bù 17,056 s, khoảng nghỉ giữa các phần bù 0,525 s. Đây là phép phân rã theo số từ, không chứng minh quan hệ nhân quả.
+- WAV riêng của Rinachi và SD 1 lần lượt −11,88 và −11,93 dBFS RMS. Các khung 20 ms vượt −45 dBFS cộng lại 965,24 và 870,06 s.
+- Tổng trong bảng không gồm khoảng nghỉ giữa các phần. Số từ tách theo khoảng trắng. Mới có một lượt Rinachi dùng đúng SRT này. Chưa kết luận độ biến thiên riêng của Rinachi.
+
+| Phần | Rinachi từ | SD 1 từ | SD 2 từ | SD 3 từ | SD mới từ | Rinachi giây | SD 1 giây | SD 1 trừ Rinachi (s) | SD mới giây | SD mới trừ Rinachi (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 546 | 331 | 385 | 275 | 542 | 102.708 | 69.475 | -33.233 | 102.708 | 0.0 |
+| 2 | 533 | 539 | 344 | 479 | 524 | 102.708 | 107.715 | 5.007 | 102.708 | 0.0 |
+| 3 | 539 | 411 | 378 | 476 | 550 | 102.709 | 83.715 | -18.994 | 102.709 | 0.0 |
+| 4 | 507 | 375 | 550 | 536 | 555 | 102.708 | 78.155 | -24.553 | 102.708 | 0.0 |
+| 5 | 440 | 418 | 385 | 422 | 548 | 97.045 | 87.645 | -9.4 | 102.708 | 5.663 |
+| 6 | 540 | 495 | 459 | 442 | 463 | 105.735 | 102.325 | -3.41 | 98.105 | -7.63 |
+| 7 | 545 | 309 | 373 | 397 | 537 | 105.029 | 65.085 | -39.944 | 106.235 | 1.206 |
+| 8 | 561 | 441 | 417 | 514 | 489 | 102.708 | 92.045 | -10.663 | 102.815 | 0.107 |
+| 9 | 411 | 537 | 452 | 534 | 517 | 90.555 | 107.285 | 16.73 | 103.258 | 12.703 |
+| 10 | 353 | 466 | 523 | 431 | 442 | 77.995 | 97.515 | 19.52 | 90.965 | 12.97 |
+| 11 | 397 | 412 | 491 | 378 | 413 | 84.668 | 85.059 | 0.391 | 82.875 | -1.793 |
+| Tổng | 5372 | 4734 | 4757 | 4884 | 5580 | 1074.568 | 976.019 | -98.549 | 1097.794 | 23.226 |
+
+Tệp đo trong bin/phase8/long219/chinese219/Compare-sameSrt221 gồm Review-parts.csv, Gemini-4-runs.csv và metrics.json.
+
+## FE11 · Đo lặp lại Gemini Web trên bản cuối 29/12/2026
+
+Cùng SRT, chọn tiếng Trung, Review đầy đủ, 11 phần, CapCut BV074_streaming 100%. Lượt 1 mỗi bên từ lần đo trước, thêm hai lượt mới mỗi bên. SD2 xuất trực tiếp bằng EXE, SD1 và SD3 đo WAV qua module đóng gói. Bỏ lượt chỉ render lại giọng đã lưu. Đã khôi phục ba nguồn AI của Rinachi.
+
+| Lượt | Số từ | Kết thúc giọng (s) | Tệp | LUFS |
+|---|---:|---:|---|---:|
+| R1 | 5372 | 1075,093 | (11).mp4 | −12,1 |
+| R2 | 5061 | 1006,207 | (12).mp4 | −12,1 |
+| R3 | 5615 | 1122,526 | (13).mp4 | −12,0 |
+| SD1 | 5580 | 1098,319 | WAV | — |
+| SD2 | 5462 | 1095,636 | stable221-review/film - Fast Edit.mp4 | −12,1 |
+| SD3 | 5544 | 1111,903 | WAV | — |
+
+R2 phần 6 đọc lời từ chối của Gemini, 19 từ trong 3,425 giây. Giữ số liệu để truy vết, loại khỏi trung bình đối chứng nội dung. SD trung bình 1101,953 giây, R1 và R3 trung bình 1098,810 giây. Hai nhóm lệch 3,14 giây. Mẫu nhỏ, khác biệt theo từng phần còn lớn. Chưa duyệt thủ công từng câu.
+
+Đã giải mã cả bốn MP4, H.264/AAC, 480×200, 30 fps, 1129,8 giây. Khung giây 312 của Rinachi có lớp Khoảnh khắc vàng và phụ đề lớn hơn. Không dùng để kết luận giống hình ảnh. Dữ liệu ở bin/phase8/long219/chinese219/Stability221 gồm Parts.csv, Scripts.csv, 11.json, 12.json, 13.json, SD.json và hai khung mẫu.
+
+## FE11 · Chặn lời từ chối trước khi tạo giọng ngày 29/12/2026
+
+| Hạng mục | Kết quả |
+|---|---|
+| Tái hiện | Bản cũ chấp nhận câu từ chối R2 với cảnh ít thoại. Chưa thấy lỗi này trong ba lượt SD đo trước đó. |
+| ✅ Release | 107 kiểm thử đạt, gồm 7 ca mới. Kiểm tra phản hồi, phần đã lưu và kịch bản trước khi đọc. Chỉ viết lại phần lỗi, dừng báo lỗi nếu hết lượt mà vẫn bị từ chối. |
+| ✅ Thử trên bản sao SD2 | Chèn câu từ chối R2 vào phần 6 và phát lại ở phản hồi đầu. Gemini Web thật viết lại 463 từ, CapCut BV074_streaming tạo giọng mới 96,345 giây. 10 phần khác giữ nguyên chữ và từng byte WAV nguồn. |
+| Phạm vi | Ghép WAV đủ 11 phần dài 1084,906 giây. Chưa xuất lại MP4 ở lần thử này. Bộ nhận diện dựa trên mẫu câu Việt và Anh. |
+
+Tệp kiểm chứng trong bin/phase8/long219/chinese219/guardlive221 gồm Part-06.wav, Review-phim.wav và Loi-dan.txt. Nhật ký guardlive221.log và bin/edit221/verify-guard221.log.
+
+## FE11 · Đối chứng hình và tiếng trên MP4 Release ngày 29/12/2026
+
+| Kiểm tra | Rinachi 221 | SD Studio |
+|---|---|---|
+| ✅ Video | R1 và R3 có 33.894 khung | H.264, 480×200, 30 fps, 33.894 khung, 1129,8 giây |
+| ✅ Âm thanh | AAC 44,1 kHz stereo | AAC 44,1 kHz stereo, âm gốc 0,30 và lời dẫn 1,00 |
+| ✅ Đo toàn phim | −12,1 và −12,0 LUFS, đỉnh −1,7 và −1,8 dBTP | -12,0 LUFS, đỉnh -1,9 dBTP |
+| ✅ Lớp chữ | Khoảnh khắc vàng, Georgia 33, giữa hình | Nạp theo dự án đối chứng. Giữ trọn phim, kể cả sau lời dẫn |
+| ✅ Phụ đề | Be Vietnam Pro 33, một dòng 42 ký tự, ngắt theo độ dài trang | 11 phần giọng đã sửa, 598 trang. Kiểm tra nét chữ trên khung giữa từng trang và 2 khung sau lời dẫn |
+| 🟨 Nội dung và hình ảnh | Hai kịch bản Gemini độc lập | Có khác câu chữ và độ mềm của bóng, không thêm dấu phẩy thừa đầu dòng. Chưa đối chiếu thủ công từng câu |
+
+Bản Release gọi trình xử lý Python trong editor/fast_worker.py. Tệp và số liệu nằm ở bin/phase8/long219/chinese219/visual221-final, đường dẫn trong result.json. Đối chứng dùng lại MP4 (11) và (13). Test hồi quy 114 ca đạt, nhật ký bin/edit221/verify-visual221.log.
+
+<a id="audit-fe-ev-221"></a>
+## Rà soát Fast Edit và Edit Video · Rinachi 221 · 29/12/2026
+
+Đã đọc mã 221 trong `Desktop/dichnguoc/studio_221_decrypted.zip` theo `module_map_221.json`. Đối chiếu tĩnh và kiểm thử SD Studio. Chưa chạy lại GUI Rinachi hoặc ba lượt phim dài trên EXE này.
+
+| Mục | Điểm đối chiếu 221 | Kết quả trên SD Studio |
+|---|---|---|
+| FE05 | fast_edit.document và pipeline.export_readiness | Nhận video_enabled và narration_enabled. Tắt video cũng tắt âm gốc. Chặn cấu hình không có đối tượng trước khi chạy. |
+| EV07 | Che Sub và tham chiếu layer | Bỏ liên kết layer đã xóa. Giữ vùng che theo mốc nguồn. Không lỗi với ID cũ không tồn tại. |
+| EV09 | export_watchdog.ExportWatchdog.observe | Kiểm tra số khung, thời gian, dung lượng FFmpeg và tệp đích, CPU và I/O. Mô phỏng không hoạt động 120 s, chưa có khung 180 s, ngừng tiến triển khi còn hoạt động 360 s. |
+| EV10 | editor_v2.ripple_delete, split_item, _trim_item, trim_selected_to_playhead, apply_fade_preset | Dồn các lớp không khóa, từ chối thay đổi gây chồng clip. Tách độc lập tham số, giới hạn mép theo thời lượng nguồn, tốc độ và clip kề. Giới hạn fade từng đầu ở nửa clip. |
+| EV10 | editor_shell, layer_model, _sync_auto_canvas và _change_aspect | Khung tự động ưu tiên video sớm nhất, xét thứ tự lớp nếu cùng mốc rồi đến video trong kho dự án. Kích thước lưu thủ công của dự án SD cũ được giữ lại. Thử Qt hoàn tác, làm lại và xuất MP4 dọc 180 × 320. |
+
+Release SHA-256 bắt đầu bằng `341AC21AA51F`. Bộ kiểm thử nạp mô-đun trong EXE khi có và mã Python bổ trợ cho worker. 131 kiểm thử đạt, gồm 17 trường hợp mới trong `editor/test_finalaudit221.py`. Hai lượt `--fast-edit-batch` trên EXE cùng clip đỏ có âm 440 Hz và chữ SD đều đủ 60 khung. Đỉnh âm khi bật video 0.0941, khi ẩn 0, lớp chữ vẫn hiện. Chỉ lưu kết quả đo trong `bin/edit221/audit-batch.json` và nhật ký `bin/edit221/verify-canvas221.log`.
+
+Còn mở FE02, FE03, FE10, FE11, EV01, EV02, EV03, EV09, EV10, EV11. EV05 tạm hoãn. Chưa chuyển sang KH03.
+
+### Edit Video · Parallax, Whip Pan Left và tổ hợp nhiều lớp · Release E60FE3295D1D
+
+Đã mở FXsolo11 trên Rinachi 221, đối chiếu thẻ Chuyển cảnh, timeline và preview. Đã đọc layer_exporter, editor_v2 và layer_timeline bản 221. Dùng lại MP4 xuất từ Rinachi 221 làm mốc, xuất mới ở SD. Sai số dưới đây là trung bình trị tuyệt đối của chênh lệch từng kênh RGB trên thang 255, so cùng chỉ số khung hình từ 0.
+
+| Dự án | Số khung | Kết quả |
+|---|---:|---|
+| FX221H · 94 clip, 40 chuyển cảnh | 2586 | Bật khớp 221. Parallax 15–16 giây đạt 1,4110, Whip Pan Left 16–17 giây đạt 1,6522. Toàn tệp 1,6418. Khung 1566, 1710, 1806 và 1950 còn trên 20. |
+| FXsolo11 · cặp nối tiếp | 68 | Bật khớp 221 đạt 1,3386, mặc định đạt 21,1932. Ở giây 1, vùng đen của MP4 gốc là 55,72%, SD bật khớp 55,55%, mặc định 0%. Giữ mặc định đầy khung giống preview. |
+| FXsolo9 · chuyển cảnh tách rời | 158 | Parallax 0,7662 và Whip Pan Left 1,6613. Khung 37 và 97 của gốc đen hoàn toàn trong khi SD còn hình. |
+| LayersAB221 · 2 lớp | 180 | Toàn ảnh 0,1018, vùng góc trên phải 0,4311. Hai bản đều im lặng. |
+| TestLayers221 · 8 lớp | 60 | Toàn ảnh 0,0095. Âm thanh quy về mono 44,1 kHz cùng 89.088 mẫu, tương quan 0,999991. |
+| Overlay11 · thử riêng SD | 68 mỗi bản | Ghép từ FXsolo11 và TestLayers221, 11 lớp, 9 đối tượng, 3 chuyển cảnh. Thử cả hai chế độ, kiểm tra chữ động tại 5 mốc, video thu nhỏ và âm thanh. Chưa có MP4 Rinachi của tổ hợp này. |
+
+Ở dự án nhập có cặp Parallax → Whip Pan trên clip phù hợp, bật “Khớp khung xoay 221” trong thiết lập xuất nếu cần tái hiện vùng đen. Không áp dụng dịch khung cho clip có keyframe biến đổi thủ công, crop hoặc chuyển động riêng.
+
+Đã mở 3 bản sao trong tiến trình --editor của EXE Release, không thay đổi tệp gốc. 136 kiểm thử đạt với bộ nạp mô-đun đóng gói, có 5 bài mới trong editor/test_paired_edges221.py. Đo xuất qua export_timeline nạp từ EXE. Kết quả ở bin/edit221/whip221-1798551965224050200/scores.json, combo.json và các CSV. Nhật ký ở bin/edit221/verify-whip221.log.

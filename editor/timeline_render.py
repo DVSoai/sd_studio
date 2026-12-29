@@ -6,7 +6,7 @@ from errno import EINVAL, EPIPE
 from functools import lru_cache
 from hashlib import file_digest
 import json
-from math import hypot, isfinite, pi, sin
+from math import ceil, hypot, isfinite, pi, sin
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +15,7 @@ from uuid import uuid4
 from time import monotonic
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QTextLayout, QTextOption
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QTextLayout, QTextOption
 
 from animation_curves import expression
 from editor_catalog import TEXT_STYLES
@@ -69,10 +69,19 @@ def waveform_frame(project, clip, position, analyzer):
 
 
 def text_font(clip, local, width):
+    fast = clip.text_effects.get("fast_points")
+    if fast:
+        from fast_style import load_caption_fonts
+        load_caption_fonts()
     font = QFont(clip.font_family)
     if clip.watermark is not None:
         font.setItalic(clip.watermark.italic)
-    font.setPixelSize(max(1, round(property_value(clip, "font_size", local) * width / 1280)))
+    nominal=round(property_value(clip, "font_size", local) * width / 1280)
+    if fast or clip.text_effects.get("imported_points"):
+        # Use 96 dpi points, independent of the desktop display scale.
+        font.setPixelSize(round(max(12,nominal)*96/72))
+    else:
+        font.setPixelSize(max(1,nominal))
     font.setWeight(QFont.Weight(round(property_value(clip, "font_weight", local) / 100) * 100))
     return font
 
@@ -150,6 +159,30 @@ def paint_text(painter, clip, local, width, height):
         def draw_text(dx=0, dy=0):
             painter.drawText(extent.translated(dx, dy), flags, clip.text)
 
+    if (clip.text_effects.get("imported_points") and clip.style == "plain"
+            and not lines and "\n" not in clip.text and bounds.width() < width * .86
+            and not property_value(clip, "glow_intensity", local)
+            and not property_value(clip, "text_stroke", local)):
+        # 221 rasterizes a centered text path into a transparent overlay.
+        metrics = QFontMetricsF(font)
+        path = QPainterPath()
+        path.addText(-metrics.horizontalAdvance(clip.text) / 2,
+                     metrics.ascent() - metrics.lineSpacing()/2, font, clip.text)
+        style = text_style(clip)
+        shadow = style.get("shadow_blur",0)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if shadow > 0:
+            color = QColor(style.get("shadow", "#000000"))
+            color.setAlpha(150)
+            pen = QPen(color, max(1., shadow * factor * 1.5))
+            pen.setJoinStyle(Qt.RoundJoin)
+            painter.strokePath(path.translated(style.get("shadow_dx",0),style.get("shadow_dy",2)), pen)
+        outline = property_value(clip,"outline_width",local) if style.get("outline_enabled",True) else 0
+        painter.setPen(QPen(QColor(style.get("outline","#090A0E")),outline * factor,
+                            Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin) if outline else Qt.NoPen)
+        painter.setBrush(QColor(clip.color))
+        painter.drawPath(path)
+        return
     if clip.watermark is not None and clip.watermark.background:
         color = QColor(clip.watermark.background_color)
         color.setAlphaF(clip.watermark.background_opacity)
@@ -303,7 +336,7 @@ def wipe_path(direction, t, width, height):
 def sampled_edge(edge, side, progress):
     """Match 221's edge keyframe grid instead of easing the whole pair twice."""
     from effects_engine import evaluate_edge_transition
-    samples = max(2, min(12, round((edge.duration // 2) * .012)))
+    samples = edge.sample_count()
     t = max(0., min(1., progress)) * samples
     lo = min(samples - 1, int(t))
     a = evaluate_edge_transition(edge.effect, lo / samples, side, edge.params)
@@ -340,10 +373,43 @@ def iris_in_frame(layer, reveal, swirl):
     return image
 
 
-def draw_pair(painter, outgoing, incoming, edge, position, frame_at, width, height, progress):
+def legacy_whip_offsets(project):
+    """Source frames before 221 enables rotate still use its diagonal overlay origin."""
+    if not project.imported_layers:
+        return {}
+    clips = {c.id: c for c in project.clips}
+    fades = {e.incoming for e in project.transitions if e.paired and e.effect == "parallax"}
+    result = {}
+    for edge in project.transitions:
+        c = clips.get(edge.outgoing)
+        if not (edge.paired and edge.effect in ("whip_left", "whip_right")
+                and c and c.kind in ("video", "image") and c.id in fades
+                and not any(c.keys.get(k) for k in ("rotation", "scale", "x", "y"))
+                and not c.base_value("rotation") and c.base_value("scale") == 1
+                and not c.motions and not c.crop and not any(c.crop_edges)):
+            continue
+        # Rotation starts 40 ms before the first non-neutral interval, in
+        # stream-local time. Its input PTS is truncated to a whole frame.
+        start = c.start * project.fps // 1000
+        active = (c.duration - edge.duration // 2 - 40) * project.fps
+        result[c.id] = start + max(0, (active + 999) // 1000)
+    return result
+
+
+def draw_pair(painter, outgoing, incoming, edge, position, frame_at, width, height, progress,
+              *, export_fps=None):
     from effects_engine import REVEAL_TRANSITIONS
     for clip, side in ((outgoing, "out"), (incoming, "in")):
         state = sampled_edge(edge, side, progress)
+        if export_fps and edge.effect in ("whip_left", "whip_right") and clip.kind in ("image", "video"):
+            # FFmpeg evaluates rotate on input PTS and overlay on output PTS.
+            # overlay truncates its top-left coordinate after subtracting half
+            # the rotated canvas, even when the result is negative.
+            half = ceil(hypot(width, height) / 2)
+            x = property_value(clip, "x", position - clip.start) * width
+            state["x"] = (int(x + state["x"] * width - half) + half - x) / width
+            fraction = (clip.start * export_fps % 1000) / export_fps
+            state["rotation"] = sampled_edge(edge, side, progress + fraction / (edge.duration // 2))["rotation"]
         motion = tuple(state[k] for k in ("x","y","scale","rotation","opacity"))
         if side == "in" and edge.effect in REVEAL_TRANSITIONS:
             mode = {"slide_left":"wipe_left", "slide_right":"wipe_right", "slide_up":"wipe_up",
@@ -377,7 +443,7 @@ def transition_overlay(edge, progress, preview):
     return amount*(.92 if white else 1.), "white" if white else "black"
 
 
-def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, fps=None):
+def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, fps=None, *, exporting=False):
     start, finish = edge.bounds(incoming)
     # Overlay movement uses continuous time. Alpha masks instead count frames
     # from the incoming stream, which can start half a frame before the cut.
@@ -386,7 +452,7 @@ def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width
         origin = (start * fps // 1000) * 1000 / fps
     if edge.paired:
         return draw_pair(painter, outgoing, incoming, edge, position, frame_at, width, height,
-                         min(1.,max(0.,(position-origin)/(finish-start))))
+                         min(1.,max(0.,(position-origin)/(finish-start))), export_fps=fps if exporting else None)
     progress = min(1, max(0, (position - origin) / (finish-start))) ** edge.params.get("curve", 1)
     frame = evaluate_transition(edge.effect, progress, "linear" if edge.paired else "smooth")
     zoom = edge.params.get("zoom", 0) * sin(pi * frame.progress)
@@ -452,18 +518,19 @@ def past_overlap_source(project, clip, position):
     if clip.kind != "video" or not project.imported_layers:
         return False
     edge = project.transition_into(clip)
-    if not edge or edge.overlap_extension is None:
-        return False
+    # Unpaired overlays have no tpad. Holding their last decoded frame
+    # past EOF hides the underlying track until the nominal clip end.
+    padding = (edge.overlap_extension or 0) if edge else 0
     media = project.media.get(clip.path)
-    if not media or media[0] != "video":
+    if not media or media[0] != "video" or media[1] <= 1:
         return False
     # FFmpeg rounds the speed-adjusted source and tpad separately.
     frames = int(max(0, media[1] - clip.trim) * project.fps / (1000 * clip.speed) + .5)
-    frames += (edge.overlap_extension * project.fps + 500) // 1000
+    frames += (padding * project.fps + 500) // 1000
     return (position - clip.start) * project.fps + 1e-6 >= frames * 1000
 
 
-def compose(project, position, frame_at, resolution=None, *, preview=False):
+def compose(project, position, frame_at, resolution=None, *, preview=False, legacy_offsets=None):
     width, height = resolution or (project.width, project.height)
     canvas = QImage(width, height, QImage.Format.Format_RGBA8888)
     canvas.fill(0xff000000)
@@ -471,13 +538,59 @@ def compose(project, position, frame_at, resolution=None, *, preview=False):
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         overlays = []
-        for track, clips, edge in project.presentation_tracks(position):
+        for track, clips, edge in project.presentation_tracks(position, exporting=not preview):
             if not track.visible:
                 continue
             if project.imported_layers:
                 clips = [c for c in clips if not past_overlap_source(project, c, position)]
                 if not clips:
                     continue
+            # LayerExportWorker uses inclusive between(t,start,end) on looped
+            # stills. On a frame-aligned cut the old image can remain beneath
+            # the new one. FFmpeg evaluates t as PTS * av_q2d(time_base),
+            # which can be one ULP earlier than the decimal start time.
+            if (project.imported_layers and not preview and len(clips) == 1
+                    and clips[0].kind == "image" and position == clips[0].start
+                    and position and (clips[0].start * project.fps) % 1000 == 0
+                    and not project.transition_into(clips[0])):
+                incoming = clips[0]
+                previous = project.previous_clip(incoming)
+                if (previous and previous.kind == "image" and previous.end == incoming.start
+                        # A paired incoming mask ends at its own EOF (shortest=1).
+                        and not project.transition_into(previous)
+                        and not project.transition_from(previous)):
+                    pts = incoming.start * project.fps // 1000
+                    clock = pts * (1.0 / project.fps)
+                    if clock <= previous.end / 1000:
+                        draw_clip(painter, previous, position, frame_at, width, height)
+                    if clock < incoming.start / 1000:
+                        continue
+            if legacy_offsets and not preview and round(position * project.fps / 1000) < legacy_offsets.get(clips[-1].id, 0):
+                # With rotate disabled the overlay still uses the diagonal
+                # origin. alphamerge replaces alpha on the entire padded frame.
+                # Blend once so the preceding layer remains visible during entry.
+                incoming = clips[-1]
+                if len(clips) == 2:
+                    draw_clip(painter, clips[0], position, frame_at, width, height)
+                entry = project.transition_into(incoming)
+                start, end = entry.bounds(incoming)
+                origin = (start * project.fps // 1000) * 1000 / project.fps
+                alpha = sampled_edge(entry, "in", (position - origin) / (end-start))["opacity"]
+                layer = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+                layer.fill(Qt.black)
+                blend = QPainter(layer)
+                try:
+                    half = ceil(hypot(width, height) / 2)
+                    blend.translate(width/2 - half, height/2 - half)
+                    blend.setRenderHint(QPainter.SmoothPixmapTransform)
+                    draw_clip(blend, incoming, position, frame_at, width, height)
+                finally:
+                    blend.end()
+                painter.save()
+                painter.setOpacity(alpha)
+                painter.drawImage(0, 0, layer)
+                painter.restore()
+                continue
             if len(clips) == 2:
                 outgoing, incoming = clips
                 if edge.paired and edge.effect in ("fade_black","flash_white"):
@@ -490,7 +603,7 @@ def compose(project, position, frame_at, resolution=None, *, preview=False):
                         left=(left*project.fps//1000)*1000/project.fps
                         right=left+2*half_frames*1000/project.fps
                     overlays.append(transition_overlay(edge,(position-left)/max(1,right-left),preview))
-                draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, project.fps)
+                draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, project.fps, exporting=not preview)
             else:
                 draw_clip(painter, clips[0], position, frame_at, width, height)
         # 221 overlays the completed composite, including text on higher tracks.
@@ -630,6 +743,16 @@ class Decoder:
         _, _, _, width, height, _ = probe(Path(clip.path))
         scale = min(1.0, project.width / width, project.height / height)
         self.width, self.height = max(1, round(width * scale)), max(1, round(height * scale))
+        if (project.imported_layers and not clip.crop and not any(clip.crop_edges)
+                and not clip.keys.get("scale") and not clip.motions and not clip.visual_effects
+                and not clip.cover and not clip.watermark_removal
+                and not project.transition_into(clip) and not project.transition_from(clip)
+                and .05 <= clip.base_value("scale") < 1):
+            # Avoid downscaling twice when rendering a static picture-in-picture.
+            k = clip.base_value("scale")
+            box_w, box_h = (max(2, int(d*k/2)*2) for d in (project.width,project.height))
+            fit = min(1., box_w/width, box_h/height)
+            self.width, self.height = (max(2,int(round(d*fit))//2*2) for d in (width,height))
         self.clip, self.index, self.image = clip, -1, None
         self.raw, self.cover_active = None, None
         self.fps = project.fps
@@ -668,6 +791,7 @@ class Decoder:
 
 def stream_composite(executable, project, command, cancel, first=0, last=None):
     decoders, stills = {}, {}
+    offsets = getattr(current.get(), "legacy_offsets", None)
     spectrum = SpectrumCache()
 
     def frame_at(clip, local):
@@ -704,7 +828,7 @@ def stream_composite(executable, project, command, cancel, first=0, last=None):
                     decoders.pop(clip_id)[1].close()
                 for clip_id in stills.keys() - active_ids:
                     del stills[clip_id]
-                canvas = compose(project, position, frame_at)
+                canvas = compose(project, position, frame_at, legacy_offsets=offsets)
                 encoder.stdin.write(canvas.constBits())
             encoder.stdin.close()
             encoder.wait()
@@ -994,7 +1118,12 @@ def direct_export(executable, project, result, directory, audio, encoders, pictu
     from native_layers import imported_crossfades
     plan = imported_crossfades(project, picture_filters, offset, directory) or build(project, picture_filters, offset)
     from export_windows import intervals, render_windows
-    windows = intervals(project, [*audio_inputs, *(plan[0] if plan else [])])
+    from fast_ass import plan as caption_plan
+    captions = None if plan else caption_plan(project, picture_filters, offset, directory)
+    if captions:
+        plan=captions
+        job.log("Fast Edit · Phụ đề ASS và lớp chữ tĩnh · Direct 1-Pass")
+    windows = [] if captions else intervals(project, [*audio_inputs, *(plan[0] if plan else [])])
     if windows:
         inputs = render_windows(job, project, windows, executable, directory, stream_composite, notify)
         filters_video = [f"setpts=N/({project.fps}*TB)", *picture_filters, "format=yuv420p"]
@@ -1203,6 +1332,11 @@ def _export_timeline(project, destination, options=None, *, update=None, cancel=
     options.validate(suffix)
     width, height = options.size(project.width, project.height)
     project = replace(project, width=width, height=height, fps=options.fps or project.fps)
+    if options.legacy_whip_canvas:
+        job = current.get()
+        job.legacy_offsets = legacy_whip_offsets(project)
+        if job.legacy_offsets:
+            job.log("Tương thích 221 · Giữ vị trí khung xoay cũ trước Whip Pan")
     if not project.clips:
         raise ValueError("Thêm media trước khi xuất video.")
     if destination.exists():

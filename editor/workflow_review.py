@@ -51,12 +51,13 @@ def create(request):
     project = TimelineProject("Review phim AI · " + video.stem)
     video_track = project.add_track()
     video_track.name = "Video nguồn"
-    clip = project.import_clip(video, video_track, 0)
+    clip = project.import_clip(video, video_track, 0, include_audio_tail=bool(request.get("steps")))
     checkpoint = stage / ".review-script.json"
     imported = request.get("imported")
     steps=request.get("steps")
     from review_guard import validate_script
     script=None
+    resume=None
     language=options.voice_language if provider!="extract" else ""
     if (steps or imported) and checkpoint.is_file():
         try:
@@ -73,7 +74,11 @@ def create(request):
                 temp.replace(checkpoint)
         except (ValueError,TypeError,IndexError,AttributeError):
             if imported:raise ValueError("Kịch bản Review đã lưu không hợp lệ. Hãy tạo lại trước khi nhập giọng.")
-            checkpoint.unlink(missing_ok=True)
+            from review_guard import is_review_refusal
+            if steps and script and isinstance(script.words,str) and is_review_refusal(script.words):
+                resume=script
+            else:
+                checkpoint.unlink(missing_ok=True)
             script=None
     if imported:
         if engine != "capcut-web":
@@ -84,7 +89,7 @@ def create(request):
                     for start, _, words in parse_srt(Path(request["captions"])) if start < clip.duration]
         if not captions:
             raise ValueError("Không có lời thoại SRT trong thời lượng video.")
-        script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"))
+        script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"),resume=resume)
         validate_script(script,language)
         if steps:
             temp=checkpoint.with_suffix(".tmp")

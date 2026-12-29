@@ -22,6 +22,11 @@ class Edit221(TestCase):
         cls.app=QApplication.instance() or QApplication([])
 
 
+    def tearDown(self):
+        # Flush deleteLater while the Qt event dispatcher still exists.
+        from PySide6.QtCore import QEvent
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
     def test_filter_preflight(self):
         from timeline_render import preflight, ExportOptions
         project=TimelineProject("Filter",width=640,height=360)
@@ -97,6 +102,7 @@ class Edit221(TestCase):
                 self.assertEqual(clips,[clip])
                 self.assertEqual(options.source,"visual")
                 dialog.close()
+                dialog.deleteLater()
             from dataclasses import replace
             options=replace(options,writer_mode="local",writer_provider="extract",voice_language="en")
             with patch("editor_scenes.read_scenes",return_value=[(5000,"A boat moves across water.")]),patch("timeline_review.recognize") as stt:

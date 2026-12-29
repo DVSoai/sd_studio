@@ -46,7 +46,7 @@ class SubtitleCover:
             return any(a <= t < b for a,b in self.source_spans)
         if not self.track_id:
             return True
-        track = project.find_track(self.track_id)
+        track = next((t for t in project.tracks if t.id == self.track_id), None)
         return bool(track and track.visible and any(
             clip.track == track.id and clip.kind == "text" and clip.start <= position < clip.end
             for clip in project.clips))

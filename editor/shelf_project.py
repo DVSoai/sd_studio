@@ -8,7 +8,7 @@ from timeline_project import TimelineProject
 def create(destination, sources):
     if destination.exists() or not sources:
         raise ValueError("Kiểm tra danh sách video và tên dự án.")
-    project = TimelineProject(sources[0].stem)
+    project = TimelineProject(sources[0].stem, auto_canvas=True)
     track = project.add_track()
     offset = 0
     for source in sources:

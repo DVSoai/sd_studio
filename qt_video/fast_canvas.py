@@ -113,7 +113,11 @@ class Timeline(QWidget):
         rawkey=(path,source,path.stat().st_mtime_ns if path and path.is_file() else None)
         if rawkey!=self.rawkey:
             self.rawkey=rawkey
-            try:self.raw=parse_srt(path) if path and path.is_file() else []
+            try:
+                self.raw=parse_srt(path) if path and path.is_file() else []
+                if path and generated==path and c["mode"]!="voiceover":
+                    from fast_style import review_cues
+                    self.raw=review_cues(path,self.raw)
             except (OSError,ValueError):self.raw=[]
         rows=self.raw if generated==path else adjusted(self.raw,c,round(self.length/self.speed))
         self.cues=list(split_cues(rows,c))

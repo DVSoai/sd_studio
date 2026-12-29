@@ -1,5 +1,6 @@
 """Clone project storage and clip-local animation."""
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 import json
@@ -41,7 +42,7 @@ def ffmpeg_tool(name):
     return path
 
 
-def probe(path):
+def probe(path, *, include_audio_tail=False):
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy media {path.name}")
     if path.suffix.lower() in IMAGE_SUFFIXES:
@@ -65,6 +66,18 @@ def probe(path):
     duration = stream.get("duration")
     if duration in (None, "N/A"):
         duration = data.get("format", {}).get("duration", 0)
+    # Fast Edit uses a single clock for the complete source, including the
+    # final audio packet. Never extend a clip across a long audio-only tail.
+    if include_audio_tail and video and audio:
+        try:
+            end=float(data["format"]["duration"])
+            audio_end=float(audio["duration"])+float(audio.get("start_time",0))
+            fps=Fraction(video.get("avg_frame_rate","0/0"))
+            if (fps>0 and 0 < end-float(duration) <= min(.1,1/float(fps)) + .000001
+                    and abs(end-audio_end)<=.002 and end*1000<=MAX_TIME):
+                duration=end
+        except (KeyError,ValueError,TypeError,ZeroDivisionError):
+            pass
     length = round(float(duration) * 1000)
     if not 0 < length <= MAX_TIME:
         raise ValueError("Thời lượng media phải dương và tối đa 24 giờ.")
@@ -102,6 +115,9 @@ class Transition:
     paired: bool = False
     # Imported overlap padding is independent of the transition duration.
     overlap_extension: int | None = None
+
+    def sample_count(self):
+        return max(2, min(12, round((self.duration // 2) * .012)))
 
     def bounds(self, incoming):
         if self.paired:
@@ -236,6 +252,31 @@ class TimelineProject:
     comic_scroll_state: dict = field(default_factory=dict)
     imported_layers: bool = False
     watermark_removal: SubtitleCover | None = None
+    # Older SD timelines saved only the chosen size. Keep that framing on load.
+    auto_canvas: bool = False
+
+    def automatic_size(self, cache):
+        order = {t.id: n for n, t in enumerate(self.tracks)}
+        videos = sorted((c for c in self.clips if c.kind == "video" and c.path),
+                        key=lambda c: (c.start, order.get(c.track, 0)))
+        paths = dict.fromkeys(c.path for c in videos)
+        paths.update(dict.fromkeys(path for path, item in self.media.items() if item[0] == "video"))
+        for path in paths:
+            try:
+                source = Path(path)
+                stat = source.stat()
+                stamp = (stat.st_size, stat.st_mtime_ns)
+                if path not in cache or cache[path][0] != stamp:
+                    kind, _, _, w, h, _ = probe(source)
+                    if kind != "video" or min(w, h) <= 0:
+                        continue
+                    factor = min(1, 7680 / max(w, h))
+                    dims = tuple(max(2, round(x * factor / 2) * 2) for x in (w, h))
+                    cache[path] = (stamp, dims)
+                return cache[path][1]
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                continue
+        return self.width, self.height
 
     @property
     def color_settings(self):
@@ -340,9 +381,17 @@ class TimelineProject:
         self.transitions.append(Transition(outgoing.id, clip.id, effect, duration, dict(params),
                                            True, gap, paired, gap + duration // 2))
 
-    def presentation_tracks(self, position):
+    def presentation_tracks(self, position, *, exporting=False):
         active = {track.id: (clips, self.transition_into(clips[-1]) if len(clips) == 2 else None)
                   for track, clips in self.active_tracks(position)}
+        if exporting and self.imported_layers and position == int(position):
+            # Isolated text overlays are still inputs with inclusive end PTS.
+            # Keep the next cue exclusive when the same track is reused.
+            pts = round(position * self.fps / 1000)
+            if pts * 1000 == position * self.fps and pts * (1.0 / self.fps) <= position / 1000:
+                for c in self.clips:
+                    if c.kind == "text" and c.end == position and c.track not in active and not self.transition_from(c):
+                        active[c.track] = ([c], None)
         if self.transitions:
             clips_by_id = {clip.id: clip for clip in self.clips}
             for transition in self.transitions:
@@ -417,7 +466,7 @@ class TimelineProject:
             if clip.link_group and counts[clip.link_group] == 1:
                 clip.link_group = ""
 
-    def import_clip(self, path, track, start, *, adopt_canvas=True):
+    def import_clip(self, path, track, start, *, adopt_canvas=True, include_audio_tail=False):
         if Path(path).suffix.lower() == ".rnv":
             from rnv import expand
             batch = TimelineProject(self.name)
@@ -438,7 +487,7 @@ class TimelineProject:
                 self.media.setdefault(clip.path, [clip.kind, clip.duration])
             self.clips.extend(batch.clips)
             return batch.clips[0]
-        kind, length, audio, width, height, fps = probe(path)
+        kind, length, audio, width, height, fps = probe(path,include_audio_tail=True) if include_audio_tail else probe(path)
         if start + length > MAX_TIME:
             raise ValueError("Clip vượt quá giới hạn 24 giờ của timeline.")
         if track is None or not self.fits(track.id, start, length):
@@ -464,6 +513,80 @@ class TimelineProject:
         self.clips.append(clip)
         return clip
 
+    def trim_boundary(self, clip, edge, position, source_length=None):
+        before = edge == "before"
+        boundary = clip.start if before else clip.end
+        if self.find_track(clip.track).locked or (self.transition_into(clip) if before else self.transition_from(clip)):
+            return boundary
+        peers = [c for c in self.clips if c.track == clip.track and c.id != clip.id]
+        minimum = min(clip.duration, 100)
+        if before:
+            lo = max((c.end for c in peers if c.start < clip.start), default=0)
+            hi = clip.end - minimum
+            if clip.kind in ("video", "audio"):
+                lo = max(lo, clip.start - int(clip.trim / clip.speed))
+        else:
+            lo = clip.start + minimum
+            hi = min((c.start for c in peers if c.start > clip.start), default=MAX_TIME)
+            if clip.kind in ("video", "audio"):
+                if source_length is None and clip.path in self.media:
+                    source_length = self.media[clip.path][1]
+                if source_length is not None:
+                    hi = min(hi, max(clip.end, clip.start + int((source_length - clip.trim) / clip.speed)))
+        return max(lo, min(position, hi)) if lo <= hi else boundary
+
+    def trimmed_clip(self, clip, edge, position):
+        length = None
+        if edge == "after" and position > clip.end and clip.kind in ("video", "audio"):
+            length = probe(Path(clip.path))[1]
+        position = self.trim_boundary(clip, edge, position, length)
+        before = edge == "before"
+        if position == (clip.start if before else clip.end):
+            return None
+        result = deepcopy(clip)
+        delta = position - clip.start
+        if clip.start < position < clip.end:
+            for key, points in clip.keys.items():
+                result.keys[key] = split_curve(points, delta / 1000, clip.base_value(key))[int(before)]
+        elif before:
+            for key, points in clip.keys.items():
+                result.keys[key] = [dict(p, time=round(p["time"] - delta / 1000, 6)) for p in points_for(points)]
+        if before:
+            result.start, result.duration = position, clip.end - position
+            if clip.kind in ("video", "audio"):
+                result.trim = max(0, clip.source_position(delta))
+            result.motions = [replace(m, start=m.start - delta) for m in result.motions if m.start + m.duration > delta]
+        else:
+            result.duration = delta
+            result.motions = [m for m in result.motions if m.start < delta]
+        if result.watermark:
+            result.watermark.entire_project = False
+        candidate = replace(self, clips=[result if c.id == clip.id else c for c in self.clips])
+        candidate.validate_transitions()
+        return result
+
+    def ripple_delete(self, clip):
+        if self.find_track(clip.track).locked:
+            raise ValueError("Lớp đang khóa.")
+        candidate = deepcopy(self)
+        target = next(c for c in candidate.clips if c.id == clip.id)
+        candidate.discard_linked_transitions(target)
+        candidate.clips.remove(target)
+        unlocked = {t.id for t in candidate.tracks if not t.locked}
+        for item in candidate.clips:
+            if item.track in unlocked and item.start >= clip.end:
+                item.start -= clip.duration
+        # A crossing clip on another track may prevent a safe ripple.
+        candidate.validate_transitions()
+        candidate.clean_link_groups()
+        self.clips, self.transitions = candidate.clips, candidate.transitions
+
+    def detach_cover_track(self, track_id):
+        for owner, field in [(self, "subtitle_cover"), *((c, "cover") for c in self.clips)]:
+            cover = getattr(owner, field)
+            if cover and cover.track_id == track_id:
+                setattr(owner, field, replace(cover, track_id="") if cover.source_spans else None)
+
     def split(self, clip, position):
         local = position - clip.start
         if not 0 < local < clip.duration:
@@ -476,14 +599,10 @@ class TimelineProject:
         left, right = {}, {}
         for key, points in clip.keys.items():
             left[key], right[key] = split_curve(points, local / 1000, clip.base_value(key))
-        tail = replace(clip, id=new_id(), start=position, duration=clip.duration - local,
-                       trim=clip.source_position(local), base=dict(clip.base), keys=right,
-                       visual_effects={**clip.visual_effects}, audio_effects={**clip.audio_effects},
-                       audio_tuning={**clip.audio_tuning},
-                       text_effects={**clip.text_effects},
-                       waveform=replace(clip.waveform, style=dict(clip.waveform.style)) if clip.waveform else None,
-                       motions=[replace(motion, start=motion.start - local) for motion in clip.motions
-                                if motion.start + motion.duration > local])
+        tail = replace(deepcopy(clip), id=new_id(), link_group="", start=position,
+                       duration=clip.duration - local, trim=clip.source_position(local), keys=right)
+        tail.motions = [replace(motion, start=motion.start - local) for motion in tail.motions
+                        if motion.start + motion.duration > local]
         clip.motions = [motion for motion in clip.motions if motion.start < local]
         clip.duration, clip.keys = local, left
         self.clips.append(tail)
@@ -498,7 +617,7 @@ class TimelineProject:
         header, _, body = path.read_text(encoding="utf-8-sig").partition("\n")
         if header != FORMAT:
             old = Project.load(path)
-            project = cls(old.name)
+            project = cls(old.name, auto_canvas=True)
             if not old.source.is_file():
                 raise FileNotFoundError(f"Không tìm thấy clip nguồn {old.source.name}")
             clip = project.import_clip(old.source, None, 0)
@@ -534,7 +653,7 @@ class TimelineProject:
             raise ValueError("Tệp timeline không hợp lệ.") from error
 
     def validate(self):
-        if type(self.imported_layers) is not bool:
+        if type(self.imported_layers) is not bool or type(self.auto_canvas) is not bool:
             raise ValueError("Nguồn dự án không hợp lệ.")
         if self.subtitle_cover is not None:
             self.subtitle_cover.validate()
@@ -646,7 +765,9 @@ class TimelineProject:
                     continue
                 if key in {"background_padding","background_radius"} and type(value) in (int,float) and 0<=value<=60:
                     continue
-                if key == "outline_enabled" and type(value) is bool:
+                if key in {"shadow_dx","shadow_dy"} and type(value) in (int,float) and -100<=value<=100:
+                    continue
+                if key in {"outline_enabled","fast_points","imported_points"} and type(value) is bool:
                     continue
                 if key == "line_spacing" and type(value) in (int, float) and .5 <= value <= 3:
                     continue

@@ -69,6 +69,7 @@ class ExportOptions:
     vignette: float = 0.
     zoom: float = 0.
     rotation: float = 0.
+    legacy_whip_canvas: bool = False
 
     def validate(self, suffix=None):
         if self.short_edge is not None and (type(self.short_edge) is not int or not 144 <= self.short_edge <= 2160):
@@ -92,7 +93,7 @@ class ExportOptions:
                 self.channels is not None and (type(self.channels) is not int or self.channels not in (1, 2))):
             raise ValueError("Tần số lấy mẫu hoặc số kênh không tương thích với định dạng.")
         for value in (self.strip_metadata, self.write_uuid, self.checksums, self.prefer_gpu, self.mute_source,
-                      self.flip_horizontal, self.flip_vertical, self.preserve_formants, self.normalize_output):
+                      self.flip_horizontal, self.flip_vertical, self.preserve_formants, self.normalize_output, self.legacy_whip_canvas):
             if type(value) is not bool:
                 raise ValueError("Tùy chọn bật/tắt không hợp lệ.")
         for value, low, high in ((self.source_gain, 0, 200), (self.pitch, -8, 8), (self.bass_db, -12, 12),

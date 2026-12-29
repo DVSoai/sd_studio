@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from export_options import AUDIO_RATES, CODEC_LABELS, CONTAINER_CODECS, FPS_CHOICES, OPUS_RATES, QUALITY, RESOLUTIONS, ExportOptions
 from export_presets import AUDIO_FIELDS, AUDIO_PRESETS, COLOR_FIELDS, COLOR_PRESETS
 from studio_preferences import preference
-from timeline_render import EXPORT_FORMATS, copy_source
+from timeline_render import EXPORT_FORMATS, copy_source, legacy_whip_offsets
 
 
 def suggested_video_path(project_file):
@@ -153,6 +153,10 @@ class ExportDialog(QDialog):
             ("Độ rộng EQ · Q", .1, 5, "", 2), ("Giảm âm xì", 0, 1, "", 2),
             ("Độ rộng stereo", 0, 2, "", 2), ("Giới hạn đỉnh tiếng gốc", -9, 0, " dB", 1),
         ))
+        self.legacy_whip = QCheckBox("Khớp khung xoay 221 (có thể xuất hiện viền đen)")
+        self.legacy_whip.setToolTip("Chỉ dùng để tái hiện MP4 cũ có Parallax nối Whip Pan. Bỏ chọn để giữ trọn hình.")
+        if legacy_whip_offsets(project) and not self.compact:
+            self.tabs.widget(0).widget().layout().addRow(self.legacy_whip)
         self.normalize_output = QCheckBox("Chuẩn hóa âm lượng bản hòa âm cuối · hai lượt")
         form.addRow(self.normalize_output)
         self.normalization = self.parameters(form, ("target_lufs", "target_peak", "target_lra"), (
@@ -333,6 +337,10 @@ class ExportDialog(QDialog):
         for choice in (self.fps, self.resolution, self.simple_quality, self.container, self.speed):
             choice.setProperty("compactArrow", True)
         self.speed.setEnabled(not copying)
+        if legacy_whip_offsets(self.project):
+            location.addRow(self.legacy_whip)
+            self.legacy_whip.setStyleSheet("color:#edf2fb")
+            self.legacy_whip.setEnabled(not copying)
         saved = self.export_prefs.value("speed", "balanced")
         self.select(self.speed, saved if self.speed.findData(saved) >= 0 else "balanced")
         self.accepted.connect(self.remember_export)
@@ -471,6 +479,7 @@ class ExportDialog(QDialog):
                                (self.checksums, settings.checksums), (self.prefer_gpu, settings.prefer_gpu),
                                (self.mute_source, settings.mute_source), (self.preserve_formants, settings.preserve_formants),
                                (self.normalize_output, settings.normalize_output),
+                               (self.legacy_whip, settings.legacy_whip_canvas),
                                (self.flip_horizontal, settings.flip_horizontal), (self.flip_vertical, settings.flip_vertical)):
             control.setChecked(value)
         self.loading = False
@@ -525,7 +534,7 @@ class ExportDialog(QDialog):
             mode=self.mode.currentData(), source_gain=self.source_gain.value(), mute_source=self.mute_source.isChecked(),
             audio_preset=self.audio_preset.currentData(), color_preset=self.color_preset.currentData(),
             pitch_method=self.pitch_method.currentData(), preserve_formants=self.preserve_formants.isChecked(),
-            normalize_output=self.normalize_output.isChecked(),
+            normalize_output=self.normalize_output.isChecked(), legacy_whip_canvas=self.legacy_whip.isChecked(),
             flip_horizontal=self.flip_horizontal.isChecked(), flip_vertical=self.flip_vertical.isChecked(),
             **{name: control.value() for name, control in self.transform_parameters.items()},
         )

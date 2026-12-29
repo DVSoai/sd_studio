@@ -64,6 +64,19 @@ class TransitionCard(PresetButton):
         title = QLabel(effect.name, objectName="waveformName")
         summary = QLabel(effect.description, objectName="waveformDescription")
         summary.setWordWrap(True)
+        if group == "transition":
+            self.setObjectName("transitionCard")
+            self.setStyleSheet("""
+                QPushButton#transitionCard { background:#141c2b; border:1px solid #273347; border-radius:10px; }
+                QPushButton#transitionCard:hover { background:#1c2639; border-color:#455c7d; }
+                QPushButton#transitionCard QLabel { background:transparent; padding:0; }
+                QLabel#effectCardKind { color:#81cccc; font-size:9px; }
+                QLabel#waveformName { font-size:12px; font-weight:600; }
+                QLabel#waveformDescription { color:#96a4bb; font-size:10px; }
+            """)
+            layout.setSpacing(4)
+            caption.setFixedHeight(13)
+            title.setFixedHeight(17)
         for label in art, caption, title, summary:
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             layout.addWidget(label)

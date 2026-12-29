@@ -35,7 +35,7 @@ def _shift_fade(points,start):
     return f"fade=t={direction}:alpha=1:st={start+a['time']:.8f}:d={b['time']-a['time']:.8f}"
 
 
-def build(project, filters, input_offset=0):
+def build(project, filters, input_offset=0, *, caption_filter=None):
     width,height,fps=project.width,project.height,project.fps
     if project.transitions or project.color_settings!=(0.,1.,1.):
         return None
@@ -110,6 +110,8 @@ def build(project, filters, input_offset=0):
         x,y=c.base_value("x")*width,c.base_value("y")*height
         graph.append(f"[base{i}][layer{i}]overlay=x={x}-w/2:y={y}-h/2:format=rgb:"
                      f"enable='gte(t,{start})*lt(t,{end})':eof_action=repeat[base{i+1}]")
+        if i == 0 and caption_filter:
+            graph[-1]=graph[-1].removesuffix("[base1]")+","+caption_filter+"[base1]"
     graph.append(f"[base{len(layers)}]"+",".join([*filters,"format=yuv420p"])+"[finalv]")
     if len(str(args))>24500:return None
     return args,graph,count

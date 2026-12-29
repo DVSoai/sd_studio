@@ -31,7 +31,7 @@ def render_windows(job, project, windows, executable, directory, render, notify)
     for path in {Path(c.path).resolve() for c in project.clips if c.path and c.kind != "text"}:
         stat = path.stat()
         files[str(path)] = (stat.st_size, stat.st_mtime_ns)
-    data = json.dumps([1, asdict(project), files], default=str, sort_keys=True)
+    data = json.dumps([4, asdict(project), files, getattr(job, "legacy_offsets", {})], default=str, sort_keys=True)
     key = sha256(data.encode()).hexdigest()
     root = directory.parent / (".sd-export-" + key[:24])
     root.mkdir(exist_ok=True)
@@ -69,6 +69,7 @@ def render_windows(job, project, windows, executable, directory, render, notify)
         else:
             job.log("Xuất " + label)
             child = Journal(None, job.cancel, pending, round((last-first)*1000/fps))
+            child.legacy_offsets = getattr(job, "legacy_offsets", None)
             token = current.set(child)
             try:
                 render(executable, project, ["-y", "-f", "rawvideo", "-pix_fmt", "rgba",

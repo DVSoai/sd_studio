@@ -225,6 +225,9 @@ class Editor(QWidget, TimelineActions):
     def __init__(self, path, project):
         super().__init__()
         self.path, self.project = path, project
+        self._canvas_cache = {}
+        if project.auto_canvas:
+            project.width, project.height = project.automatic_size(self._canvas_cache)
         self.host = None
         self.selected = ""
         self.selected_ids = set()
@@ -351,6 +354,10 @@ class Editor(QWidget, TimelineActions):
         self.profile.setAccessibleName("Khung hình dự án")
         self.profile.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.profile.setMinimumContentsLength(20)
+        self.auto_profile = self.profile.count()
+        self.profile.addItem("Tự động · Theo video", "auto")
+        self.profile.setItemData(self.auto_profile, "Tự động nhận tỷ lệ và kích thước thật của video đưa vào",
+                                 Qt.ItemDataRole.ToolTipRole)
         self.profile_sizes = {}
         for ratio, axes in (("16:9", (16, 9)), ("9:16", (9, 16)), ("1:1", (1, 1)), ("4:5", (4, 5))):
             for short, name in RESOLUTIONS.items():
@@ -1115,7 +1122,7 @@ class Editor(QWidget, TimelineActions):
         page = QWidget()
         scroll.setWidget(page)
         rows = QVBoxLayout(page)
-        rows.setContentsMargins(4, 5, 7, 5)
+        rows.setContentsMargins(8, 5, 9, 5)
         rows.setSpacing(8)
         title = "CHUYỂN CẢNH" if mime == TRANSITION_MIME else "CHUYỂN ĐỘNG VÀO / RA"
         rows.addWidget(QLabel(title, objectName="effectSectionTitle"))
@@ -1343,7 +1350,7 @@ class Editor(QWidget, TimelineActions):
         self.layer_title.setTextFormat(Qt.TextFormat.PlainText)
         layer_top = QHBoxLayout()
         layer_badge = QLabel()
-        layer_badge.setPixmap(editor_icon("duplicate").pixmap(QSize(20, 20)))
+        layer_badge.setPixmap(editor_icon("overlay").pixmap(QSize(20, 20)))
         layer_top.addWidget(layer_badge)
         layer_top.addWidget(self.layer_title, 1)
         layer_layout.addLayout(layer_top)
@@ -1704,12 +1711,25 @@ class Editor(QWidget, TimelineActions):
         self.update_preview_size()
         self.changed()
 
+    def sync_canvas(self):
+        if not self.project.auto_canvas:
+            return False
+        size = self.project.automatic_size(self._canvas_cache)
+        if size == (self.project.width, self.project.height):
+            return False
+        self.project.width, self.project.height = size
+        self.preview.close()
+        self.update_preview_size()
+        return True
+
     def changed(self, seek=False):
+        seek = self.sync_canvas() or seek
         self.project.clean_link_groups()
         length = max((clip.end for clip in self.project.clips if clip.logo is None
                       and not (clip.watermark and clip.watermark.entire_project)), default=0)
         for clip in self.project.clips:
             if ((clip.logo is not None or (clip.watermark and clip.watermark.entire_project))
+                    and not self.project.find_track(clip.track).locked
                     and clip.start == 0 and length and not clip.keys and not clip.motions and not clip.link_group
                     and not any(item.id != clip.id and item.track == clip.track and item.start < length
                                 for item in self.project.clips)):
@@ -1731,8 +1751,9 @@ class Editor(QWidget, TimelineActions):
         self.refresh_project_colors()
         size = (self.project.width, self.project.height)
         self.profile.setItemText(self.custom_profile, f"Tùy chỉnh · {size[0]} × {size[1]}")
-        self.profile.setCurrentIndex(self.profile_sizes.get(size, self.custom_profile))
-        self.profile.setToolTip(f"{self.project.fps} fps")
+        self.profile.setCurrentIndex(self.auto_profile if self.project.auto_canvas
+                                     else self.profile_sizes.get(size, self.custom_profile))
+        self.profile.setToolTip(f"{size[0]} × {size[1]} · {self.project.fps} fps")
         self.undo_button.setEnabled(bool(self.undo_history))
         self.redo_button.setEnabled(bool(self.redo_history))
         track = self.track()
@@ -2032,6 +2053,7 @@ class Editor(QWidget, TimelineActions):
         self.project.clips = [clip for clip in self.project.clips if clip.track != track.id]
         index = self.project.tracks.index(track)
         self.project.tracks.remove(track)
+        self.project.detach_cover_track(track.id)
         self.track_id = self.project.tracks[min(index, len(self.project.tracks) - 1)].id if self.project.tracks else ""
         self.selected = ""
         self.selected_ids.clear()
@@ -2266,22 +2288,32 @@ class Editor(QWidget, TimelineActions):
         if not clip:
             return
         self.pause()
-        self.snapshot()
-        try:
-            tail = self.project.split(clip, self.position if position is None else position)
-        except ValueError as error:
-            self.undo_history.pop()
-            self.status.setText(str(error))
+        point = self.position if position is None else position
+        if position is None and min(point - clip.start, clip.end - point) <= (100 if edge else 50):
+            self.status.setText("Đặt đầu phát xa hơn mép clip để cắt.")
             return
-        if edge == "before":
-            self.project.discard_linked_transitions(clip)
-            self.project.clips.remove(clip)
-        elif edge == "after":
-            self.project.discard_linked_transitions(tail)
-            self.project.clips.remove(tail)
-        self.select_clip(clip.id if edge == "after" else tail.id)
-        if position is not None:
-            self.seek(position)
+        if edge:
+            try:
+                updated = self.project.trimmed_clip(clip, edge, point)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                self.status.setText(str(error))
+                return
+            if updated is None:
+                return
+            self.snapshot()
+            self.project.clips[self.project.clips.index(clip)] = updated
+            self.select_clip(updated.id)
+            if position is not None:
+                self.seek(updated.start if edge == "before" else updated.end)
+        else:
+            self.snapshot()
+            try:
+                tail = self.project.split(clip, point)
+            except ValueError as error:
+                self.undo_history.pop()
+                self.status.setText(str(error))
+                return
+            self.select_clip(tail.id)
         self.changed(seek=True)
 
     def remove_clip(self):
@@ -3485,6 +3517,9 @@ class Editor(QWidget, TimelineActions):
 
     def select_profile(self, index):
         size = self.profile.itemData(index)
+        automatic = size == "auto"
+        if automatic:
+            size = self.project.automatic_size(self._canvas_cache)
         if size is None:
             dialog = QDialog(self)
             dialog.setWindowTitle("Khung hình tùy chỉnh")
@@ -3512,10 +3547,13 @@ class Editor(QWidget, TimelineActions):
                 self.refresh()
                 return
             size = tuple(field.value() for field in axes)
-        if size != (self.project.width, self.project.height):
+        if automatic != self.project.auto_canvas or size != (self.project.width, self.project.height):
             self.pause()
             self.snapshot()
+            self.project.auto_canvas = automatic
             self.project.width, self.project.height = size
+            self.preview.close()
+            self.update_preview_size()
             self.apply_workspace_width()
             self.changed(seek=True)
         else:
@@ -3535,6 +3573,9 @@ class Editor(QWidget, TimelineActions):
         if not self.project.clips or self.pending is not None or self.voice_job is not None or self.subtitle_job is not None:
             return
         self.pause()
+        if self.sync_canvas():
+            self.refresh()
+            self.preview.render_at(self.position, False, True)
         dialog = ExportDialog(self, self.project, suggested_video_path(getattr(self, "export_origin", self.path)), compact=True)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             path = dialog.destination()

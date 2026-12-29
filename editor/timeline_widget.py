@@ -1,5 +1,5 @@
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
 from editor_catalog import EFFECT_GROUPS, LINKED_TRANSITIONS
@@ -338,6 +338,16 @@ class Timeline(QWidget):
             painter.setBrush(QColor("#544577"))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(self.group_box(members, ids), 6, 6)
+        from effects_engine import FRAME_MOVEMENT_TRANSITIONS
+        edge_ticks = {}
+        for edge in self.project.transitions:
+            if not edge.paired:
+                continue
+            count = edge.sample_count()
+            ticks = [n * (edge.duration // 2) / count for n in range(1, count + 1)]
+            edge_ticks.setdefault(edge.incoming, []).extend(ticks)
+            if edge.effect in FRAME_MOVEMENT_TRANSITIONS:
+                edge_ticks.setdefault(edge.outgoing, []).extend(-t for t in ticks)
         for clip in sorted(self.project.clips, key=lambda item: item.start):
             rect = self.clip_box(clip, ids)
             if not event.rect().intersects(rect.toAlignedRect()):
@@ -352,7 +362,7 @@ class Timeline(QWidget):
                 painter.setOpacity(.48)
             painter.fillPath(shape, tint)
             thumbnail = self.thumbnails.get(clip.id if clip.waveform else clip.path)
-            if thumbnail is not None:
+            if thumbnail is not None and not (clip.kind == "image" and clip.id in edge_ticks):
                 painter.save()
                 painter.setClipPath(shape)
                 painter.setOpacity(.32 if track.visible else .18)
@@ -386,10 +396,12 @@ class Timeline(QWidget):
                     painter.fillRect(badge_box, QColor("#4d3867"))
                     painter.drawText(badge_box, Qt.AlignmentFlag.AlignCenter, "FX")
             painter.restore()
-            points = {point["time"] for values in clip.keys.values() for point in values}
+            points = {point["time"] * 1000 for values in clip.keys.values() for point in values}
+            # Show generated samples without baking the motion into editable keys twice.
+            points.update(clip.duration + t if t < 0 else t for t in edge_ticks.get(clip.id, ()))
             for tick_time in points:
-                x = self.x_at(clip.start + tick_time * 1000)
-                y = rect.bottom() - 6
+                x = self.x_at(clip.start + tick_time)
+                y = rect.top() + 9 if clip.id in edge_ticks else rect.bottom() - 6
                 diamond = QPolygonF([QPointF(x - 4, y), QPointF(x, y - 4),
                                      QPointF(x + 4, y), QPointF(x, y + 4)])
                 painter.setBrush(QColor("#f5cb75"))
@@ -400,16 +412,32 @@ class Timeline(QWidget):
             painter.setPen(QPen(QColor("#edf4fd" if selected else "#ad9bda"), 1.6))
             painter.drawRoundedRect(self.group_box(members, ids), 6, 6)
         clips = {clip.id: clip for clip in self.project.clips}
+        painter.save()
+        painter.setClipRect(QRectF(HEADER, RULER, max(0, self.width()-HEADER), self.height()-RULER))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = painter.font()
+        font.setPointSize(8)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        badges = []
         for edge in self.project.transitions:
             incoming = clips[edge.incoming]
-            area = self.transition_box(edge, incoming, ids)
-            painter.setBrush(QColor("#354b66"))
-            painter.setPen(QPen(QColor("#a099d0"), 1.2))
-            painter.drawRoundedRect(area, 6, 6)
-            painter.setPen(QColor("#edf2ff"))
+            span, area = self.transition_rects(edge, incoming, ids)
+            if not (event.rect().intersects(span.toAlignedRect()) or event.rect().intersects(area.toAlignedRect())):
+                continue
+            painter.setPen(QPen(QColor(169, 223, 255, 160), 1, Qt.PenStyle.DashLine))
+            painter.setBrush(QColor(116, 105, 210, 75))
+            painter.drawRoundedRect(span, 6, 6)
+            badges.append((edge, area))
+        for edge, area in badges:
+            painter.setBrush(QColor(29, 43, 67, 245))
+            painter.setPen(QPen(QColor("#a9dfff"), 1.5))
+            painter.drawRoundedRect(area, 8, 8)
+            painter.setPen(QColor("#e9f8ff"))
             label = painter.fontMetrics().elidedText(LINKED_TRANSITIONS[edge.effect].name, Qt.TextElideMode.ElideRight,
-                                                     max(0, int(area.width()) - 12))
+                                                     max(0, int(area.width()) - 20))
             painter.drawText(area.adjusted(6, 0, -6, 0), Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
         if self.transition_target:
             inside = self.clip_box(self.transition_target, ids)
             painter.setPen(QPen(QColor("#acf5ef"), 2))
@@ -434,7 +462,7 @@ class Timeline(QWidget):
             x = self.x_at(self.trim_position)
             removed = QRectF(source.left() if edge == "before" else x, source.top(),
                              x - source.left() if edge == "before" else source.right() - x, source.height())
-            painter.fillRect(removed, QColor(17, 22, 33, 175))
+            painter.fillRect(removed.normalized(), QColor(17, 22, 33, 175) if removed.width() >= 0 else QColor(56, 162, 171, 110))
             painter.setPen(QPen(QColor("#edf4fd"), 2))
             painter.drawLine(QPointF(x, source.top()), QPointF(x, source.bottom()))
         marker = round(self.x_at(self.position))
@@ -452,17 +480,27 @@ class Timeline(QWidget):
         return (clip.id == self.selected and not clip.link_group and len(self.selected_ids) == 1
                 and rect.width() >= 26 and not self.project.find_track(clip.track).locked)
 
-    def transition_box(self, edge, incoming, ids):
+    def transition_rects(self, edge, incoming, ids):
         inside = self.clip_box(incoming, ids)
         start, end = edge.bounds(incoming)
-        span = self.x_at(end) - self.x_at(start)
-        return QRectF(self.x_at(start), inside.y() + 8, max(12, span), inside.height() - 16)
+        # A paired effect renders on the overlap but its badge marks the cut.
+        center = self.x_at(end if edge.paired else (start + end) / 2)
+        span = max(4., self.x_at(edge.duration) - self.x_at(0))
+        width = max(110., min(180., span))
+        return (QRectF(center - span / 2, inside.y() + 3, span, LANE - 23),
+                QRectF(center - width / 2, inside.y() + 5, width, 27))
 
     def transition_at(self, point):
+        if point.x() < HEADER or point.y() < RULER:
+            return None
         ids = [track.id for track in reversed(self.project.tracks)]
         clips = {clip.id: clip for clip in self.project.clips}
-        return next((edge for edge in self.project.transitions
-                     if self.transition_box(edge, clips[edge.incoming], ids).contains(point)), None)
+        hits = []
+        for edge in self.project.transitions:
+            span, badge = self.transition_rects(edge, clips[edge.incoming], ids)
+            if badge.contains(point) or span.contains(point):
+                hits.append((not badge.contains(point), abs(point.x()-badge.center().x()), edge))
+        return min(hits, key=lambda hit: hit[:2])[2] if hits else None
 
     def contextMenuEvent(self, event):
         point = QPointF(event.pos())
@@ -542,8 +580,7 @@ class Timeline(QWidget):
         if self.trim_drag:
             clip, edge = self.trim_drag
             position = self.time_at(point.x())
-            self.trim_position = (max(clip.start, min(clip.end - 1, position)) if edge == "before"
-                                  else max(clip.start + 1, min(clip.end, position)))
+            self.trim_position = self.project.trim_boundary(clip, edge, position)
             self.update()
         elif self.drag:
             clip, offset, x, y = self.drag
@@ -567,7 +604,7 @@ class Timeline(QWidget):
         self.scrubbing = False
         if trimming and position is not None:
             clip, edge = trimming
-            if clip.start < position < clip.end:
+            if position != (clip.start if edge == "before" else clip.end):
                 self.trimmed.emit(clip.id, edge, position)
         elif self.drag:
             clip, offset, _, _ = self.drag

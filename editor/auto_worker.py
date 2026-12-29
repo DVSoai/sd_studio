@@ -233,13 +233,13 @@ def speech(item,o,folder):
         item["s"]=str(target_srt)
     item["a"]=str(target)
 
-def project(item,folder,dub=None,options=None):
+def project(item,folder,dub=None,options=None,*,include_audio_tail=False):
     from timeline_project import TimelineProject
     from subtitle_tracks import parse_srt
     p=TimelineProject("SD Studio Auto")
     for port in ("v","a"):
         if item.get(port):
-            clip=p.import_clip(Path(item[port]),p.add_track(),0)
+            clip=p.import_clip(Path(item[port]),p.add_track(),0,include_audio_tail=include_audio_tail and port=='v')
             if port=="v" and dub is not None:clip.base["volume"]=max(0,min(100,dub))/100
     if item.get("s"):
         track=p.add_track()

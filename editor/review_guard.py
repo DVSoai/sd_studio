@@ -13,6 +13,29 @@ def strip_assistant_labels(text):
     return _ASSISTANT_LABEL.sub("",text)
 
 
+# Match assistant self-identification and request-specific refusals. Generic
+# dialogue such as "Tôi không thể giúp anh" is valid narration.
+_REFUSAL = re.compile(
+    r"\b(?:"
+    r"(?:toi|minh|em) (?:chi )?la (?:mot )?(?:mo hinh ngon ngu|tro ly (?:ai|ao)|chatbot ai)"
+    r"|(?:voi tu cach|tren cuong vi) (?:la )?(?:mot )?(?:mo hinh ngon ngu|tro ly ai)"
+    r"|(?:nam )?ngoai (?:pham vi|muc dich) (?:ma )?(?:toi|minh) duoc (?:tao ra|thiet ke|lap trinh)"
+    r"|(?:toi|minh) (?:rat tiec )?(?:khong the|khong duoc phep) "
+    r"(?:(?:thuc hien|dap ung|hoan thanh|xu ly|ho tro) (?:duoc )?yeu cau"
+    r"|(?:viet|tao|cung cap) (?:loi dan|kich ban|noi dung) (?:nay|theo yeu cau))"
+    r"|i (?:am|m) (?:just |only )?(?:a |an )?(?:large )?(?:language model|ai assistant)"
+    r"|(?:outside|beyond) (?:of )?(?:the scope of )?what i (?:was|am) (?:designed|trained|created) (?:for|to do)"
+    r"|i (?:can t|cannot|am unable to) (?:fulfill|complete|comply with) (?:that|this|your) request"
+    r")\b"
+)
+
+
+def is_review_refusal(text):
+    folded=unicodedata.normalize("NFKD",text.casefold()).replace("đ","d")
+    folded="".join(c for c in folded if unicodedata.category(c) not in ("Mn","Cf"))
+    return bool(_REFUSAL.search(re.sub(r"[\W_]+"," ",folded)))
+
+
 def clean_web_reply(text):
     text=strip_assistant_labels(text)
     text=_TIP.split(text,1)[0].rstrip()
@@ -25,6 +48,8 @@ def clean_web_reply(text):
 
 def validate_part(text,language="",minimum=1):
     text=" ".join(unicodedata.normalize("NFC",text).split())
+    if is_review_refusal(text):
+        raise ValueError("AI trả về lời từ chối thay cho lời dẫn.")
     if not text or clean_web_reply(text)!=text:
         raise ValueError("Phản hồi AI trống, bị từ chối hoặc chứa thông báo giao diện.")
     tokens=re.findall(r"[^\W_]+",text.lower())

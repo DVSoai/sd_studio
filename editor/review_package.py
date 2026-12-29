@@ -2,7 +2,7 @@
 import json
 import re
 
-from review_guard import validate_part,strip_assistant_labels
+from review_guard import validate_part,strip_assistant_labels,is_review_refusal
 
 
 def web_prompt(prompt,data,package):
@@ -25,6 +25,9 @@ def select_reply(info,marker,package):
     if info.get("echo") and info["echo"]!=marker:return ""
     for text in [info.get("first"),info.get("reply"),*reversed(info.get("blocks",[]))]:
         if not text or marker in text:continue
+        # A refusal has no VOICE/CAPTION/HOOKS. Surface it to the part retry
+        # loop rather than polling until timeout or accepting an older block.
+        if is_review_refusal(text):return text
         try:
             if package:
                 voice,_=unpack(text,"")

@@ -223,6 +223,73 @@ class FastProjectTest(unittest.TestCase):
             self.assertEqual(write_review([(0,"x")],opts,400,windows=[(0,25000,0,1)]),text)
             self.assertEqual(writer.call_count,1)
 
+    def test_fast_audio_tail_221(self):
+        import json
+        from timeline_project import probe
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as tmp, patch("timeline_project.subprocess.run") as run:
+            media=Path(tmp)/"film.mp4"
+            media.touch()
+            run.return_value.returncode=0
+            def source(audio,container):
+                run.return_value.stdout=json.dumps(dict(format=dict(duration=container),streams=[
+                    dict(codec_type="video",width=480,height=200,avg_frame_rate="12/1",duration="1129.750"),
+                    dict(codec_type="audio",duration=audio)]))
+                return probe(media,include_audio_tail=True)[1]
+            self.assertEqual(source("1129.790","1129.790"),1129790)
+            self.assertEqual(probe(media)[1],1129750)
+            self.assertEqual(source("1135","1135"),1129750)
+            self.assertEqual(source("1129.750","1129.790"),1129750)
+            self.assertEqual(source("N/A","1129.790"),1129750)
+
+    def test_gemini_review_request_221(self):
+        from timeline_review import configured_narration,ReviewOptions
+        for mode in ("detailed","summary"):
+            opts=ReviewOptions("subtitle","zh","","film-review-fast-v3","BV074_streaming","vi","capcut",False,
+                               self.p.parent,writer_mode="online",review_mode=mode)
+            with patch("timeline_review.request_prose") as request:
+                from dataclasses import replace
+                configured_narration([(0,"xin chào")],replace(opts,review_duration_ms=102708),400)
+                prompt=request.call_args.args[1]
+                self.assertIn("400 tiếng Việt",prompt)
+                self.assertNotIn("340 đến",prompt)
+                import json
+                data=json.loads(prompt.split("\n\n")[-1])
+                if mode=="detailed":
+                    self.assertEqual(data["target_length"],400)
+                    self.assertEqual(data["duration_seconds"],102.71)
+                    self.assertEqual(data["length_unit"],"spoken words separated by spaces")
+                else:
+                    self.assertNotIn("duration_seconds",data)
+
+    def test_fixed_calibration_221(self):
+        import timeline_review as r
+        opts=r.ReviewOptions("subtitle","zh","","","BV074_streaming","vi","capcut",False,self.p.parent)
+        with patch.object(r,"_READING_RATES",{}),patch.object(r,"_pace_cache_file",return_value=None),patch.object(
+                r,"render_voice",return_value="test") as speak,patch.object(r,"probe",return_value=("audio",8400)):
+            r.measure_summary_voice(opts)
+            measured=r._global_pace(opts)
+            self.assertAlmostEqual(measured,len(speak.call_args.args[0].split())/8400)
+            r._save_global_pace(opts,.003)
+            r.measure_summary_voice(opts)
+            self.assertEqual(r._global_pace(opts),measured)
+            self.assertEqual(speak.call_count,1)
+
+    def test_review_prompt_progress_221(self):
+        from timeline_review import write_review,ReviewOptions
+        opts=ReviewOptions("subtitle","zh","","","BV074_streaming","vi","capcut",False,self.p.parent,writer_mode="online")
+        messages=[]
+        def done(*args): pass
+        done.log=messages.append
+        text="Cánh cửa mở ra, mọi người bước vào nhà."
+        with patch("timeline_review._global_pace",return_value=.004),patch(
+                "timeline_review.configured_narration",return_value=text) as writer:
+            self.assertEqual(write_review([(0,"x")],opts,400,done,[(0,25000,0,1)]),text)
+            self.assertIn("target of 95 Vietnamese words",writer.call_args.args[1].context)
+            self.assertEqual(writer.call_args.args[2],95)
+            self.assertEqual(messages,["Viết Review phần 1/1 · lượt 1","Đã nhận phản hồi Review phần 1/1"])
+
     def test_summary_window_rewrites_over_budget(self):
         from timeline_review import write_review,ReviewOptions
         opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
@@ -285,24 +352,24 @@ class FastProjectTest(unittest.TestCase):
     def test_review_pcm_budget(self):
         import wave
         from timeline_review import ReviewOptions,ReviewScript,render_review_passages
-        for factor in (.5,1.,1.3,2.):
+        for factor in (.5,1.,1.1,1.18,1.3,2.):
             with self.subTest(factor=factor),tempfile.TemporaryDirectory() as tmp:
                 base=Path(tmp)
                 opts=ReviewOptions("subtitle","","","","","vi","capcut",False,base,writer_mode="online",
                                    configured_pacing=True,review_mode="summary")
                 phrase="Anh đi qua cánh đồng xanh rồi trở về ngôi nhà cũ."
                 script=ReviewScript(0,1000,[],phrase,[(0,1000,0,1)])
-                def fit(speech,path,speed,pcm):
+                def fit(speech,path,speed,limit=None,pcm=True):
                     with wave.open(str(path),"wb") as f:
                         f.setparams((1,2,24000,0,"NONE",""))
-                        f.writeframes(b"\x01\x00"*round(24000*(factor if speech==phrase else .8)))
+                        f.writeframes(b"\x01\x00"*round(24000*(factor if speech==phrase else .8)/speed))
                 with patch("timeline_review.render_voice",side_effect=lambda t,*args:t),patch(
                      "timeline_review.fit_review_take",fit),patch("timeline_review._save_global_pace"),patch(
                      "timeline_review.configured_narration",return_value="Anh về nhà.") as writer,patch("review_guard.validate_script"):
                     render_review_passages(script,opts,base,base/"out.wav")
-                    self.assertEqual(writer.call_count,int(factor>1))
+                    self.assertEqual(writer.call_count,int(factor>1.18))
                     with wave.open(str(base/"out.wav")) as f:self.assertLessEqual(f.getnframes(),24000)
-                    if factor>1:self.assertEqual(script.words,"Anh về nhà.")
+                    self.assertEqual(script.words,"Anh về nhà." if factor>1.18 else phrase)
 
     def test_summary_budget_219(self):
         from timeline_review import summary_limit,narration_windows

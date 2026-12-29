@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 from contextvars import ContextVar
 from threading import Event, Thread
 from time import monotonic
+from pathlib import Path
 
 current = ContextVar("timeline_export", default=None)
 
@@ -21,6 +22,35 @@ def activity(process):
     except (AttributeError, OSError, TypeError):
         pass
     return None
+
+
+def progress_point(values):
+    def number(key):
+        try:
+            return int(values[key])
+        except (TypeError, KeyError, ValueError):
+            return None
+    # FFmpeg writes both legacy out_time_ms and out_time_us in microseconds.
+    timestamp = number("out_time_us")
+    if timestamp is None:
+        timestamp = number("out_time_ms")
+    if timestamp is None:
+        try:
+            h, m, s = values["out_time"].split(":")
+            timestamp = round((3600 * int(h) + 60 * int(m) + float(s)) * 1_000_000)
+        except (KeyError, AttributeError, ValueError, OverflowError):
+            timestamp = 0
+    return max(0, number("frame") or 0), max(0, timestamp), max(0, number("total_size") or 0)
+
+
+def output_size(process):
+    args = getattr(process, "args", None)
+    if not isinstance(args, (list, tuple)) or not args:
+        return 0
+    try:
+        return Path(args[-1]).stat().st_size
+    except (TypeError, OSError, ValueError):
+        return 0
 
 
 class Journal:
@@ -49,12 +79,9 @@ class Journal:
     def stats(self, values):
         if "frame" not in values:
             return
-        try:
-            seconds = max(0, int(values.get("out_time_us", values.get("out_time_ms", 0)))) / 1000000
-            frame = int(values["frame"])
-        except ValueError:
-            return
-        self.frames = frame
+        frame, timestamp, _ = progress_point(values)
+        seconds = timestamp / 1_000_000
+        self.frames = max(self.frames, frame)
         pct = max(self.pct, min(95, self.floor + round(seconds * (95-self.floor)*1000 / self.duration)))
         self.pct = pct
         if self.progress_callback:
@@ -69,28 +96,29 @@ class Journal:
             self.last_detail = monotonic()
             self.log(f"FFmpeg {pct}% | khung={frame} | fps={values.get('fps','?')} | tốc độ={speed} | video time={stamp}")
 
-    def monitor(self, process, read_stats, timeout=300):
+    def monitor(self, process, read_stats, timeout=360):
         done = Event()
         state = {"advance": monotonic(), "stalled": False, "started": False}
 
         def read():
             batch = {}
-            previous = None
+            previous = (0, 0, 0)
             for line in process.stdout:
                 key, _, value = line.decode("ascii", "replace").strip().partition("=")
                 batch[key] = value.strip()
                 if key == "progress":
-                    point = tuple(batch.get(k) for k in ("frame", "out_time_us", "total_size"))
+                    point = tuple(map(max, previous, progress_point(batch)))
                     if point != previous:
-                        state["advance"] = monotonic()
-                        if any(v and v.isdigit() and int(v)>0 for v in point[:2]):
+                        if any(point[:2]):
                             state["started"] = True
+                        state["advance"] = monotonic()
                         previous = point
                     self.stats(batch)
                     batch = {}
 
         def watch():
-            last_active = state["advance"]
+            last_active = file_advanced = state["advance"]
+            size = output_size(process) if read_stats else 0
             previous = activity(process) if read_stats else None
             while not done.wait(.2) and process.poll() is None:
                 if read_stats:
@@ -99,10 +127,14 @@ class Journal:
                     if sample and previous and (sample[0]-previous[0]>=.02 or sample[1:]!=previous[1:]):
                         last_active = now
                         previous = sample
-                    limit = timeout if state["started"] else min(timeout,180)
-                    if sample and now-max(last_active,state["advance"])>min(timeout,120):
+                    current_size = output_size(process)
+                    if current_size > size:
+                        size, file_advanced = current_size, now
+                    advanced = max(file_advanced, state["advance"])
+                    limit = timeout if state["started"] else min(timeout, 180)
+                    if sample and now - max(last_active, advanced) > min(timeout, 120):
                         state["stalled"] = "FFmpeg không có tiến độ hoặc hoạt động CPU và I/O."
-                    elif now-state["advance"] > limit:
+                    elif now - advanced > limit:
                         state["stalled"] = f"FFmpeg không tiến thêm trong {limit:g} giây."
                 if state["stalled"] or (self.cancel and self.cancel.is_set()):
                     process.kill()

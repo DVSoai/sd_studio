@@ -302,7 +302,7 @@ class Tools:
         from PySide6.QtMultimedia import QMediaPlayer
         c=self.options
         master=self.master_volume/100
-        self.audio.setVolume(min(1,master*c.get("original",.3)))
+        self.audio.setVolume(min(1,master*c.get("original",.3)) if c.get("showVideo",True) else 0)
         r=self.record()
         directory=r.get("artifact",{}).get("directory")
         if not directory and r.get("project"):directory=str(Path(r["project"]).parent)

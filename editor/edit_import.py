@@ -76,17 +76,27 @@ def import_edges(project,rows,warnings):
         project.transitions.append(Transition(left.id,c.id,edge["effect_id"],duration,
                                               edge.get("params") or {},True,max(0,gap),paired,
                                               ms(edge.get("overlap_extension") or 0)))
-        for item,part in ((left,other),(c,edge)):
+    # 221 restores a single base snapshot per clip, preferring the incoming
+    # transition. Restoring both would overwrite animation on shared clips.
+    for item in project.clips:
+        row = rows[item.id]
+        parts = [part for part in (row.get("transition_in"), row.get("transition_out")) if part]
+        if not parts:
+            continue
+        for part in parts:
             base = part.get("base_keyframes")
-            if base is None:
-                base = (part.get("keyframes_before") or {}).get(item.id)
-            if base is None:
-                warnings.add("transition.base_keyframes")
-                base = {}
-            for key in ("opacity","x","y","scale","rotation","swirl","reveal"):
-                item.keys.pop(key,None)
-                if base.get(key):
-                    item.keys[key] = base[key]
+            if not isinstance(base, dict):
+                legacy = part.get("keyframes_before")
+                base = legacy.get(item.id) if isinstance(legacy, dict) else None
+            if isinstance(base, dict):
+                break
+        else:
+            warnings.add("transition.base_keyframes")
+            continue
+        for key in ("opacity","x","y","scale","rotation","swirl","reveal"):
+            item.keys.pop(key,None)
+            if base.get(key):
+                item.keys[key] = base[key]
     if any(row.get("transition_out") and key not in linked for key,row in rows.items()):
         raise ValueError("Thiếu clip sau chuyển cảnh.")
 
@@ -152,6 +162,7 @@ def read_project(path, *, key_file=None, key_loader=None):
         if data.get("version") not in (1,2) or not isinstance(data.get("items"),list):
             raise ValueError("Không hỗ trợ phiên bản dự án này.")
         project = TimelineProject(data.get("title") or path.stem,imported_layers=True,width=data.get("width",1920),
+                                  auto_canvas=data.get("auto_canvas") is True,
                                   height=data.get("height",1080),fps=data.get("fps",30))
         for name in ("brightness","contrast","saturation"):
             if name in data:
@@ -221,6 +232,11 @@ def read_project(path, *, key_file=None, key_loader=None):
                 if effects.keys()-c.text_effects.keys():
                     warnings.add("text_effects")
                 overlay(c,row.get("watermark"),path.parent,warnings,row.get("path",""))
+                if not c.logo and not c.watermark:
+                    # LayerItem defaults are points in the 1280-wide design space.
+                    c.base.setdefault("font_weight",700)
+                    c.base.setdefault("font_size",64)
+                    c.text_effects["imported_points"] = True
             if kind=="video":
                 c.cover = cover(overlays.get("subtitle_cover",row.get("subtitle_cover")))
                 c.watermark_removal = cover(overlays.get("watermark_removal",row.get("watermark_removal")))
@@ -245,6 +261,12 @@ def read_project(path, *, key_file=None, key_loader=None):
                 warnings.add("logo")
             rows[c.id] = row
             project.clips.append(c)
+        # The project logo spans all content, including clips appended
+        # after it was created. A locked logo retains its saved range.
+        content_end = max((c.end for c in project.clips if not c.logo), default=0)
+        for c in project.clips:
+            if c.logo and c.start == 0 and c.end < content_end and not project.find_track(c.track).locked:
+                c.duration = content_end
         audio_ids = {clip.id for clip in project.clips if clip.has_audio}
         for clip in project.clips:
             if clip.waveform and clip.waveform.audio_id not in audio_ids:

@@ -20,6 +20,8 @@ if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
     --icon (Join-Path $project 'assets/app-icon.ico') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/tts/assets/audio-ready.png')+';action-icons') `
     --add-data ((Join-Path $project 'assets/app-icon.ico')+';.') `
+    --add-data ((Join-Path $project 'assets/OFL-BeVietnamPro.txt')+';.') `
+    --add-data ((Join-Path $project 'assets/fast-fonts')+';fast-fonts') `
     --add-data ((Join-Path $project 'assets/effect-art')+';effect-art') `
     --add-data ((Join-Path $project 'assets/editor-icons')+';editor-icons') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/download/assets/platforms')+';platform-icons') `
@@ -66,5 +68,29 @@ try {
     if(Test-Path -LiteralPath $oldRuntime){[IO.Directory]::Move($oldRuntime,$runtime)}
     if(Test-Path -LiteralPath $oldExe){[IO.File]::Move($oldExe,$exe)}
     throw
+}
+# Roll back only to the most recent complete Release. Never prune a staged build.
+if ($Configuration -eq 'Release' -and (Test-Path -LiteralPath $oldExe) -and (Test-Path -LiteralPath $oldRuntime -PathType Container)) {
+    try {
+        $base = (Get-Item -LiteralPath $work).FullName
+        $expected = [IO.Path]::GetFullPath((Join-Path $project 'bin\QtRuntimeBuild'))
+        if ($base -ne $expected) { throw 'Unexpected Qt build directory' }
+        foreach ($dir in @($base, (Split-Path $base -Parent))) {
+            if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked build directory' }
+        }
+        foreach ($prior in Get-ChildItem -LiteralPath $base -Directory -Filter 'previous-*') {
+            if ($prior.Name -notmatch '^previous-[0-9a-f]{32}$' -or $prior.Name -eq (Split-Path -Leaf $backup) -or
+                $prior.Parent.FullName -ne $base -or ($prior.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            if ((Resolve-Path -LiteralPath $prior.FullName).ProviderPath -ne $prior.FullName) { continue }
+            $items = @(Get-ChildItem -LiteralPath $prior.FullName -Force)
+            if ($items | Where-Object { $_.Name -notin @('SD Studio.exe','SDStudioRuntime') }) { continue }
+            if ($items.Count -and ($items.Count -ne 2 -or !(Test-Path -LiteralPath (Join-Path $prior.FullName 'SD Studio.exe') -PathType Leaf))) { continue }
+            if (Get-ChildItem -LiteralPath $prior.FullName -Recurse -Force | Where-Object {
+                ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Extension -in @('.rnc','.rcomic','.sdproject','.sdfast','.mp4','.mov','.mkv','.srt','.wav','.db','.sqlite','.key','.hex')
+            } | Select-Object -First 1) { continue }
+            if (!(Test-Path -LiteralPath $oldExe) -or !(Test-Path -LiteralPath $oldRuntime)) { throw 'Backup missing' }
+            Remove-Item -LiteralPath $prior.FullName -Recurse
+        }
+    } catch { Write-Warning "Skipped Qt build cleanup. $_" }
 }
 Write-Output $exe
