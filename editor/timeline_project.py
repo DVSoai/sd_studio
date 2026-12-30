@@ -254,6 +254,14 @@ class TimelineProject:
     watermark_removal: SubtitleCover | None = None
     # Older SD timelines saved only the chosen size. Keep that framing on load.
     auto_canvas: bool = False
+    subtitles_visible: bool = True
+    dubbing_history: dict = field(default_factory=dict)
+
+    def show_clip(self, clip):
+        if self.subtitles_visible or clip.kind != "text":
+            return True
+        from redub_session import is_caption
+        return not is_caption(clip, self.find_track(clip.track))
 
     def automatic_size(self, cache):
         order = {t.id: n for n, t in enumerate(self.tracks)}
@@ -404,7 +412,9 @@ class TimelineProject:
         for track in self.tracks:
             if track.id in active:
                 clips, transition = active[track.id]
-                yield track, clips, transition
+                visible = [c for c in clips if self.show_clip(c)]
+                if visible:
+                    yield track, visible, transition if len(visible)==len(clips) else None
 
     def set_transition(self, clip, effect, duration):
         current = self.transition_into(clip)
@@ -653,6 +663,8 @@ class TimelineProject:
             raise ValueError("Tệp timeline không hợp lệ.") from error
 
     def validate(self):
+        if type(self.subtitles_visible) is not bool or not isinstance(self.dubbing_history,dict):
+            raise ValueError("Thông tin phụ đề không hợp lệ.")
         if type(self.imported_layers) is not bool or type(self.auto_canvas) is not bool:
             raise ValueError("Nguồn dự án không hợp lệ.")
         if self.subtitle_cover is not None:

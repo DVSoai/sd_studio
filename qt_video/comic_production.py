@@ -25,8 +25,7 @@ def comic_icon(name):
     return editor_icon({"film":"media","add":"plus"}.get(name,name))
 
 
-def page_file(page):
-    return "page-"+hashlib.sha256(page["image"].encode()).hexdigest()[:20]+".png"
+from comic_layers import page_file,remap_media,write_srt
 
 
 def bake(owner,page,folder):
@@ -50,6 +49,7 @@ def prepare(owner):
     pages=owner.data["pages"]
     if path.exists():
         project=TimelineProject.load(path)
+        remap_media(project,folder)
         lookup={page_file(p):p for p in pages}
         for clip in project.clips:
             src=Path(clip.path)
@@ -90,6 +90,8 @@ class Production(Editor):
         for shortcut in self.findChildren(QShortcut):
             if shortcut.key().toString() in ("Ctrl+S","Ctrl+Z","Ctrl+Y"):shortcut.setEnabled(False)
         self.setup_comic()
+        self.fit_timeline()
+        self.seek(max(0,min(project.duration,int(owner.data.get("video_position",0)))))
         QTimer.singleShot(0,self.fit_timeline)
 
     def setup_comic(self):
@@ -131,6 +133,8 @@ class Production(Editor):
             body.setContentsMargins(0,0,0,0)
             toggle=tool(col,name,lambda:section.setVisible(toggle.isChecked()))
             toggle.setCheckable(True)
+            toggle.setStyleSheet("QPushButton:checked{background:#182235;border:1px solid #30415d;text-align:left;font-weight:600} QPushButton{text-align:left}")
+            toggle.toggled.connect(lambda open_:toggle.setText(("▾  " if open_ else "▸  ")+name))
             toggle.setChecked(name not in ("Review","Tạo giọng đọc"))
             section.setVisible(toggle.isChecked())
             col.addWidget(section)
@@ -146,12 +150,33 @@ class Production(Editor):
         self.gallery.setResizeMode(QListWidget.Adjust)
         self.gallery.setMovement(QListWidget.Static)
         self.gallery.setSelectionMode(QListWidget.ExtendedSelection)
-        self.gallery.setIconSize(QSize(56,63))
-        self.gallery.setGridSize(QSize(68,88))
+        self.gallery.setIconSize(QSize(53,71))
+        from PySide6.QtWidgets import QStyledItemDelegate,QStyle
+        from PySide6.QtGui import QColor
+        class PageTile(QStyledItemDelegate):
+            def sizeHint(self,option,index):
+                return QSize(55,94)
+            def paint(self,painter,option,index):
+                painter.save()
+                rect=option.rect
+                if option.state & QStyle.State_Selected:
+                    painter.fillRect(rect,QColor("#304576"))
+                icon=index.data(Qt.DecorationRole)
+                if icon:icon.paint(painter,rect.adjusted(1,1,-1,-20),Qt.AlignCenter)
+                font=option.font
+                font.setPixelSize(10)
+                painter.setFont(font)
+                painter.setPen(QColor("#e1ebfc"))
+                painter.drawText(rect.adjusted(0,rect.height()-20,0,0),Qt.AlignCenter,index.data())
+                painter.restore()
+        self.gallery.setItemDelegate(PageTile(self.gallery))
+        self.gallery.setGridSize(QSize(55,94))
+        self.gallery.setSpacing(0)
+        self.gallery.setStyleSheet("QListWidget{padding:1px;font-size:11px} QListWidget::item{padding:0px}")
         self.gallery.setFixedHeight(193)
         group.addWidget(self.gallery)
         for i,page in enumerate(owner.data["pages"]):
-            pic=QPixmap(str(owner.assets/page["image"])).scaled(56,63,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+            pic=QPixmap(str(owner.assets/page["image"])).scaled(53,71,Qt.KeepAspectRatio,Qt.SmoothTransformation)
             QListWidgetItem(QIcon(pic),f"Trang {i+1:03}",self.gallery)
         self.gallery.setCurrentRow(0)
         self.gallery.itemClicked.connect(lambda *_:self.locate(False))
@@ -160,7 +185,13 @@ class Production(Editor):
         tool(group,"Đưa lên timeline",self.add_pages,"add")
         tool(group,"Cập nhật tranh",self.update_pages,"refresh")
         group=fold("Dịch thuật")
-        group.addWidget(QLabel(str(owner.cfg.value("source","auto"))+" → "+str(owner.cfg.value("target","vi"))))
+        from PySide6.QtCore import QLocale
+        def language(key,default):
+            value=str(owner.cfg.value(key,default))
+            if value=="auto":return "Tự nhận dạng"
+            if value=="vi":return "Tiếng Việt"
+            return QLocale(value).nativeLanguageName() or value
+        group.addWidget(QLabel(language("source","auto")+" → "+language("target","vi")))
         tool(group,"Thiết lập nguồn dịch",owner.settings,"settings")
         group=fold("Review Manga")
         help_text=QLabel("Đọc chữ trên ảnh, viết lời dẫn & tạo giọng Review.")
@@ -170,11 +201,14 @@ class Production(Editor):
         tool(group,"Mở Review Manga",self.speech_dialog,"film")
         col.addStretch()
         self.make_properties()
-        self.editor_columns.setSizes([266,1090,328])
+        self.editor_columns.setSizes([266,0,1090,328])
+        QTimer.singleShot(0,self.layout_production)
         stage=self.picture.parentWidget().layout()
         bar=QHBoxLayout()
         stage.insertLayout(0,bar)
-        tool(bar,"Trang truyện",lambda:left.setVisible(left.isHidden()),"image")
+        pages_toggle=tool(bar,"Trang truyện",lambda:left.setVisible(left.isHidden()),"image")
+        pages_toggle.setCheckable(True)
+        pages_toggle.setChecked(True)
         add=tool(bar,"Thêm",lambda:None,"add")
         menu=QMenu(add)
         for name,fn in [("Tranh đang chọn",self.add_pages),("Toàn bộ trang truyện",lambda:self.add_pages("all")),
@@ -183,6 +217,7 @@ class Production(Editor):
             if name.startswith("Cập nhật"):menu.addSeparator()
             menu.addAction(name,fn)
         menu.addAction("Nhập timeline phiên bản cũ",self.import_legacy)
+        menu.addAction(comic_icon("subtitle"),"Xuất SRT theo trang…",self.export_srt)
         add.setMenu(menu)
         tool(bar,"Cuộn && Chuyển cảnh",self.scroll_image,"overlay")
         self.key_action=QShortcut("Ctrl+K",self)
@@ -191,6 +226,7 @@ class Production(Editor):
         bar.addStretch()
         self.profile.show()
         self.profile.setMinimumContentsLength(10)
+        self.profile.setFixedWidth(165)
         bar.addWidget(self.profile)
         tool(bar,"Thuộc tính",self.toggle_inspector,"settings")
         head=stage.itemAt(1).layout()
@@ -198,15 +234,37 @@ class Production(Editor):
             item=head.itemAt(i).widget()
             if isinstance(item,QPushButton):item.hide()
         tool(head,"Về tranh",self.return_page,"back")
+        self.page_index=self.page_map()
+        self.preview_title=head.itemAt(0).widget()
+        transport=stage.itemAt(3).layout()
+        while transport.count():
+            item=transport.takeAt(0)
+            if item.widget():item.widget().hide()
+        self.play_button.setFixedSize(82,34)
+        self.set_play_icon(False)
+        for control in (self.play_button,self.time,self.preview_scrub):
+            transport.addWidget(control,int(control is self.preview_scrub))
+            control.show()
+        tool(transport,"Vừa khung",self.picture.fit)
+        self.hint=QLabel("Ảnh tĩnh mặc định · Tự thêm hiệu ứng khi cần.")
+        self.hint.setStyleSheet("color:#98aec9")
+        stage.addWidget(self.hint)
         playback=self.timeline_area.layout().itemAt(0).layout()
         for i in reversed(range(playback.count())):
             b=playback.itemAt(i).widget()
+            if not b:continue
+            if b.objectName()=="timelineHeading" or (isinstance(b,QPushButton) and b.text().startswith("Sửa phụ đề")):
+                b.hide()
+                continue
             if not isinstance(b,QPushButton):continue
-            title=b.toolTip()
+            title=b.accessibleName() or b.toolTip()
             if title in ("Review phim","Lồng tiếng","Thu âm","Tách âm","Cắt clip","Keyframe"):b.hide()
             elif title in ("Thêm layer","Tách clip","Sao chép đối tượng","Xóa mục"):
                 b.setText(title.split()[0] if title not in ("Thêm layer","Sao chép đối tượng") else ("Layer" if title=="Thêm layer" else "Sao chép"))
                 b.setFixedWidth(94 if title=="Sao chép đối tượng" else 74)
+        self.paste_button.setFixedWidth(72)
+        self.paste_button.setIcon(comic_icon("paste"))
+        playback.insertWidget(9,self.snap_button)
         for button in (self.redo_button,self.undo_button):
             playback.insertWidget(9,button)
             button.show()
@@ -216,6 +274,31 @@ class Production(Editor):
         self.message.timeout.connect(self.sync_status)
         self.message.start()
         self.recount()
+
+    def layout_production(self):
+        if self.editor_columns.width()>=1100:
+            self.editor_columns.setSizes([266,0,self.editor_columns.width()-606,328])
+        self.workspace_split.setSizes([560,234])
+        self.fit_timeline()
+
+    def set_play_icon(self,active):
+        super().set_play_icon(active)
+        self.play_button.setText("Dừng" if active else "Phát")
+        self.play_button.setIcon(comic_icon("pause" if active else "play"))
+
+    def sync_transport(self):
+        super().sync_transport()
+        def stamp(ms):
+            s=ms//1000
+            return f"{s//3600:02}:{s//60%60:02}:{s%60:02}"
+        self.time.setText(stamp(self.position)+" / "+stamp(self.project.duration))
+        if hasattr(self,"preview_title"):
+            page=next((self.page_index.get(Path(c.path).name) for c in self.project.clips
+                       if c.kind=="image" and c.start<=self.position<c.end and
+                       self.project.find_track(c.track).visible and Path(c.path).name in self.page_index),None)
+            self.preview_title.setText(f"Trang {page+1:03}" if page is not None else "Xem trước")
+            if hasattr(self,"hint"):
+                self.hint.setText("Cuộn dọc" if self.project.comic_scroll_state else "Chuyển cảnh nhẹ" if self.project.transitions else "Ảnh tĩnh mặc định · Tự thêm hiệu ứng khi cần.")
 
     def sync_status(self):
         self.comic.video_button.setEnabled(bool(self.project.clips) and self.pending is None)
@@ -229,11 +312,20 @@ class Production(Editor):
         self.editor_columns.replaceWidget(self.editor_columns.indexOf(self.inspector),self.tabs_video)
         self.tabs_video.setMinimumWidth(255)
         self.words=QListWidget()
-        self.tabs_video.addTab(self.words,"Lời thoại")
+        dialogue=QWidget()
+        column=QVBoxLayout(dialogue)
+        self.words.setWordWrap(True)
+        column.addWidget(self.words)
+        for text,slot in (("Chỉnh lời thoại trong Biên tập",self.edit_dialogue),("Xuất SRT theo trang…",self.export_srt)):
+            b=QPushButton(text)
+            b.clicked.connect(slot)
+            column.addWidget(b)
+        self.tabs_video.addTab(dialogue,"Lời thoại")
         pane=QWidget()
         form=QFormLayout(pane)
         form.setVerticalSpacing(10)
         self.summary_clip=QLabel()
+        self.summary_clip.setStyleSheet("font-size:16px;font-weight:600")
         self.summary_clip.setTextFormat(Qt.PlainText)
         form.addRow(self.summary_clip)
         self.fields={}
@@ -247,6 +339,7 @@ class Production(Editor):
             spin.setSuffix(unit)
             spin.setSingleStep(.1 if unit==" s" else 1)
             spin.setFixedHeight(33)
+            spin.setMaximumWidth(145)
             spin.editingFinished.connect(lambda k=key:self.edit_field(k))
             self.fields[key]=spin
             form.addRow(title,spin)
@@ -254,8 +347,11 @@ class Production(Editor):
         self.effect_info=QLabel()
         self.effect_info.setWordWrap(True)
         form.addRow(self.effect_info)
-        effects=QPushButton("Cuộn & Chuyển cảnh Manga")
-        effects.clicked.connect(self.show_effects)
+        effects=QHBoxLayout()
+        for n,name in enumerate(("Cuộn dọc","Chuyển cảnh")):
+            button=QPushButton(comic_icon("overlay"),name)
+            button.clicked.connect(lambda checked=False,i=n:self.scroll_image(i))
+            effects.addWidget(button)
         form.addRow(effects)
         from PySide6.QtWidgets import QCheckBox
         self.visible_layer=QCheckBox("Hiện layer")
@@ -267,10 +363,50 @@ class Production(Editor):
         area.setWidgetResizable(True)
         area.setWidget(pane)
         self.tabs_video.addTab(area,"Thuộc tính")
-        self.tabs_video.addTab(self.inspector,"Chi tiết")
+        self.inspector.setParent(self)
+        self.inspector.hide()
+        advanced=QPushButton(comic_icon("settings"),"Thuộc tính nâng cao…")
+        advanced.clicked.connect(self.advanced)
+        form.addRow(advanced)
         self.tabs_video.setCurrentIndex(1)
-        self.words.itemDoubleClicked.connect(self.seek_words)
+        self.words.itemClicked.connect(self.seek_words)
+        self.words.itemDoubleClicked.connect(lambda *_:self.edit_dialogue())
         self.reflect()
+
+    def advanced(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Thuộc tính nâng cao")
+        dialog.resize(440,620)
+        layout=QVBoxLayout(dialog)
+        layout.addWidget(self.inspector)
+        close=QPushButton("Đóng")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close,0,Qt.AlignRight)
+        self.inspector.show()
+        try:dialog.exec()
+        finally:
+            self.inspector.hide()
+            self.inspector.setParent(self)
+            dialog.deleteLater()
+            self.reflect()
+
+    def edit_dialogue(self):
+        item=self.words.currentItem()
+        if not item:return
+        i,j=item.data(Qt.UserRole+1)
+        self.pause()
+        self.comic.mode(0)
+        self.comic.pages.setCurrentRow(i)
+        self.comic.dialogues.setCurrentRow(j)
+
+    def export_srt(self):
+        from PySide6.QtWidgets import QFileDialog
+        path,_=QFileDialog.getSaveFileName(self,"Xuất SRT theo trang",str(self.comic.path.with_suffix(".srt")),"SubRip (*.srt)")
+        if not path:return
+        try:
+            count=write_srt(path,self.comic.data,self.project)
+            self.status.setText(f"Đã xuất {count} câu theo trang · {path}")
+        except (OSError,ValueError) as e:self.comic.info(str(e))
 
     def seek_words(self,item):
         self.select_clip(item.data(Qt.UserRole))
@@ -333,7 +469,7 @@ class Production(Editor):
 
     def open_keyframes(self):
         self.tabs_video.show()
-        self.tabs_video.setCurrentIndex(2)
+        self.tabs_video.setCurrentIndex(1)
         super().open_keyframes()
 
     def update_stage_tools(self):
@@ -349,16 +485,17 @@ class Production(Editor):
         return {page_file(p):i for i,p in enumerate(self.comic.data["pages"])}
 
     def recount(self):
-        pages=self.page_map()
+        self.page_index=pages=self.page_map()
         used=set(pages).intersection(Path(c.path).name for c in self.project.clips)
         self.words.clear()
         for c in sorted(self.project.clips,key=lambda x:x.start):
             i=pages.get(Path(c.path).name)
             if i is not None:
-                for r in self.comic.data["pages"][i]["regions"]:
+                for j,r in enumerate(self.comic.data["pages"][i]["regions"]):
                     if not r.get("hidden"):
                         item=QListWidgetItem(f'{i+1:03} · '+str(r.get("translated") or r.get("original","")),self.words)
                         item.setData(Qt.UserRole,c.id)
+                        item.setData(Qt.UserRole+1,(i,j))
                         item.setToolTip(item.text())
         self.summary.setText(f"{len(pages)} trang · {len(used)} đã lên timeline")
         for clip in self.project.clips:
@@ -389,6 +526,7 @@ class Production(Editor):
             self.comic.timer.start()
 
     def save(self,*,automatic=False):
+        self.comic.data["video_position"]=int(self.position)
         self.project.name=self.comic.name.text() or self.comic.path.stem
         ok=super().save(automatic=automatic)
         self.comic.saved.setText("Đã lưu" if ok else "Lỗi lưu")
@@ -454,10 +592,10 @@ class Production(Editor):
             self.install_project(project,first)
         except Exception as error:self.comic.info(error)
 
-    def scroll_image(self):
+    def scroll_image(self,index=0):
         from comic_scroll import scroll_dialog
         self.pause()
-        scroll_dialog(self)
+        scroll_dialog(self,index)
 
     def install_project(self,updated,selected):
         self.snapshot()

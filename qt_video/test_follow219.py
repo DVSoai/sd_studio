@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as d:
     player=Player(rnv.load(dest))
     player.setAttribute(Qt.WA_DontShowOnScreen)
     player.show()
-    wait(lambda:player.staged and player.staged.mediaStatus()==player.staged.MediaStatus.LoadedMedia)
+    wait(lambda:player.staged and player.staged.mediaStatus() in (player.staged.MediaStatus.LoadedMedia,player.staged.MediaStatus.BufferedMedia))
     next_player=player.staged
     player.volume.setValue(35)
     player.rate.setCurrentIndex(3)
@@ -173,10 +173,10 @@ with tempfile.TemporaryDirectory() as d:
     QTest.keyClick(player,Qt.Key_Down)
     assert player.volume.value()==30,player.volume.value()
     player.toggle_mute()
-    wait(lambda:player.audio.isMuted() and player.freeze is None)
+    wait(lambda:player.audio.isMuted() and player.active.ready)
     player.toggle_mute()
     assert not player.audio.isMuted()
     player.close()
-    player.player.setSource(player.player.source().__class__())
+    assert player.player is None and player.staged is None
     app.processEvents()
     print("PASS real Qt RNV preload, switch, rate, volume, seek back")

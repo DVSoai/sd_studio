@@ -46,6 +46,23 @@ class PairedEdges(unittest.TestCase):
         self.assertFalse(warnings)
         return project
 
+    def test_alpha_mask_expires_at_filter_eof(self):
+        from timeline_render import mask_expired
+        from effects_engine import REVEAL_TRANSITIONS
+        item=self.data["items"][1]
+        effect=sorted(REVEAL_TRANSITIONS)[0]
+        item["transition_in"]["effect_id"]=effect
+        self.data["items"][0]["transition_out"]["effect_id"]=effect
+        project=self.load()
+        clip=next(c for c in project.clips if c.id=="1")
+        clip.start=250
+        clip.duration=1000
+        # At 30 fps the timestamp is truncated to frame 7 and the mask lasts 30 frames.
+        self.assertFalse(mask_expired(project,clip,36*1000/30))
+        self.assertTrue(mask_expired(project,clip,37*1000/30))
+        project.imported_layers=False
+        self.assertFalse(mask_expired(project,clip,37*1000/30))
+
     def test_base_keyframes_prefer_incoming(self):
         item = self.data["items"][1]
         keys = [dict(time=0,value=.8,easing="linear"),dict(time=1,value=.6,easing="linear")]

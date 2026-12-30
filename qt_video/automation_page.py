@@ -574,20 +574,68 @@ class AutomationPage(QFrame):
                 l.addWidget(w)
                 w.textEdited.connect(lambda v:update(key,v))
             return w
-        if k in FILES or k in ("text","note","save","download-urls","download-episodes"):
+        if k=="library":
+            from picker_catalog import CATEGORIES
+            from video_library import pick_media
+            badge(l,"Cách lấy nguồn")
+            mode=QComboBox()
+            mode.addItem("Chọn chính xác từ kho","selected")
+            mode.addItem("Lọc kho khi quy trình chạy","filter")
+            l.addWidget(mode)
+            mode.setCurrentIndex(int(o.get("selection_mode")=="filter"))
+            def switch():
+                update("selection_mode",mode.currentData())
+                self.inspect(n)
+            mode.activated.connect(switch)
+            if mode.currentData()=="selected":
+                paths=n["value"].splitlines()
+                info=badge(l,("Đã chọn "+str(len(paths))+" tệp\n"+"\n".join(Path(x).name for x in paths[:5])
+                    + (f"\nVà {len(paths)-5} tệp khác…" if len(paths)>5 else "")) if paths else "Chưa chọn tệp nào từ kho.")
+                info.setTextFormat(Qt.PlainText)
+                info.setWordWrap(True)
+                info.setToolTip(n["value"])
+                def select_files():
+                    chosen=pick_media(self,self.exe.parent,0,auto=True,selected=paths)
+                    if chosen is not None:
+                        update("value","\n".join(chosen))
+                        self.inspect(n)
+                def reset():
+                    update("value","")
+                    self.inspect(n)
+                self.btn(l,"Chọn từ kho…",select_files,"library",True)
+                self.btn(l,"Bỏ chọn nguồn",reset,"delete").setEnabled(bool(paths))
+                badge(l,"Chỉ dùng đúng tệp đã chọn. Nếu thiếu tệp, quy trình sẽ báo lỗi.").setWordWrap(True)
+            else:
+                from media_picker import series_options
+                badge(l,"Loại video")
+                cat=QComboBox()
+                for key,title in {"":"Theo quy trình cũ · video đã tải",**CATEGORIES}.items():
+                    cat.addItem(title,key)
+                cat.setCurrentIndex(max(0,cat.findData(o.get("category","all"))))
+                l.addWidget(cat)
+                cat.currentIndexChanged.connect(lambda:update("category",cat.currentData()))
+                badge(l,"Bộ phim")
+                series_options(l,o.get("series_key",""),lambda key:update("series_key",key))
+                field("query","Từ khóa").setPlaceholderText("Tên video / nền tảng")
+                field("limit","Số tệp tối đa mỗi lần chạy",10).setRange(1,10000)
+                badge(l,"Lọc lại kho lúc chạy. Muốn cố định từng tệp, chuyển sang Chọn chính xác từ kho.").setWordWrap(True)
+        elif k in FILES or k in ("text","note","save","download-urls","download-episodes"):
             text=QPlainTextEdit()
             text.setMaximumHeight(135)
             text.setPlainText(n["value"])
             text.setPlaceholderText("Mỗi dòng một URL video HTTPS" if k.startswith("download") else "Nhập nội dung hoặc đường dẫn…")
             l.addWidget(text)
             text.textChanged.connect(lambda:update("value",text.toPlainText()))
-            def pick():
+            def pick(shelf=False):
                 if k in ("save","folder"):value=QFileDialog.getExistingDirectory(self,"Chọn thư mục")
+                elif shelf:
+                    from video_library import pick_media
+                    paths=pick_media(self,self.exe.parent,{"audio":1,"srt":3,"video":0}[k],auto=True,selected=n["value"].splitlines())
+                    if paths is None:return
+                    text.setPlainText("\n".join(paths))
+                    return
                 else:
                     start=""
-                    if k=="library":
-                        config=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone/media-library.txt"
-                        if config.exists():start=config.read_text("utf-8-sig").strip()
                     filt={"srt":"SRT/TXT (*.srt *.txt)","project":"Dự án (*.rncclone)","current-project":"Dự án (*.rncclone)",
                           "audio":"Âm thanh (*.wav *.mp3 *.m4a *.flac *.aac)"}.get(k,"Video (*.mp4 *.mov *.webm *.mkv *.avi *.m4v)")
                     value="\n".join(QFileDialog.getOpenFileNames(self,NAMES[k],start,filt)[0])
@@ -615,6 +663,7 @@ class AutomationPage(QFrame):
                     self.btn(l,"Chọn khoảng",use_range)
                     self.btn(l,"Quét và chọn tập",lambda:choose_episodes(self,text.toPlainText().strip(),source.currentText(),selected),"film")
                     badge(l,"Để trống khoảng tập sẽ tải cả danh sách.").setWordWrap(True)
+            if k in ("video","srt","audio"):self.btn(l,"Chọn từ kho…",lambda:pick(True),"library")
             if k in FILES or k=="save":self.btn(l,"Chọn nguồn…" if k!="save" else "Chọn thư mục…",pick,"library")
         if k=="condition":
             badge(l,"Kiểm tra")

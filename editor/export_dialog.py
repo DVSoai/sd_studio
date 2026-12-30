@@ -454,7 +454,8 @@ class ExportDialog(QDialog):
                                   color_preset="finish", pitch_method="rubberband", normalize_output=True,
                                   **dict(zip(AUDIO_FIELDS, AUDIO_PRESETS["balanced"][1], strict=True)),
                                   **dict(zip(COLOR_FIELDS, COLOR_PRESETS["finish"][1], strict=True)))
-                    if self.settings_only and preset is None else ExportOptions(sample_rate=44100 if self.compact else None))
+                    if self.settings_only and preset is None else ExportOptions(sample_rate=44100 if self.compact else None,
+                                                                               prefer_gpu=self.compact))
         settings = replace(defaults, **{name: value for name, value in (preset or {}).items() if name != "container"})
         if self.settings_only:
             self.override.setChecked(preset is not None)

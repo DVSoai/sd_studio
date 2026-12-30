@@ -229,6 +229,7 @@ def process(job):
         auto.project(item,folder,include_audio_tail=True)
     p=TimelineProject.load(Path(item["p"]))
     p.name="Fast Edit · "+src.stem
+    p.subtitles_visible=c.get("subtitlesVisible",True)
     v=next(x for x in p.clips if x.kind=="video")
     if v.has_audio:v.base["volume"]=c.get("original",.3)
     v.base.update(scale=c.get("scale",1),rotation=c.get("rotation",0),
@@ -252,7 +253,9 @@ def process(job):
         clip.duration=min(clip.duration,v.duration-clip.start)
         if clip.kind=="audio":
             if not c.get("voice",True):p.clips.remove(clip)
-            else:clip.base["volume"]=c.get("gain",1)
+            else:
+                clip.base["volume"]=c.get("gain",1)
+                p.find_track(clip.track).name="Lồng tiếng" if dub else "Review phim"
         if clip.kind=="text":p.clips.remove(clip)
     if item.get("s") and c.get("subtitles",True):
         path=Path(item["s"])

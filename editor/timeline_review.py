@@ -726,6 +726,15 @@ def finish_review(script, options, progress, imported=None,part_done=None):
         if script.package:
             from review_package import save_package
             save_package(staging / "Kich-ban-Review.txt",script.words,script.package)
+        if options.quotes and not part_done:
+            from subtitle_tracks import write_cues
+            duration = probe(output)[1]
+            parts = script.words.split("\n\n")
+            spans = script.windows
+            if not spans or len(spans)!=len(parts):
+                spans,parts = [(0,duration,0,0)],[script.words]
+            write_cues(staging/"Review-phim.srt",[(script.start+a,script.start+min(b,duration)," ".join(text.split()))
+                for (a,b,_,_),text in zip(spans,parts) if min(b,duration)>a])
         if options.quotes:
             transcript = "\n".join(f"[{time / 1000:.2f} s] {text}" for time, text in script.lines)
             (staging / "Loi-dan-va-trich-dan.txt").write_text(f"LỜI DẪN\n{script.words}\n\nTRÍCH DẪN\n{transcript}\n",

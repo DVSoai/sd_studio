@@ -64,6 +64,54 @@ class ScrollTests(unittest.TestCase):
                     frame=compose(project,pos,lambda c,_:apply_filter(c,QImage(c.path).scaled(64,96)),(160,90))
                     self.assertFalse(frame.isNull())
 
+    def test_legacy_camera_and_dialogue_srt(self):
+        pages=[dict(image=p.name,id="p"+str(i),regions=[{},{}]) for i,p in enumerate(self.paths)]
+        text="\n\n".join(f"{i+1}\n00:00:0{i},000 --> 00:00:0{i+1},000\nLine {i}" for i in range(4))
+        (self.folder/"captions.srt").write_text(text)
+        cfg=dict(mode="voice",srt="captions.srt",camera_keys={"p0":[[0,0],[.5,.5],[1,1]]})
+        result,_=legacy(self.project,cfg,pages,self.paths,self.folder)
+        a,b=result.clips[-2:]
+        self.assertEqual((a.start,a.end,b.start,b.end),(0,2000,2000,4000))
+        self.assertGreater(a.value("y",0),.5)
+        self.assertAlmostEqual(a.value("y",1000),.5)
+        self.assertLess(a.value("y",2000),.5)
+        cfg["camera_keys"]["p0"]=[[0,0],[1,1],[.5,.5]]
+        with self.assertRaises(ValueError):
+            legacy(self.project,cfg,pages,self.paths,self.folder)
+
+    def test_transition_chain_roundtrip(self):
+        from comic_scroll import apply_project,TRANSITIONS
+        c=self.project.clips[-1]
+        self.project.clips.append(Clip(new_id(),c.track,c.path,"image",5000,10000))
+        for effect in TRANSITIONS:
+            with self.subTest(effect=effect):
+                timeline=apply_project(self.project,"transition",effect=effect)
+                self.assertEqual(len(timeline.transitions),2)
+                restored=apply_project(timeline,"clear_transition")
+                self.assertEqual(restored.clips,self.project.clips)
+                self.assertFalse(restored.transitions)
+                one=apply_project(timeline,"transition",effect=effect,scope="item",selected=c.id)
+                self.assertTrue(one.transition_into(one.clips[1]))
+
+    def test_scroll_scope_lock_undo(self):
+        from comic_scroll import apply_project,scroll_windows
+        other=self.project.add_track()
+        other.locked=True
+        clip=Clip(new_id(),other.id,str(self.paths[0]),"image",5000,0)
+        self.project.clips.append(clip)
+        moved=apply_project(self.project,"scroll",timing="keep")
+        self.assertEqual(moved.clips[-1],clip)
+        windows=scroll_windows(moved)
+        self.assertEqual(windows[self.ids[0]][1],windows[self.ids[1]][0])
+        restored=apply_project(moved,"clear_scroll")
+        self.assertEqual(restored.clips,self.project.clips)
+        self.assertEqual(restored.tracks,self.project.tracks)
+        self.assertFalse(restored.comic_scroll_state)
+        with self.assertRaises(ValueError):
+            apply_project(self.project,"scroll",scope="item",selected=clip.id)
+        with self.assertRaises(ValueError):
+            apply_project(self.project,"scroll",speed=0)
+
     def test_locked(self):
         self.project.tracks[0].locked=True
         with self.assertRaises(ValueError):plan(self.project,self.ids,True,False,"keep",6,150)

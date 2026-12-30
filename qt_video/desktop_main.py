@@ -38,6 +38,10 @@ def cli(args):
         sys.argv = [sys.argv[0], *args[1:]]
         from studio_editor import main as editor_main
         return editor_main()
+    if args == ["--manga-worker"]:
+        from manga_runtime import serve
+        with os.fdopen(options["stdin"],"rb") as reader, os.fdopen(options["stdout"],"wb") as writer:
+            return serve(reader, writer)
     if args==["--fast-edit-batch"]:
         # Explicit stdin-only batch for local integrations. Run the same Qt queue as the desktop.
         try:
@@ -78,7 +82,10 @@ def cli(args):
                     record["artifact"]=artifact
                 ui.records.append(record)
             ui.refresh(0)
-            QTimer.singleShot(0,ui.start_stop)
+            if job.get("exportOnly") is True:
+                QTimer.singleShot(0,lambda:ui.begin(list(range(len(ui.records))),reuse=True))
+            else:
+                QTimer.singleShot(0,ui.start_stop)
             code=app.exec()
             ui.scan_pool.waitForDone()
             return code

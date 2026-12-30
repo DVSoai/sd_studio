@@ -330,6 +330,17 @@ class MergeJob(QThread):
 # Shelf symbols from the supplied library_icons assets.
 SHAPES = {'merge': '<path d="m9 14 6-6M7 16l-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 0)"/>', 'layers': '<path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>', 'folder': '<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11H3z"/>', 'video': '<path d="m7 3 15 9-15 9z"/>', 'list': '<path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/>', 'check': '<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>', 'arrow_up': '<path d="M12 19V5m-6 6 6-6 6 6"/>', 'arrow_down': '<path d="M12 5v14m-6-6 6 6 6-6"/>'}
 
+SHAPES.update({
+    'grid':'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
+    'clock':'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+    'camera':'<rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/>',
+    'cc':'<rect x="1" y="4" width="22" height="16" rx="2"/><path d="M10 9H6v6h4m8-6h-4v6h4"/>',
+    'left':'<path d="m15 5-7 7 7 7"/>','right':'<path d="m9 5 7 7-7 7"/>',
+    'upload':'<path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/>',
+    'close':'<path d="m5 5 14 14M5 19 19 5"/>',
+    'file':'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5"/>',
+})
+
 def shelf_icon(name, size=16, color='#cbd5e1'):
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{SHAPES[name]}</svg>'
     pm = QPixmap(size*2,size*2)

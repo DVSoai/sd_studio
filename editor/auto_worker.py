@@ -312,6 +312,14 @@ def execute(n,item,d,job):
         item["_branch"]="y" if passed else "n"
     elif k in FILES:
         src=str(Path(item.pop("_src")).resolve())
+        if k in ("video","library","episodes") and src.lower().endswith(".rnv"):
+            from timeline_project import TimelineProject
+            from timeline_render import export_timeline,ExportOptions
+            project=TimelineProject(Path(src).stem)
+            project.import_clip(Path(src),project.add_track(),0)
+            target=d/"joined.mp4"
+            export_timeline(project,target,ExportOptions(prefer_gpu=True))
+            src=str(target)
         if k=="srt" and src.lower().endswith(".txt"):item["t"]=Path(src).read_text("utf-8-sig")
         else:item[FILES[k][0]]=src
     elif k=="text":item["t"]=value
@@ -398,6 +406,16 @@ def expand(n,rows):
     k=n["kind"]
     if k not in FILES and not k.startswith("download-"):return rows
     paths=[s.strip() for s in n["value"].splitlines() if s.strip()]
+    if k=="library":
+        paths=list(dict.fromkeys(Path(p) for p in paths))
+        paths=list(map(str,paths))
+    if k=="library" and n["options"].get("selection_mode")=="filter":
+        folder=str(ROOT/"qt_video")
+        if folder not in sys.path:sys.path.insert(0,folder)
+        from video_library import scan as scan_library, state_folder
+        from picker_catalog import auto_paths
+        paths=auto_paths(scan_library(state_folder(),0),n["options"])
+        if not paths:raise ValueError("Kho video chưa có tệp phù hợp với loại, bộ hoặc từ khóa đã chọn.")
     if k=="download-episodes":
         from auto_sources import scan,select
         opts=n["options"]

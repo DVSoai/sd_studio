@@ -1,5 +1,5 @@
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QLinearGradient, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
 from editor_catalog import EFFECT_GROUPS, LINKED_TRANSITIONS
@@ -305,7 +305,38 @@ class Timeline(QWidget):
     def group_box(self, clips, ids):
         return self.clip_box(clips[0], ids).united(self.clip_box(clips[-1], ids))
 
+    def paint_voice(self,painter,rect,clip,selected,track):
+        from math import sin
+        painter.save()
+        painter.setClipRect(rect,Qt.IntersectClip)
+        gradient = QLinearGradient(rect.topLeft(),rect.bottomLeft())
+        gradient.setColorAt(0,QColor("#155359"))
+        gradient.setColorAt(1,QColor("#0B2E33"))
+        painter.setBrush(gradient)
+        painter.setPen(QPen(QColor("#5EEAD4" if selected else "#34D399"),1.5))
+        painter.drawRoundedRect(rect,7,7)
+        y = rect.center().y()
+        x = rect.left()
+        painter.setPen(QColor("#CCFBF1"))
+        editor_icon("mic").paint(painter,QRectF(x+8,y-9,18,18).toRect())
+        if rect.width()>70:
+            label = "Review phim" if track.name.casefold().startswith("review phim") else "Âm lồng"
+            painter.drawText(QRectF(x+31,y-12,100,24),Qt.AlignVCenter,label)
+        if rect.width()>185:
+            right = rect.right()-70
+            badge = QRectF(right,y-10,60,20)
+            painter.setPen(QColor("#2A7B7E"))
+            painter.drawRoundedRect(badge,5,5)
+            painter.setPen(QColor("#99F6E4"))
+            painter.drawText(badge,Qt.AlignCenter,clock(clip.duration).split(".")[0])
+            painter.setPen(QPen(QColor("#5EEAD4"),1.6))
+            for pos in range(max(int(x+124),0),min(int(right-8),self.width()),3):
+                height = 2+abs(sin(pos*.027)+sin(pos*.23))*4
+                painter.drawLine(QPointF(pos,y-height),QPointF(pos,y+height))
+        painter.restore()
+
     def paintEvent(self, event):
+        from redub_session import is_caption,is_voice
         painter = QPainter(self)
         painter.fillRect(event.rect(), QColor("#181e28"))
         tracks = list(reversed(self.project.tracks))
@@ -358,8 +389,12 @@ class Timeline(QWidget):
             shape = QPainterPath()
             shape.addRoundedRect(rect, 6, 6)
             painter.save()
-            if not track.visible:
+            if not track.visible or not self.project.show_clip(clip):
                 painter.setOpacity(.48)
+            if is_voice(clip,track):
+                self.paint_voice(painter,rect,clip,clip.id in self.selected_ids,track)
+                painter.restore()
+                continue
             painter.fillPath(shape, tint)
             thumbnail = self.thumbnails.get(clip.id if clip.waveform else clip.path)
             if thumbnail is not None and not (clip.kind == "image" and clip.id in edge_ticks):
@@ -407,8 +442,21 @@ class Timeline(QWidget):
                 painter.setBrush(QColor("#f5cb75"))
                 painter.drawPolygon(diamond)
         for members in groups:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
             selected = any(clip.id in self.selected_ids for clip in members)
+            if len({c.track for c in members})==1 and all(is_caption(c,self.project.find_track(c.track)) for c in members):
+                rect = self.group_box(members,ids)
+                hidden = not self.project.subtitles_visible or not self.project.find_track(members[0].track).visible
+                gradient = QLinearGradient(rect.topLeft(),rect.bottomLeft())
+                gradient.setColorAt(0,QColor("#23293A" if hidden else "#4A347A"))
+                gradient.setColorAt(1,QColor("#181D2B" if hidden else "#2B1F4D"))
+                painter.setBrush(gradient)
+                painter.setPen(QPen(QColor("#475569" if hidden else "#C4B5FD" if selected else "#7C5CC4"),1.5))
+                painter.drawRoundedRect(rect,6,6)
+                painter.setPen(QColor("#94A3B8" if hidden else "#F3E8FF"))
+                painter.drawText(rect.adjusted(10,0,-6,0),Qt.AlignVCenter,
+                                 f"CC    Phụ đề  ·  {len(members)} câu"+("  ·  Đang ẩn" if hidden else ""))
+                continue
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor("#edf4fd" if selected else "#ad9bda"), 1.6))
             painter.drawRoundedRect(self.group_box(members, ids), 6, 6)
         clips = {clip.id: clip for clip in self.project.clips}

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit,parse_qs
 from uuid import uuid4
 import requests
 from bs4 import BeautifulSoup
-from video_constants import PUBLIC,MANGO,HONG,CatalogUrl,CoverUrl,SearchUrl
+from video_constants import PUBLIC,HONG,CatalogUrl,CoverUrl,SearchUrl
 
 SERIES={"Hongguo":"hongguo","Huolong":"huolong","MangoTV":"mango","WeTV":"wetv",
         "iQIYI":"iqiyi","DramaBox":"dramabox","Anime":"anime","Phim truyền hình":"tv"}
@@ -51,6 +51,25 @@ def validate(source,id,address,title):
 
 
 def run(cmd,timeout=70,report=None):
+    try:
+        return run_once(cmd,timeout,report)
+    except ValueError as exc:
+        # Each invocation launches a fresh isolated browser. Never retry cancellation,
+        # access challenges, private content, or unrelated extractor failures.
+        msg=str(exc).casefold()
+        if (len(cmd)<2 or Path(str(cmd[1])).name!="xiaohongshu.cjs"
+            or any(t in msg for t in ("đã hủy","đã được dừng","cancel","captcha","xác minh",
+                                     "runtime_session_invalid","credit","rinachi","private","ẩn mã bài"))
+            or not any(t in msg for t in ("nguồn yêu cầu đăng nhập","chưa đăng nhập nguồn",
+                "source_login_required","login required","login has expired","phiên khách",
+                "nguồn đang từ chối truy cập danh sách video trong phiên hiện tại",
+                "kiểm tra yêu cầu đăng nhập trên nguồn","hoặc yêu cầu đăng nhập"))):
+            raise
+    if report:report("Đang làm mới phiên khách Xiaohongshu và thử lại một lần…")
+    return run_once(cmd,timeout,report)
+
+
+def run_once(cmd,timeout=70,report=None):
     # Restrict bundled helpers to the downloader process. Never modify system PATH.
     exe=Path(cmd[0])
     if exe.name.lower()=="yt-dlp.exe":
@@ -137,6 +156,42 @@ def mango_episodes(id,address):
     return list(rows.values())
 
 
+def hongguo_tag_page(root,read,rows,more,topics,page):
+    """Keep source order and reuse the next public page for sparse tag results."""
+    from profile_store import atomic
+    import time
+    cache=root/"catalog-v1"/"hongguo-comic-reversal.json"
+    cursor=2
+    found={item["id"]:item for item in rows}
+    if page>1:
+        try:
+            if 0<=time.time()-cache.stat().st_mtime<600 and cache.stat().st_size<2097152:
+                data=json.loads(cache.read_text("utf8"))
+                if data["head"]==list(found):
+                    found.update((x["id"],x) for x in data["items"])
+                    cursor=int(data["next"])
+                    more=bool(data["more"])
+        except (OSError,ValueError,KeyError,TypeError):pass
+    head=[x["id"] for x in rows]
+    start=(page-1)*16
+    deadline=time.monotonic()+54
+    with ThreadPoolExecutor(3) as pool:
+        for _ in range(10):
+            if not more or len(found)>=start+16 or time.monotonic()>deadline:break
+            for result,more in pool.map(read,range(cursor,cursor+3)):
+                cursor+=1
+                found.update((x["id"],x) for x in result)
+                if not more:break
+    items=list(found.values())
+    try:
+        cache.parent.mkdir(exist_ok=True,parents=True)
+        atomic(cache,json.dumps(dict(head=head,next=cursor,items=items,more=more)).encode())
+    except OSError:pass
+    if more and len(items)<=start:
+        raise ValueError("Chưa đủ dữ liệu cho trang này. Hãy thử tải lại.")
+    return dict(series=items[start:start+16],topics=list(topics.values()),hasNext=more or len(items)>start+16)
+
+
 def hongguo(release,root,q,cat,topic,page):
     if q:
         match=re.search(r"(?:^|series_id=|/player/)(\d{8,24})(?:$|[/?&#\s])",q)
@@ -155,8 +210,12 @@ def hongguo(release,root,q,cat,topic,page):
             output.unlink(missing_ok=True)
         return dict(series=[dict(**x,address=H+"/detail?series_id="+str(x["id"]),episodes=x["count"]) for x in data["rows"]],
                     topics=[],hasNext=data["more"])
+    cache_root=root
     root="/category/"+["comic-drama","real-drama","ai-drama"][cat]
-    path=root+("/"+topic if topic else "")
+    by_tag=topic=="tag:反转" and cat==0
+    if topic and not by_tag and not re.fullmatch(r"[a-z0-9-]+",topic):
+        raise ValueError("Chủ đề Hồng Quả không hợp lệ.")
+    path=root+("/"+topic if topic and not by_tag else "")
     topics={"":ALL}
     def read(n):
         response=requests.get(H+path,params={"page":n} if n>1 else {},timeout=20)
@@ -165,23 +224,35 @@ def hongguo(release,root,q,cat,topic,page):
         rows={}
         for a in soup.select("a[href]"):
             href=a["href"]
-            if href.startswith(root+"/"):
+            if n==1 and href.startswith(root+"/"):
                 slug=href.split("/")[-1]
                 label=a.get_text(strip=True)
-                topics[slug]=dict(slug=slug,label=HONG.get(label,label))
+                if re.fullmatch(r"[a-z0-9-]+",slug):
+                    topics[slug]=dict(slug=slug,label=HONG.get(label,label))
+                    if cat==0 and label=="年代":
+                        topics["tag:反转"]=dict(slug="tag:反转",label="反转")
             if not re.fullmatch(r"/detail\?series_id=\d{8,24}",href):
                 continue
+            # The public site rotates CSS class names. Tags are text spans in each card.
+            tags=list(dict.fromkeys(s.get_text(strip=True) for s in a.select("span") if s.get_text(strip=True)))
+            if by_tag and "反转" not in tags:continue
             title=a.select_one('p[class*="pc-title-"]')
-            img=a.find("img") or {}
+            img=next((x for x in a.select("img") if x.get("alt") or "novel-pic" in x.get("src","")), {})
             name=title.text if title else img.get("alt","")
+            if not name:
+                # Lazy thumbnails may only have a play icon with empty alt text.
+                name=next((p.get_text(strip=True) for p in reversed(a.select("p"))
+                           if p.get_text(strip=True) and not re.search(r"\d+集",p.get_text(strip=True))),"")
             if not name:
                 continue
             count=a.select_one('p[class*="pc-episode-"]')
             rows[href]=dict(id=href.split("=")[1],title=name,address=H+href,
-                cover=img.get("src") or img.get("data-src") or "",episodes=int((re.findall(r"\d+","" if not count else count.text) or re.findall(r"(\d+)集",a.text) or [0])[0]),
-                tags=[s.text for s in a.select('span[class*="pc-tag-text-"]')])
+                cover=img.get("data-src") or img.get("src") or "",episodes=int((re.findall(r"\d+","" if not count else count.text) or re.findall(r"(\d+)集",a.text) or [0])[0]),
+                tags=tags)
         return list(rows.values()),bool(soup.find("a",href=path+"?page="+str(n+1)))
     rows,more=read(1)
+    if by_tag:
+        return hongguo_tag_page(cache_root,read,rows,more,topics,page)
     n,start=divmod((page-1)*16,max(1,len(rows)))
     if n:
         rows,more=read(n+1)
@@ -250,55 +321,19 @@ def huolong(q,genre,page):
     if missing:
         details=covers(missing)
         for id in missing:
-            rows[id]["episodes"]=len(details.get(id,{}).get("video_ids",[]))
+            vids=details.get(id,{}).get("video_ids") or []
+            rows[id]["episodes"]=len(vids)
+            if vids and re.fullmatch("[A-Za-z0-9]{11}",vids[0]):
+                rows[id]["address"]=f"https://m.manju.v.qq.com/z/kairos/share/index.html?cid={id}&vid={vids[0]}"
     return dict(series=part,hasNext=more or len(rows)>page*16)
 
 
 def mango(q,cat,topic,page,scan):
-    channels=[2,3,50] if not cat else [[2,2,3,50][cat]]
-    base="https://pianku.api.mgtv.com/rider/"
-    def config(channel):
-        filters=get(base+"config/channel/v1",allowedRC=1,platform="pcweb",_support=10000000,channelId=channel)
-        return next((f["items"] for f in filters["listItems"] if f["eName"]=="kind"),[])
-    topics={"":dict.fromkeys(channels,"a1")}
-    with ThreadPoolExecutor(3) as pool:
-        for channel,tags in zip(channels,pool.map(config,channels)):
-            for tag in tags:
-                name=tag["tagName"].strip()
-                if name and tag["tagId"]!="a1":
-                    topics.setdefault(MANGO.get(name,name),{})[channel]=tag["tagId"]
-    chosen=topics[topic]
-    start=(page-1)*16
-    def listing(pair):
-        i,channel=pair
-        skip=0 if q else (start+len(chosen)-1-i)//len(chosen)
-        count=scan if q else (start+16+len(chosen)-1-i)//len(chosen)-skip
-        rows=[]
-        size=min(50,scan) if q else 16
-        for n in range(1+skip//size,2+(skip+count)//size):
-            data=get(base+"list/pcweb/v3",platform="pcweb",channelId=channel,pn=n,pc=size,hudong=1,
-                     _support=10000000,area="a1",year="all",sort="all",chargeInfo="all",kind=chosen[channel])
-            rows+=data["hitDocs"]
-            if not data.get("hasMore") or len(rows)>=count+skip%size:
-                break
-        return rows[skip%size:skip%size+count],data.get("hasMore") or len(rows)>skip%size+count
-    with ThreadPoolExecutor(3) as pool:
-        parts=list(pool.map(listing,enumerate(chosen)))
-    rows={}
-    for n in range(scan if q else 16):
-        group=parts[(start+n)%len(parts)][0]
-        if n//len(parts)>=len(group):
-            continue
-        x=group[n//len(parts)]
-        id=str(x["clipId"])
-        info=x.get("updateInfo") or ""
-        if not str(x.get("playPartId")).isdigit():
-            continue
-        rows[id]=dict(id=id,address=f"https://www.mgtv.com/b/{id}/{x['playPartId']}.html",title=x["title"],
-                      cover=x["img"].replace("http:","https:"),episodes=int((re.findall(r"\d+",info) or [0])[0]),
-                      story=x.get("story",""),badge="MangoTV · "+info)
-    return dict(series=list(rows.values()),hasNext=any(x[1] for x in parts),
-                topics=[ALL]+[dict(label=k,slug=k) for k in topics if k])
+    if q:
+        from mango_search import mango_search
+        return mango_search(q,page)
+    from platform_catalog import browse
+    return browse("MangoTV",cat,topic,page)
 
 
 class Catalog:
@@ -320,9 +355,15 @@ class Catalog:
                   for i,vid in enumerate(dict.fromkeys(covers([id])[id]["video_ids"]),1)]
         elif source=="MangoTV":
             rows=mango_episodes(id,address)
+        elif source=="iQIYI" and parse_qs(urlsplit(address).query).get("r_single")==["1"]:
+            rows=[dict(number=1,title=title,address=f"https://www.iq.com/play/{id}?r_series={id}",durationSeconds=0)]
         else:
             extra=["dub" if address.endswith("mode=dub") else "sub"] if source=="Anime" else []
             rows=self.read(SERIES[source],"episodes",id,*extra)
+            if source=="WeTV" and len(rows)>=30:
+                from platform_catalog import wetv_complete
+                try:rows=wetv_complete(id,rows)
+                except requests.RequestException:pass
         for e in rows:
             if platform(e["address"])!=source or id not in e["address"]:
                 raise ValueError("Địa chỉ tập không hợp lệ.")
@@ -366,6 +407,8 @@ class Catalog:
             return self.fetch(r)
         # Only cache catalogue metadata, never signed stream resolutions or login fields.
         request={k:r[k] for k in ("action","source","id","address","title","query","category","page","topic","translate","genre") if k in r}
+        if action in ("mango-page","wetv-page","iqiyi-page","hongguo-page"):request["search_revision"]=223
+        if action in ("wetv-page","iqiyi-page"):request["native_batches"]=2
         key=hashlib.sha256(json.dumps([request,self.scan,self.translate],sort_keys=True).encode()).hexdigest()
         directory=self.root/"catalog-v1"
         path=directory/(key+".json")
@@ -400,15 +443,18 @@ class Catalog:
         if a=="episodes":
             return dict(episodes=self.episodes(r["source"],r["id"],r["address"],r["title"]))
         if a=="translate-search" or a=="huolong-page" and q and r.get("translate"):
-            q=google([q],"zh-CN",True)[0]
+            from catalog_search import chinese_query
+            q=chinese_query(q,google)
             if a=="translate-search":
                 return dict(query=q)
         try:
             cache=json.loads(self.cache.read_text("utf-8-sig"))
         except (OSError,ValueError):
             cache={}
-        if q:
-            q=next((k for k,v in cache.items() if v==q),q)
+        if q and not q.startswith(("http://","https://")):
+            from catalog_search import folded
+            target=folded(q)
+            q=next((k for k,v in cache.items() if isinstance(v,str) and folded(v)==target),q)
         cat,page,topic=int(r.get("category",0)),int(r.get("page",1)),r.get("topic") or ""
         if not 1<=page<=1000 or not 0<=cat<=99:
             raise ValueError("Trang hoặc thể loại không hợp lệ.")
@@ -433,6 +479,12 @@ class Catalog:
                 data=dict(series=[dict(id=sid,address=address,title=title,cover="",episodes=len(episodes))],hasNext=False)
                 q=""
             else:data=mango(q,cat,topic,page,self.scan)
+        elif a=="iqiyi-page" and q:
+            from platform_catalog import iqiyi_search
+            data=iqiyi_search(q,page)
+        elif a in ("wetv-page","iqiyi-page") and not q:
+            from platform_catalog import browse
+            data=browse(source,cat,topic,page)
         elif a=="link-page":
             data=self.scan_links(q)
         elif a in ("xhs-page","douyin-page"):
@@ -479,11 +531,21 @@ class Catalog:
             data=self.read(SERIES[source],"browse",cat,page,topic,q)
         else:
             raise ValueError("Nguồn chưa được hỗ trợ.")
+        if q and a in ("mango-page","iqiyi-page","wetv-page"):
+            from platform_catalog import filters
+            try:
+                data["topics"]=[ALL]+[dict(slug=k,label=k) for k in filters(source,0)]
+            except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
+                data["genreError"]="Chưa tải được chủ đề. Hãy chọn lại thể loại để thử lại."
         rows=data["series"]
         for x in rows:
             x.setdefault("source",source)
             x.setdefault("original",x["title"])
-            x.setdefault("badge",f"{x.get('episodes',0)} tập" if source in ("Anime","Phim truyền hình") else source)
+            if source in ("Hongguo","Huolong"):
+                x["badge"]=f"{x.get('episodes',0)} tập"
+            elif source in ("WeTV","iQIYI") and x.get("episodes"):
+                x["badge"]=f"{source} · {x['episodes']} tập"
+            else:x.setdefault("badge",f"{x.get('episodes',0)} tập" if source in ("Anime","Phim truyền hình") else source)
         if self.translate and source!="DramaBox":
             missing=list(dict.fromkeys(x["title"] for x in rows if x["title"] not in cache and x["title"]))
             if missing:
@@ -497,9 +559,6 @@ class Catalog:
                     pass
             for x in rows:
                 x["title"]=cache.get(x["title"]) or x["title"]
-        if a=="mango-page" and q:
-            filtered=[x for x in rows if q.lower() in (x["title"]+" "+x["original"]+" "+x["id"]).lower()]
-            data.update(series=filtered[page*16-16:page*16],hasNext=len(filtered)>page*16)
         return data
 
 
@@ -633,9 +692,12 @@ def transfer(release,j,report):
         else:
             opts=ytdlp(release)+["--abort-on-unavailable-fragments","--no-playlist"]
             fmt="bv*+ba/b"
+            if source=="Huolong":
+                opts+=["--no-geo-bypass"]
             if source=="Manju":
-                from public_discovery import manju
-                url,referer=manju(url)
+                from public_discovery import manju_info
+                media=manju_info(url)
+                url,referer=media["url"],media["referer"]
                 opts+=["--referer",referer]
             if source=="MangoTV":
                 if not expected:
@@ -672,8 +734,9 @@ def transfer(release,j,report):
                       "-f",fmt,"-S",(f"res:{height}" if height else "res")+",vcodec:h264,acodec:aac","--merge-output-format","mp4",
                       "--remux-video","mp4","--paths",stage,"--output","result.%(ext)s","--",url],1800,report)
             except ValueError as exc:
-                if source=="Huolong" and re.search("not available in your (country|region)|geo.?restricted|region.?restricted|仅限中国大陆|所在地区",str(exc),re.I):
-                    raise ValueError("Giới hạn khu vực. Hỏa Long giới hạn phát tập này tại khu vực hiện tại.") from exc
+                if source=="Huolong" and re.search("not available in your (country|region|area)|geo.?restrict(ed|ion)|region.?restricted|仅限中国大陆|您所在区域暂无此内容版权|所在地区无法播放",str(exc),re.I):
+                    from huolong_region import RegionError
+                raise RegionError() from exc
                 if source!="BiliBili" or not re.search("unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",str(exc),re.I):
                     raise
                 bili_public(url,quality,result)

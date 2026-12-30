@@ -19,6 +19,7 @@ if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
     --add-data ((Join-Path $project 'editor/review_context_catalog.json')+';.') `
     --icon (Join-Path $project 'assets/app-icon.ico') `
     --add-data ((Join-Path $project 'assets/studio/desktop/features/tts/assets/audio-ready.png')+';action-icons') `
+    --add-data ((Join-Path $project 'assets/studio/desktop/features/manga_download/assets/navigation')+';navigation') `
     --add-data ((Join-Path $project 'assets/app-icon.ico')+';.') `
     --add-data ((Join-Path $project 'assets/OFL-BeVietnamPro.txt')+';.') `
     --add-data ((Join-Path $project 'assets/fast-fonts')+';fast-fonts') `

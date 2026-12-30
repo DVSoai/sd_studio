@@ -80,6 +80,96 @@ def google_translate_speech(body, target, language):
             output.write(audio)
 
 
+def sherpa_speech(folder, engine, text, target, voice, config):
+    import wave
+    import numpy as np
+    import sherpa_onnx as so
+
+    def asset(name):
+        path = folder / name
+        if not path.exists():
+            raise FileNotFoundError(f"Thiếu tài nguyên {engine}: {name}")
+        return str(path)
+
+    common = dict(tokens=asset("tokens.txt"), data_dir=asset("espeak-ng-data"))
+    rules = ""
+    if engine == "piper":
+        frontend = dict(vits=so.OfflineTtsVitsModelConfig(
+            model=asset("vi_VN-vais1000-medium.onnx"), **common))
+        sid = 0
+    else:
+        frontend = dict(kokoro=so.OfflineTtsKokoroModelConfig(
+            model=asset("model.int8.onnx"), voices=asset("voices.bin"),
+            lexicon=",".join(asset(n) for n in ("lexicon-us-en.txt", "lexicon-zh.txt")), **common))
+        rules = ",".join(asset(n) for n in ("phone-zh.fst", "date-zh.fst", "number-zh.fst"))
+        sid = {"af_heart":0, "am_michael":1, "zf_001":3, "zm_001":58}.get(voice,voice.rsplit(":",1)[-1] or "0")
+    options = so.OfflineTtsConfig(
+        model=so.OfflineTtsModelConfig(**frontend, provider="cpu", num_threads=min(4,os.cpu_count() or 1)),
+        rule_fsts=rules, max_num_sentences=1)
+    if not options.validate():
+        raise ValueError(f"Không nạp được cấu hình Sherpa của {engine}.")
+    tts = so.OfflineTts(options)
+    gen = so.GenerationConfig()
+    gen.sid = int(sid)
+    if not 0 <= gen.sid < tts.num_speakers:
+        raise ValueError("Mã giọng nằm ngoài danh sách của model.")
+    gen.speed = max(.5,min(2.,config.get("rate",100)/100))
+    gen.silence_scale = .45
+    gain = max(0.,min(2.,config.get("volume",100)/100))
+    with wave.open(str(target),"wb") as out:
+        out.setparams((1,2,tts.sample_rate,0,"NONE","not compressed"))
+        for part in re.split(r"(?<=[.!?。！？])\s+",text.strip()):
+            samples = np.asarray(tts.generate(part, gen).samples,dtype=np.float32)
+            if not samples.size:
+                raise ValueError("Sherpa không tạo được âm thanh.")
+            out.writeframesraw((np.clip(samples*gain,-1.,1.)*32767).astype("<i2").tobytes())
+
+
+def load_chatterbox(directory, language):
+    """Use locally installed weights. PyPI 0.1.7 only exposes a v2 factory."""
+    import torch
+    from chatterbox import mtl_tts as mtl
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cpu":
+        torch.set_num_threads(min(4,os.cpu_count() or 1))
+    v3 = directory / "t3_mtl23ls_v3.safetensors"
+    if not v3.is_file():
+        return mtl.ChatterboxMultilingualTTS.from_local(directory, device=device)
+    from safetensors.torch import load_file
+    def load(module, name):
+        state = torch.load(directory/name, map_location="cpu", weights_only=True)
+        module.load_state_dict(state)
+        return module.to(device).eval()
+    model = mtl.T3(mtl.T3Config.multilingual())
+    model.load_state_dict(load_file(str(v3)))
+    voice = load(mtl.VoiceEncoder(), "ve.pt")
+    generator = load(mtl.S3Gen(), "s3gen.pt")
+    # Chatterbox 0.1.7 initializes a remote Chinese dictionary even for English.
+    # Use the installed mapping and defer the optional Chinese segmenter.
+    from chatterbox.models.tokenizers.tokenizer import ChineseCangjieConverter, Tokenizer
+    class LocalConverter(ChineseCangjieConverter):
+        def _load_cangjie_mapping(self, model_dir=None):
+            for row in json.loads((directory/"Cangjie5_TC.json").read_text("utf8")):
+                word, code = row.split("\t")[:2]
+                self.word2cj[word] = code
+                self.cj2word.setdefault(code,[]).append(word)
+        def _init_segmenter(self):
+            if (Path.home()/".pkuseg/spacy_ontonotes/features.msgpack").is_file():
+                super()._init_segmenter()
+
+    class OfflineTokenizer(mtl.MTLTokenizer):
+        def __init__(self):
+            self.tokenizer = Tokenizer.from_file(str(directory/"grapheme_mtl_merged_expanded_v1.json"))
+            self.cangjie_converter = LocalConverter() if language == "zh" else None
+            self.check_vocabset_sot_eot()
+
+    tokenizer = OfflineTokenizer()
+    preset = directory/"conds.pt"
+    conds = mtl.Conditionals.load(preset, map_location="cpu").to(device) if preset.is_file() else None
+    return mtl.ChatterboxMultilingualTTS(model.to(device).eval(), generator, voice, tokenizer, device, conds=conds)
+
+
 def local_speech(engine, body, target, voice, config):
     directory = Path(config["service"]).resolve()
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -111,36 +201,19 @@ def local_speech(engine, body, target, voice, config):
             finally:
                 np.random.set_state(state)
         elif engine == "chatterbox":
-            from chatterbox.mtl_tts import ChatterboxMultilingualTTS
             import torchaudio
 
-            tts = ChatterboxMultilingualTTS.from_local(directory, device="cpu")
-            if config.get("randomVoice") and not config.get("reference"):
-                import torch
-                torch.manual_seed(random.SystemRandom().randrange(2**31))
-            wave = tts.generate(body, language_id=voice or "en", audio_prompt_path=config.get("reference") or None)
+            import torch
+            lang = voice if voice and not voice.startswith("__") else "en"
+            tts = load_chatterbox(directory,lang)
+            ref = config.get("reference") or None
+            if not config.get("randomVoice"):
+                seed = hashlib.sha256(f"{lang}\0{body}".encode()).digest()
+                torch.manual_seed(int.from_bytes(seed[:4],"little"))
+            wave = tts.generate(body, language_id=lang, audio_prompt_path=ref, temperature=.5 if ref else .65)
             torchaudio.save(str(target), wave, tts.sr)
-        elif (directory / "model.int8.onnx").is_file():
-            import sherpa_onnx
-            import soundfile as sf
-
-            asset = lambda name: str(directory / name)
-            kokoro = sherpa_onnx.OfflineTtsKokoroModelConfig(
-                model=asset("model.int8.onnx"), voices=asset("voices.bin"), tokens=asset("tokens.txt"),
-                lexicon=",".join(asset(name) for name in ("lexicon-us-en.txt", "lexicon-zh.txt")),
-                data_dir=asset("espeak-ng-data"),
-            )
-            options = sherpa_onnx.OfflineTtsConfig(
-                model=sherpa_onnx.OfflineTtsModelConfig(kokoro=kokoro, provider="cpu", num_threads=2),
-                rule_fsts=",".join(asset(name) for name in ("phone-zh.fst", "date-zh.fst", "number-zh.fst")),
-                max_num_sentences=2,
-            )
-            tts = sherpa_onnx.OfflineTts(options)
-            sid = int(voice) if voice.isdecimal() else {"af_heart": 0, "am_michael": 1, "zf_001": 3}.get(voice, 0)
-            audio = tts.generate(body, sid=sid)
-            if len(audio.samples) == 0:
-                raise ValueError("Kokoro không tạo được âm thanh.")
-            sf.write(target, audio.samples, audio.sample_rate)
+        elif engine == "piper" or (directory / "model.int8.onnx").is_file():
+            sherpa_speech(directory, engine, body, target, voice, config)
         else:
             from kokoro_onnx import Kokoro
             import soundfile as sf
@@ -165,7 +238,7 @@ def synthesize_vieneu_voice(tts, body, target, voice, reference=None):
             raise ValueError("Không có giọng preset VieNeu trong model cục bộ.")
         voice=preset_prefix+random.choice(choices)
     if not voice.startswith((preset_prefix, style_prefix)):
-        tts.save(tts.infer(body, voice=voice or None, ref_audio=reference or None), str(target))
+        tts.save(tts.infer(body, ref_audio=reference, denoise=True) if reference else tts.infer(body, voice=voice or None), str(target))
         return
     voice_type, identifier = voice.split(":", 1)
     filters = []
@@ -241,7 +314,7 @@ def synthesize(config):
     if engine == "google" and voice in ("google:vi", "google:en", "google:zh"):
         google_translate_speech(body, target, voice)
         return
-    if engine in ("vieneu", "chatterbox", "kokoro"):
+    if engine in ("vieneu", "chatterbox", "kokoro", "piper"):
         local_speech(engine, body, target, voice, config)
         return
     if engine == "capcut":

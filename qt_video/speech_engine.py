@@ -119,18 +119,23 @@ class Audio:
         speed,gain,pitch,bass,treble,echo,compression = job["tuning"]
         raw = stage/("take.mp3" if engine in ("edge","google") else "take.wav")
         raw.unlink(missing_ok=True)
-        if engine=="piper":
+        from dubbing_local_voice import use_sherpa, local_runtime
+        service = job.get("service","")
+        if engine == "piper" and not service:
+            service = str(self.profile.models()/"piper-vi")
+        native = bool(service) and use_sherpa(engine, Path(service))
+        if engine=="piper" and not native:
             model = self.profile.models()/"piper-vi/vi_VN-vais1000-medium.onnx"
             self.run(["piper.exe","--model",model,"--output_file",raw], text+"\n")
         else:
-            exe = self.root/"AI/voice-runtime/Scripts/python.exe"
-            if engine!="vieneu" or not exe.is_file():
-                exe = python_for(self.root)
+            exe = local_runtime(self.root, engine, python_for(self.root), Path(service) if service else None)
             config = dict(engine=engine,voice=voice,text=text,target=str(raw),rate=speed,volume=gain,
-                          service=job.get("service",""),reference=job.get("reference",""),
+                          service=service,reference=job.get("reference",""),
                           randomVoice=job.get("randomVoice",voice=="__chatterbox_random__"))
             self.run([exe,"-X","utf8",self.root/"editor/studio_tts.py"],json.dumps(config),
                      stream=self.report if engine=="capcut" else None)
+        if native:
+            speed = gain = 100
         if not raw.exists() or raw.stat().st_size < 45:
             raise RuntimeError("No audio was received. Nguồn giọng không tạo ra âm thanh.")
         edge = engine=="edge"

@@ -1,0 +1,6 @@
+# Standalone Python 3.12 at AI/runtime/local-tts312 (separate from Qt and VieNeu).
+# Model files reside under the configured models directory, outside this environment.
+sherpa-onnx==1.12.40
+chatterbox-tts==0.1.7
+# resemble-perth imports pkg_resources at startup.
+setuptools==80.9.0

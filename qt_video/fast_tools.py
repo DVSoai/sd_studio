@@ -285,7 +285,9 @@ class Tools:
             else:self.warn("Hãy mở Kho từ cửa sổ chính.")
         def play():
             path=choices.currentItem().data(Qt.UserRole)
-            if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):self.warn("Không mở được video.")
+            if path:
+                from rnv_player import play_video
+                play_video(dlg,path)
         actions=QHBoxLayout()
         layout.addLayout(actions)
         play_btn=self.btn("Phát video",play,"play-dark")

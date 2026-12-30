@@ -5,7 +5,7 @@ if not getattr(sys,"frozen",False):
     sys.path.append(str(Path(__file__).resolve().parents[1]/"editor"))
 from studio_preferences import preference
 from PySide6.QtCore import Qt,QRect,QRectF
-from PySide6.QtGui import QPainter,QFont,QFontMetricsF,QColor,QImage
+from PySide6.QtGui import QPainter,QFont,QFontMetrics,QFontMetricsF,QColor,QImage
 
 ROOT=Path(os.environ["LOCALAPPDATA"])/"SD Studio"/"StoryTranslation"/"Projects"
 SCRIPT=Path(__file__).with_name("comic_ocr.ps1")
@@ -285,14 +285,17 @@ def protect_edges(image,rect):
     return keep
 
 
-def prepare(image,regions,clean=False,assets=None):
+def prepare(image,regions,clean=False,assets=None,page=None):
     backgrounds={}
-    out=image.convertToFormat(QImage.Format_RGB32).copy()
+    paper=QImage(str(assets/page["panel_clean"])) if assets and page and page.get("panel_clean") else QImage()
+    use_paper=not paper.isNull() and paper.size()==image.size()
+    out=(paper if use_paper else image).convertToFormat(QImage.Format_RGB32).copy()
     runs=[]
     p=QPainter(out)
     try:
+        hidden={p["id"] for p in (page or {}).get("panels",[]) if p.get("hidden")}
         for r in regions:
-            if r.get("hidden") or (not clean and not r["translated"]):continue
+            if r.get("panel_id") in hidden or r.get("hidden") or (not clean and not r["translated"]):continue
             name=r.get("background","")
             if assets and re.fullmatch(r"clean-[a-f0-9]{64}\.png",name) and name not in backgrounds:
                 backgrounds[name]=QImage(str(assets/name))
@@ -311,6 +314,7 @@ def prepare(image,regions,clean=False,assets=None):
                     color=colors[int(.8*len(colors))]
                     if color.lightness()>246:color=QColor("white")
                 samples.append(color.lightness())
+                if use_paper and r.get('on_clean'):continue
                 if restored is not None and restored.size()==image.size():
                     p.drawImage(box,restored,box)
                     continue
@@ -324,17 +328,21 @@ def prepare(image,regions,clean=False,assets=None):
             if clean or not samples:continue
             rect=QRectF(*r["rect"])
             font=QFont(r.get("font","Segoe UI"))
-            font.setHintingPreference(QFont.PreferNoHinting)
-            font.setStyleStrategy(QFont.PreferAntialias|QFont.NoSubpixelAntialias)
+            imported=r.get("imported_style")
+            if not imported:
+                font.setHintingPreference(QFont.PreferNoHinting)
+                font.setStyleStrategy(QFont.PreferAntialias|QFont.NoSubpixelAntialias)
             font.setBold(r.get("bold",True))
-            size=r.get("size") or min(52,int(rect.height()+2))
+            if imported and min(rect.width(),rect.height())>4:rect=rect.adjusted(2,2,-2,-2)
+            flags=int(Qt.TextWordWrap|Qt.AlignVCenter|{"left":Qt.AlignLeft,"right":Qt.AlignRight}.get(r.get("align"),Qt.AlignHCenter))
+            size=min(300,r.get("size") or min(52,int(rect.height()+2)))
             while True:
                 font.setPixelSize(max(1,size))
-                bound=QFontMetricsF(font).boundingRect(rect,FLAGS,r["translated"])
-                if size<=5 or r.get("size") or (bound.height()<=rect.height() and bound.width()<=rect.width()):break
+                bound=QFontMetrics(font).boundingRect(rect.toRect(),flags,r["translated"]) if imported else QFontMetricsF(font).boundingRect(rect,flags,r["translated"])
+                if size<=4 or (bound.height()<=rect.height() and bound.width()<=rect.width()):break
                 size-=1
             color=QColor(r.get("color") or ("#101222" if sum(samples)/len(samples)>128 else "#ffffff"))
-            runs.append((rect,font,color,r["translated"]))
+            runs.append((rect,font,color,r["translated"],r.get("rotation",0),flags,QRectF(*r["rect"])))
     finally:
         p.end()
     return out,runs
@@ -343,10 +351,17 @@ def prepare(image,regions,clean=False,assets=None):
 def draw_text(p,runs):
     p.save()
     p.setRenderHint(QPainter.TextAntialiasing)
-    for rect,font,color,text in runs:
+    for rect,font,color,text,angle,flags,bounds in runs:
+        p.save()
+        if angle:
+            p.translate(bounds.topLeft())
+            p.rotate(angle)
+            p.translate(-bounds.topLeft())
+        p.setClipRect(bounds,Qt.IntersectClip)
         p.setFont(font)
         p.setPen(color)
-        p.drawText(rect,FLAGS,text)
+        p.drawText(rect,flags,text)
+        p.restore()
     p.restore()
 
 
@@ -361,7 +376,7 @@ def composite(out,page,assets):
 
 
 def render(image,regions,clean=False,scale=1,assets=None,page=None):
-    out,runs=prepare(image,regions,clean,assets)
+    out,runs=prepare(image,regions,clean,assets,page)
     if page:composite(out,page,assets)
     if scale!=1:
         out=out.scaled(out.size()*scale,Qt.IgnoreAspectRatio,Qt.SmoothTransformation)

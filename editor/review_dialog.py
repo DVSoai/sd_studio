@@ -277,12 +277,11 @@ class ReviewDialog(QDialog):
         self.voice_notice = QLabel()
         self.voice_notice.setWordWrap(True)
         voice_column.addWidget(self.voice_notice)
-        self.quotes = QCheckBox("Văn bản trích dẫn")
-        self.quotes.setChecked(True)
         if dubbing:
-            self.quotes.hide()
             self.original_captions = QCheckBox("Thêm phụ đề gốc")
             self.dubbed_captions = QCheckBox("Phụ đề theo giọng lồng")
+            self.dubbed_captions.setChecked(True)
+            self.dubbed_captions.hide()
             self.cover_original = QCheckBox("Tự động che phụ đề gốc trong video")
             self.rate = QSpinBox()
             self.rate.setRange(-10, 10)
@@ -313,10 +312,8 @@ class ReviewDialog(QDialog):
                 self.cast.toggled.connect(picker.setEnabled)
                 picker.activated.connect(lambda _, role=gender, control=picker: self.cast_choices.__setitem__(
                     self.cast_key(role), control.currentData()))
-            for checkbox in (self.original_captions, self.dubbed_captions, self.cover_original):
+            for checkbox in (self.original_captions, self.cover_original):
                 voice_column.addWidget(checkbox)
-        else:
-            voice_column.addWidget(self.quotes)
         voice_column.addStretch(1)
         columns.addWidget(voice_box, 1)
         layout.addLayout(columns, 1)
@@ -667,7 +664,7 @@ class ReviewDialog(QDialog):
         remote = source is True
         options = ReviewOptions(self.mode, self.language.currentData(), self.character.text().strip(),
                                 self.context.toPlainText().strip(), self.voice.currentData(),
-                                self.voice_language.currentData(), self.engine.currentData(), self.quotes.isChecked(),
+                                self.voice_language.currentData(), self.engine.currentData(), True,
                                 Path(self.directory.text().strip()).expanduser(), self.model.currentText().strip() if remote else "",
                                 self.key.text().strip() if remote else "", self.capcut_url.text().strip(),
                                 preference("review-pace") or "normal", preference("review-style") or "natural",

@@ -474,7 +474,7 @@ class SpeechPage(SpeechWorkbench):
         from pathlib import Path
         import sys
         release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
-        paths=pick_media(self,release,3)
+        paths=pick_media(self,release,3,single=True)
         if not paths:return
         if len(paths)!=1 or Path(paths[0]).suffix.lower()!=".srt":
             from PySide6.QtWidgets import QMessageBox

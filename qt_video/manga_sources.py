@@ -80,7 +80,7 @@ def cover(node):
     img = node.select_one("img")
     if not img:
         return ""
-    return (img.get("data-src") or img.get("src") or "").replace("http:", "https:")
+    return (img.get("data-src") or img.get("lazy-src") or img.get("src") or "").replace("http:", "https:")
 
 
 def book(i, url, title, pic="", author="", genres=None, desc="", status="Đang cập nhật", latest=""):
@@ -124,12 +124,39 @@ def direct(i, url):
 
 
 def creator(t):
-    return book(2,BASE[2]+"/titles/"+t["contents_id"]+"/",t["title"],t.get("thumbnail") or "",
+    latest=t.get("latest_episode") or {}
+    row=book(2,BASE[2]+"/titles/"+t["contents_id"]+"/",t["title"],t.get("thumbnail") or "",
                 (t.get("author") or {}).get("name"),[(t.get("tag") or {}).get("label","")],t.get("description"),
-                "Hoàn thành" if t.get("is_completed") else "Đang cập nhật")
+                "Hoàn thành" if t.get("is_completed") or t.get("is_oneshot") else "Đang cập nhật",
+                "Chương "+str(latest.get("numbering") or 1))
+    if latest.get("contents_id"):
+        row["recent"]=dict(source=2,title=row["latest"],url=BASE[2]+"/episodes/"+latest["contents_id"]+"/")
+    return row
+
+
+def dex_catalog(entries):
+    rows=[dex(t) for t in entries]
+    ids=[t["attributes"].get("latestUploadedChapter") for t in entries]
+    keys=list(dict.fromkeys(k for k in ids if k))
+    if keys:
+        try:
+            data=api(API+"/chapter",**{"ids[]":keys,"limit":len(keys)})
+            latest={row["id"]:row["attributes"] for row in data["data"]}
+            for b,k in zip(rows,ids):
+                a=latest.get(k)
+                if not a:continue
+                title="Chương "+str(a["chapter"]) if a.get("chapter") else "Oneshot"
+                b["latest"]=title+" · "+(a.get("translatedLanguage") or "").upper()
+                if not a.get("externalUrl") and a.get("pages"):
+                    b["recent"]=dict(title=title,url=BASE[1]+"/chapter/"+k,source=1)
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+    return rows
 
 
 def search(i, q="", page=1, lang="en"):
+    if i not in range(len(NAMES)) or page<1:
+        raise ValueError("Nguồn hoặc số trang không hợp lệ.")
     q = q.strip()
     if len(q)>300:
         raise ValueError("Từ khóa quá dài.")
@@ -145,9 +172,9 @@ def search(i, q="", page=1, lang="en"):
                        "order[followedCount]":"desc","hasAvailableChapters":"true","availableTranslatedLanguage[]":lang})
         if q:
             params["title"]=q
-        return [dex(t) for t in api(API+"/manga",**params)["data"]]
+        return dex_catalog(api(API+"/manga",**params)["data"])
     if i==2 and not q:
-        return [creator(t) for t in api(base+"/api/genres/fantasy/titles",s="p7_desc",l="en",page=page)["titles"]]
+        return [creator(t) for t in api(base+"/api/genres/fantasy/titles",s="p7_desc",l="en",page=page)["titles"] if t.get("contents_id") and t.get("latest_episode")]
     if i==0:
         params = dict(limit=32,offset=(page-1)*32,sort="Best Match" if q else "Popularity",order="Descending",
                       official="Any",adult="False",display_mode="Full Display")
@@ -156,7 +183,8 @@ def search(i, q="", page=1, lang="en"):
         path="/search/data?"+urlencode(params)
         sel="article"
     elif i==2:
-        path="/keywords/?"+urlencode(dict(q=q,page=page))
+        if page>1:return []
+        path="/keywords?"+urlencode(dict(q=q,l="en"))
         sel=".item-search"
     elif i==3:
         path="/search?"+urlencode(dict(name=q,page=page)) if q else "/directory/"+str(page)+".htm?rating.za"
@@ -175,7 +203,7 @@ def search(i, q="", page=1, lang="en"):
     if i==4 and q and page==1 and nodes:
         nodes.extend(doc.select("#hot_book .item"))
     for node in nodes:
-        if i==4 and len(rows)>=40:
+        if i in (2,3,4) and len(rows)>=40:
             break
         a=node.select_one(['a[href*="/series/"]:not(:has(img))',"","a.title-area",".title a",".title a"][i])
         if not a:
@@ -195,6 +223,13 @@ def search(i, q="", page=1, lang="en"):
                        text(node,".summary, .description, .summary_content, p.line-clamp-3"),
                        "Hoàn thành" if "Completed" in node.get_text() else "Đang cập nhật",
                        text(node,".new_chapter a, .chapter a"))
+        if i in (3,4):
+            for recent in node.select('a[href*="/c"]'):
+                target=urljoin(base,recent["href"]).replace("http:","https:")
+                if target.startswith(url.rstrip("/")+"/c") and recent.get_text(strip=True):
+                    rows[url]["latest"]=recent.get_text(strip=True)
+                    rows[url]["recent"]=dict(source=i,title=rows[url]["latest"],url=checked(target))
+                    break
     return list(rows.values())
 
 
@@ -203,17 +238,18 @@ def chapters(b, lang="en"):
     rows={}
     def add(link,title):
         link=checked(urljoin(BASE[i],link).replace("http://","https://"))
-        rows[link]=dict(url=link,title=title,source=i)
+        rows[link]=dict(url=link,title=title,source=i,language=lang if i==1 else "en")
     if i==1:
         offset=0
-        while offset<10000:
+        while offset<20000:
             data=api(API+"/manga/"+url.split("/")[-1]+"/feed", **{"limit":100,"offset":offset,
-                     "translatedLanguage[]":lang,"order[chapter]":"desc","includeFutureUpdates":0,
+                     "translatedLanguage[]":lang,"order[chapter]":"asc","order[volume]":"asc","includeFutureUpdates":0,
                      "includeEmptyPages":0,"includeExternalUrl":0,"contentRating[]":["safe","suggestive"]})
             for entry in data["data"]:
                 a=entry["attributes"]
                 if not a.get("externalUrl") and a.get("pages"):
-                    add("/chapter/"+entry["id"],"Chương "+str(a["chapter"] or "—")+(" · "+a["title"] if a["title"] else ""))
+                    add("/chapter/"+entry["id"],("Chương "+str(a["chapter"]) if a.get("chapter") else "Oneshot")+(" · "+a["title"] if a["title"] else ""))
+                    rows[BASE[1]+"/chapter/"+entry["id"]]["pages"]=a["pages"]
             offset+=len(data["data"])
             if not data["data"] or offset>=data["total"]:
                 break
@@ -223,6 +259,25 @@ def chapters(b, lang="en"):
             url="/".join(url.split("/")[:5])+"/full-chapter-list"
         if i==2 and "/episodes/" in url:
             url=direct(i,url)[0]["url"]
+        if i==2:
+            visited=set()
+            while url not in visited and len(visited)<100:
+                visited.add(url)
+                doc=html(url)
+                for a in doc.select('.mod-ct-series a[href*="/episodes/"]'):
+                    number=text(a,".number").lstrip("#").lstrip("0") or "0"
+                    add(a["href"],"Chương "+number)
+                nxt=doc.select_one("a.next[href]")
+                if not nxt:break
+                nxt=checked(urljoin(url,nxt["href"]))
+                if urlsplit(nxt).hostname!=HOSTS[2] or urlsplit(nxt).path!=urlsplit(url).path:
+                    raise ValueError("Liên kết phân trang chương không hợp lệ.")
+                url=nxt
+                time.sleep(.3)
+            if rows:
+                # Creators and the compact 223 view each reverse once. Preserve source
+                # order here so newest-first mirrors the actual desktop presentation.
+                return list(rows.values())
         doc=html(url)
         for a in doc.select(['a[href*="/chapters/"]',"",'a[href*="/episodes/"]',".chapter_list a",".chapters a"][i]):
             title=a.get_text(" ",strip=True)
@@ -238,6 +293,8 @@ def chapters(b, lang="en"):
             add(a["href"],title.strip())
     if not rows:
         raise ValueError("Không có chương công khai với ngôn ngữ này.")
+    if i==1:
+        return list(reversed(rows.values()))
     return list(rows.values())
 
 
@@ -257,23 +314,34 @@ def pages(ch):
         links=[p["image_url"] for p in sorted(imgs,key=lambda p:int(p["page_no"]))]
     elif i==3:
         doc=html(url)
-        opts=doc.select("select:not(.chapter_select) option[value]")
-        links=list(dict.fromkeys(urljoin(url,x["value"]) for x in opts if x.get_text(strip=True).isdigit()))
-        if not links and doc.select_one("img.image[src]"):
-            links=[url]
+        from concurrent.futures import ThreadPoolExecutor
+        def collect(doc):
+            images=doc.select("#viewer img[src][alt]") or doc.select("img#image[src],img.image[src]")
+            if not images:
+                raise ValueError("Một trang MangaTown chưa trả ảnh. Hãy chọn tải lại chương.")
+            return [checked(urljoin(url,x["src"]).replace("http:","https:")) for x in images]
+        links=collect(doc)
+        if len(links)==1:
+            opts=doc.select("select:not([id]) option[value]") or doc.select("select:not(.chapter_select) option[value]")
+            if len(opts)>2000:raise ValueError("Chương MangaTown vượt số trang cho phép.")
+            targets=[]
+            for opt in opts[1:]:
+                dest=urljoin(url,opt["value"]).replace("http:","https:")
+                if dest.startswith(url.rstrip("/")+"/") and re.search(r"/\d+\.html$",urlsplit(dest).path):
+                    targets.append(dest)
+            with ThreadPoolExecutor(4) as pool:
+                for n in range(0,len(targets),4):
+                    time.sleep(.1)
+                    for batch in pool.map(lambda x:collect(html(x)),targets[n:n+4]):
+                        links.extend(batch)
     else:
         m=re.search(rb"var\s+thzq\s*=\s*(\[[^;]+?\])\s*;",fetch(url))
         links=ast.literal_eval(m[1].decode()) if m else []
     if not isinstance(links,list) or not 0<len(links)<=2000:
         raise ValueError("Không đọc được danh sách trang.")
-    return [checked(x) for x in links]
+    return list(dict.fromkeys(checked(x) for x in links))
 
 
 def image_bytes(ch,link):
-    if ch["source"]==3:
-        img=html(link).select_one("img#image, img.image")
-        if not img:
-            raise ValueError("Trang thiếu ảnh.")
-        link=urljoin(link,img["src"]).replace("http://","https://")
     return fetch(link,ch["url"],True)
 

@@ -75,6 +75,9 @@ try:
         options.speed.setCurrentIndex(options.speed.findData(speed))
         assert options.options().speed_preset == speed
     assert options.options().sample_rate == 44100
+    assert options.options().prefer_gpu
+    options.load_settings({"prefer_gpu": False})
+    assert not options.options().prefer_gpu
     options.reject()
     v.gallery.setCurrentRow(1)
     speech=SpeechDialog(v,False)

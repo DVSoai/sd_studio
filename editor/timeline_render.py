@@ -514,6 +514,23 @@ def draw_transition(painter, outgoing, incoming, edge, position, frame_at, width
     painter.drawImage(0, 0, layer)
 
 
+def mask_expired(project, clip, position):
+    """Imported opacity/reveal masks end at their own EOF (alphamerge shortest=1)."""
+    if clip.kind not in ("image","video") or not project.imported_layers:
+        return False
+    fps = project.fps
+    # setpts truncates the offset, while color=d emits ceil(duration * fps) frames.
+    end = clip.start*fps//1000 + (max(50,clip.duration)*fps+999)//1000
+    if position*fps + 1e-6 < end*1000:
+        return False
+    from effects_engine import REVEAL_TRANSITIONS, evaluate_edge_transition
+    edge = project.transition_into(clip)
+    if not edge or not edge.paired:
+        return False
+    return (edge.effect in REVEAL_TRANSITIONS
+            or evaluate_edge_transition(edge.effect,0,"in",edge.params)["opacity"] < 1)
+
+
 def past_overlap_source(project, clip, position):
     if clip.kind != "video" or not project.imported_layers:
         return False
@@ -542,7 +559,8 @@ def compose(project, position, frame_at, resolution=None, *, preview=False, lega
             if not track.visible:
                 continue
             if project.imported_layers:
-                clips = [c for c in clips if not past_overlap_source(project, c, position)]
+                clips = [c for c in clips if not past_overlap_source(project, c, position)
+                         and (preview or not mask_expired(project,c,position))]
                 if not clips:
                     continue
             # LayerExportWorker uses inclusive between(t,start,end) on looped
@@ -1149,7 +1167,7 @@ def direct_export(executable, project, result, directory, audio, encoders, pictu
             command = ["-y", "-filter_threads", str(filters), "-filter_complex_threads", str(filters),
                        *inputs, "-/filter_complex", str(script), "-map", "[finalv]", *audio_flags,
                        "-t", f"{project.duration / 1000:.6f}", "-r", str(project.fps),
-                       "-threads:v", str(threads), "-c:v", *encoder, "-pix_fmt", "yuv420p",
+                       "-threads:v", str(threads), "-c:v", *encoder, "-pix_fmt", encoder_pixel_format(encoder),
                        *metadata_args(result, source_index, export_id, direct=True), "-max_muxing_queue_size", "256",
                        "-max_interleave_delta", "1000000", str(result)]
             if len(subprocess.list2cmdline([executable, *command]).encode("utf-16-le")) >= 65400:
@@ -1233,13 +1251,32 @@ def encoding_args(suffix, options):
     return args
 
 
+def encoder_pixel_format(encoder):
+    return "nv12" if encoder[0] == "h264_qsv" else "yuv420p"
+
+
 def available_gpu_encoder(executable, project, suffix, options):
     codec = options.effective_codec(suffix)
+    if options.rate_control != "bitrate" and options.crf == 0:
+        return None  # Hardware quality scales cannot represent a lossless CRF 0.
     providers = ("qsv",) if codec == "vp9" else ("nvenc", "qsv", "amf")
     for provider in providers:
         args = [f"{codec}_{provider}"]
         speed=getattr(options,"speed_preset","balanced")
-        if speed in ("fast","quality"):
+        if codec == "h264":
+            flags = {
+                "nvenc": {"fast": ["-preset", "p2"], "balanced": ["-preset", "p4"],
+                          "quality": ["-preset", "p6", "-tune", "hq"]},
+                "qsv": {"fast": ["-preset", "veryfast"], "balanced": ["-preset", "faster"],
+                        "quality": ["-preset", "slow"]},
+                "amf": {"fast": ["-quality", "speed"], "balanced": ["-quality", "balanced"],
+                        "quality": ["-quality", "quality"]},
+            }[provider]
+            args.extend(flags.get(speed, flags["balanced"]))
+            args.extend(["-bf", "0"])
+            if provider == "qsv":
+                args.extend(["-look_ahead", "0"])
+        elif speed in ("fast","quality"):
             option,fast,quality={"qsv":("-preset","veryfast","slow"),"nvenc":("-preset","p1","p6"),"amf":("-quality","speed","quality")}[provider]
             args.extend([option,fast if speed=="fast" else quality])
         if options.rate_control == "bitrate":
@@ -1256,7 +1293,7 @@ def available_gpu_encoder(executable, project, suffix, options):
             result = subprocess.run([
                 executable, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                 f"color=size={project.width}x{project.height}:rate={project.fps}", "-frames:v", "1",
-                "-pix_fmt", "yuv420p", "-c:v", *args, "-f", "null", "-",
+                "-pix_fmt", encoder_pixel_format(args), "-c:v", *args, "-f", "null", "-",
             ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
             if result.returncode == 0:
                 return args

@@ -138,11 +138,11 @@ class LinkDialog(QDialog):
                 self.public_source=source
                 self.public_query=("ytsearch:" if source=="YouTube" else "")+text.strip()[:200]
                 self.accept()
+        menu.addSeparator()
+        menu.addAction(action_icon("search"),"Tìm video công khai",public_search)
+        menu.addAction(action_icon("open"),"Hồ sơ kết nối",lambda:manage(self))
+        suggest.setToolTip("Gợi ý kênh, tìm video công khai và quản lý hồ sơ Cookie")
         actions=QHBoxLayout()
-        for text,fn in [("Hồ sơ kết nối",lambda:manage(self)),("Tìm video công khai",public_search)]:
-            b=QPushButton(text)
-            b.clicked.connect(fn)
-            actions.addWidget(b)
         actions.addStretch()
         actions.addWidget(close)
         layout.addLayout(actions)

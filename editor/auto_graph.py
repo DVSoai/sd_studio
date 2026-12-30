@@ -131,7 +131,19 @@ def ordered(g,validate=True):
                 raise ValueError("Hẹn đăng YouTube cần thời điểm tương lai và quyền riêng tư.")
         if k=="library-last" and not any(a["kind"]=="library-save" for a in result):
             raise ValueError("Lưu video vào Kho trước khi lấy kết quả.")
-        if k in FILES:
+        if k=="library":
+            mode=n["options"].get("selection_mode","selected")
+            if mode not in ("filter","selected"):raise ValueError("Cách chọn nguồn Kho không hợp lệ.")
+            if mode=="filter":
+                if not 1<=int(n["options"].get("limit",10))<=10000:
+                    raise ValueError("Số video lấy từ Kho phải từ 1 đến 10.000.")
+                continue
+            paths=value.splitlines()
+            if not 1<=len(paths)<=10000:raise ValueError("Kho video · Chọn từ 1 đến 10.000 tệp.")
+            for path in paths:
+                if Path(path).suffix.lower()[1:] not in "mp4 mkv mov avi webm ts flv m4v 3gp m2ts mpeg mpg rnv".split() or not Path(path).is_file():
+                    raise ValueError("Nguồn đã chọn trong Kho không còn hợp lệ: "+Path(path).name+". Hãy chọn lại.")
+        elif k in FILES:
             paths=value.splitlines()
             if not paths or not all(Path(x).is_dir() if k=="folder" else Path(x).is_file() for x in paths):
                 raise ValueError(NAMES[k]+" · Chọn lại nguồn trên máy.")

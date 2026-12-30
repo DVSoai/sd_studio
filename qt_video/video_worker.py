@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from profile_store import atomic
+from huolong_region import RegionStore, RegionError
 from video_sources import Catalog, platform, validate, transfer, links, SERIES
 
 DONE, ERROR, WAIT, BUSY, STOP = "Hoàn tất", "Lỗi", "Đang chờ", "Đang tải", "Đã dừng"
@@ -120,6 +121,7 @@ class Worker:
         self.quality = quality if quality in QUALITY else "best"
         folder = Path(self.setting("video-download"))
         self.output = folder if folder.is_absolute() else self.root/"Output"
+        self.region = RegionStore(self.root)
         self.catalog = Catalog(release,self.root,self.translate,self.scan)
 
     def setting(self, key):
@@ -199,7 +201,12 @@ class Worker:
                 return dict(lines=f.read(1048576).decode("utf-8-sig","replace").splitlines()[-1000:])
         if a.endswith("-page") or a in ("translate-search","episodes"):
             self.log("Đang lấy danh sách video…")
-            data=self.catalog.query(r)
+            if a=="episodes" and r.get("source")=="Huolong":
+                self.region.guard(r["address"],whole=True)
+            data=self.region.page(self.catalog,r) if a=="huolong-page" else self.catalog.query(r)
+            if a=="huolong-page":
+                if data["regionExcluded"]:
+                    self.log(f"Hỏa Long · Giới hạn khu vực · {data['regionExcluded']} bộ")
             self.log(f"{a} · {len(data.get('series',data.get('episodes',[])))} mục")
             return data
         if a=="follow-list":
@@ -269,12 +276,20 @@ class Worker:
             urls=links(r["text"])
             if not urls:
                 raise ValueError("Không tìm thấy đường dẫn HTTP(S).")
+            skipped=0
+            allowed=[]
+            for url in urls:
+                try:self.region.guard(url)
+                except RegionError:skipped+=1
+                else:allowed.append(url)
+            if not allowed:raise RegionError()
+            urls=allowed
             names={platform(url) for url in urls[:self.scan]}
             folder=self.output
             if len(names)==1:
                 source=names.pop()
                 folder/= "Mạn kịch" if source=="Manju" else source
-            return dict(links=urls[:self.scan],omitted=max(0,len(urls)-self.scan),quality=self.quality,folder=str(folder))
+            return dict(links=urls[:self.scan],regionExcluded=skipped,omitted=max(0,len(urls)-self.scan),quality=self.quality,folder=str(folder))
         if a=="manju-summary":
             msg=f"Đã tải {r['done']} video vào Kho video · {r['failed']} lỗi."
             self.log(msg)
@@ -330,6 +345,7 @@ class Worker:
 
     def plan(self,s,jobs):
         source=s.get("Source") or "Hongguo"
+        if source=="Huolong":self.region.guard(s["Address"],whole=True)
         rows=self.catalog.episodes(source,s["SeriesId"],s["Address"],s["Title"])
         numbers=set(s.get("Numbers") or [])
         if not rows or numbers.difference(e["number"] for e in rows):
@@ -371,6 +387,7 @@ class Worker:
         target=r.get("source","Hongguo")+":"+r.get("id","")
         selected=[s for s in pending if key(s)==target]
         if a=="queue-add":
+            if r["source"]=="Huolong":self.region.guard(r["address"],whole=True)
             validate(r["source"],r["id"],r["address"],r["title"])
             nums=list(dict.fromkeys(int(n) for n in r.get("numbers") or []))
             if any(not 1<=n<=10000 for n in nums):
@@ -454,6 +471,7 @@ class Worker:
         used={Path(j["Path"]) for j in jobs+history}
         extra=[]
         for i,url in enumerate(urls,1):
+            self.region.guard(url)
             if url in known:
                 continue
             if enqueue and any(j["Url"]==url for j in jobs):
@@ -491,7 +509,14 @@ class Worker:
                     items=[dict(url=j["Url"],path=j["Path"]) for j in extra])
 
     def fetch(self,j):
-        warning=transfer(self.release,j,lambda text:self.progress(j["Url"],text))
+        url=j["Url"]
+        self.region.guard(url)
+        try:
+            warning=transfer(self.release,j,lambda text:self.progress(url,text))
+        except RegionError:
+            self.region.record(url,True)
+            raise
+        if platform(url)=="Huolong":self.region.record(url,False)
         self.append("video-history.txt",j["Path"])
         self.log("Đã tải "+Path(j["Path"]).name)
         return warning

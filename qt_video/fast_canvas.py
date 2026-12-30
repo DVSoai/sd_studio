@@ -292,11 +292,12 @@ class Timeline(QWidget):
             active=k in self.enabled_rows
             sub=k=="sub"
             audio=k in ("voice","music")
-            accent=QColor("#ccadff" if sub else "#83b5ef" if k=="video" else "#5ce5cd")
+            hidden=sub and not self.page.options.get("subtitlesVisible",True)
+            accent=QColor("#94A3B8" if hidden else "#C4B5FD" if sub else "#83b5ef" if k=="video" else "#5ce5cd")
             color=QColor("#493365" if sub else "#123f44" if audio else "#283e59" if k=="video" else "#483550")
             gradient=QLinearGradient(rect.topLeft(),rect.bottomLeft())
-            gradient.setColorAt(0,color.lighter(130))
-            gradient.setColorAt(1,color)
+            gradient.setColorAt(0,QColor("#23293A" if hidden else "#4A347A" if sub else "#155359") if sub or audio else color.lighter(130))
+            gradient.setColorAt(1,QColor("#181D2B" if hidden else "#2B1F4D" if sub else "#0B2E33") if sub or audio else color)
             p.setBrush(gradient if active else QColor("#182332"))
             p.setPen(QPen(accent.lighter(120) if selected else accent.darker(155),2 if selected else 1)
                      if active else QPen(QColor("#3a4c65"),1,Qt.DashLine))
@@ -326,6 +327,7 @@ class Timeline(QWidget):
                 continue
             label=name
             if sub and not self.cues:label="Mẫu phụ đề"
+            if hidden:label+=" · Đang ẩn"
             if k in self.texts:label=self.texts[k]["text"].replace("\n"," ") or name
             hint="1 đối tượng" if audio else "Video gốc" if k=="video" else "Giữ đúng mốc thời gian" if sub and self.cues else "Chọn để chỉnh kiểu chữ"
             value=stamp(min(self.length/self.speed,self.voice_ms if k=="voice" else self.page.extra_audio[1][0].duration())) if audio else f"{self.cue_count} câu" if sub and self.cues else "Mẫu" if k!="video" else stamp(self.length/self.speed)
@@ -439,7 +441,7 @@ class Preview(QWidget):
                 if c.get("filter") or (c.get("brightness",0),c.get("contrast",1),c.get("saturation",1))!=(0,1,1):
                     img=apply_preview_image_effects(img,[{"effect_id":c.get("filter"),"params":filter_values(c)}],c.get("brightness",0),c.get("contrast",1),c.get("saturation",1))
             elif k=="sub":
-                if not c.get("subtitles",True):continue
+                if not c.get("subtitles",True) or not c.get("subtitlesVisible",True):continue
                 clip.text=self.page.strip.words()
                 if not clip.text:continue
                 caption(clip,c)

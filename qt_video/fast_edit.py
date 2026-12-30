@@ -12,6 +12,7 @@ from PySide6.QtGui import QTransform,QPixmap,QPainter,QColor,QFont,QIcon,QDeskto
 if os.name=="nt":os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES",",")
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput,QVideoSink
 from video_worker import state_folder
+from subtitle_dubbing import open_dubbing, DragStrip, camera
 from video_library import scan,home,pref,atomic
 from PySide6.QtWidgets import QProgressBar,QPlainTextEdit
 from PySide6.QtCore import QElapsedTimer,QEvent
@@ -345,6 +346,8 @@ class FastEdit(QStackedWidget,Tools):
                     result[key]=round(value*100 if value<=1 else value) if key=="musicVolume" else value
             for field,key in (("video_enabled","showVideo"),("narration_enabled","voice"),("subtitles","subtitles"),("voice_gender","gender"),("output_normalize","output_normalize")):
                 if isinstance(src.get(field),bool):result[key]=src[field]
+            if isinstance(src.get("subtitles_visible"),bool):
+                result["subtitlesVisible"]=src["subtitles_visible"]
             tools=src.get("editor_tools") or {}
             if not isinstance(tools,dict):raise ValueError("Công cụ dự án không hợp lệ.")
             transform=tools.get("video_transform",{})
@@ -426,12 +429,21 @@ class FastEdit(QStackedWidget,Tools):
                     playhead=round(float(obj.get("position",0))*1000),output=str(home(state_folder())/"Fast Edit"))
 
     def load(self,p):
+        missing=0
         try:
             if p.stat().st_size>32*1024*1024:raise ValueError("Dự án vượt 32 MB.")
             if p.suffix.lower()==".rnc":
-                with p.open("rb") as stream:
-                    if stream.read(4)==b"RNCX":raise ValueError("Tệp RNCX được bảo vệ. Cần bản xuất JSON Fast Edit để nhập.")
-                obj=self.import_rnc(json.loads(p.read_text("utf-8-sig")))
+                from rnv import decode
+                from edit_project_key import load_key
+                from fast_artifacts import import_record_audio
+                import wave, subprocess
+                raw=decode(p.read_bytes(),key_loader=load_key)
+                obj=self.import_rnc(raw)
+                for r,src in zip(obj["records"],raw["records"]):
+                    try:
+                        missing+=import_record_audio(r,src,p.absolute().parent,self.data/"Imports")
+                    except (OSError,ValueError,KeyError,AttributeError,TypeError,OverflowError,EOFError,wave.Error,ZeroDivisionError,subprocess.SubprocessError):
+                        missing+=1
                 self.data.mkdir(parents=True,exist_ok=True)
                 dest=self.data/(p.stem+".sdfast")
                 n=1
@@ -468,6 +480,7 @@ class FastEdit(QStackedWidget,Tools):
         self.refresh(index)
         if pos:self.seek_to(pos)
         self.mark(False)
+        if missing:self.warn(f"Đã nhập dự án. Có {missing} bản âm lồng hoặc lịch sử bị thiếu hay không hợp lệ.")
 
     def mark(self,value=True):
         for btn,stack,label in ((self.undo_btn,self.undo,"Hoàn tác"),(self.redo_btn,self.redo,"Làm lại")):
@@ -672,8 +685,10 @@ class FastEdit(QStackedWidget,Tools):
         center=box(None,0)
         mid.addLayout(center,10)
         center.setSpacing(4)
-        h=panel(center,True,pad=3)
-        h.setSpacing(5)
+        bar=panel(center,True,pad=3)
+        self.drag_strip=DragStrip()
+        bar.addWidget(self.drag_strip)
+        h=self.drag_strip.row
         self.tools=[]
         self.tool=0
         for i,ic in enumerate(["film","text","captions","overlay","shield","mask-sub","editor-filters","settings","export-dark"]):
@@ -685,6 +700,7 @@ class FastEdit(QStackedWidget,Tools):
             self.tools.append(w)
             h.addWidget(w)
         h.addStretch()
+        self.drag_strip.bind()
         self.details=False
         self.preview=Preview(self)
         center.addWidget(self.preview,1)
@@ -761,10 +777,12 @@ class FastEdit(QStackedWidget,Tools):
         playback_icon()
         self.player.playbackStateChanged.connect(playback_icon)
         self.fit=b("Fit",lambda:self.batch_change(dict(x=.5,y=.5,scale=1),7),"editor-fit")
+        self.dub_button=b("Sửa Sub/Lồng",lambda:open_dubbing(self,fast=True),"captions")
+        self.dub_button.setToolTip("Chỉnh sửa từng câu phụ đề, tua nhanh và tạo lại âm lồng")
         player_row=line(center,self.timer,None,b("−10s",lambda:self.jump(-10000)),self.play,b("+10s",lambda:self.jump(10000)),None,
-             self.volume_button,self.volume,self.fit,b("Chụp ảnh",self.snapshot,"image"),b("",lambda:self.change("subtitles",not self.options.get("subtitles",True),True),"captions-orange"))
+             self.volume_button,self.volume,self.fit,self.dub_button,camera(b("",self.snapshot)),b("",lambda:self.inspect(2),"captions-orange"))
         player_row.setSpacing(3)
-        for i,width in ((2,47),(4,47),(9,96),(10,40)):
+        for i,width in ((2,47),(4,47),(9,122),(10,36),(11,36)):
             player_row.itemAt(i).widget().setFixedSize(width,32)
             player_row.itemAt(i).widget().setStyleSheet("QPushButton{min-height:22px;padding:4px 6px}")
         t=panel(center,pad=5)
@@ -966,8 +984,11 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
     def resize_tools(self):
         width=270 if self.tool==0 else min(500,max(300,self.width()//3))
         self.inspector.setFixedWidth(width)
-        for i,w in enumerate(self.tools):
-            w.setText(TOOLS[i] if self.width()-width>=990 else "")
+        self.drag_strip.sync()
+        if hasattr(self,"dub_button"):
+            compact = self.width()-width<1020
+            self.dub_button.setText("" if compact else "Sửa Sub/Lồng")
+            self.dub_button.setFixedWidth(36 if compact else 122)
 
     def transform_presets(self):
         d=QDialog(self)
@@ -1399,7 +1420,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if set(patch)=={"presetName"}:continue
             for key in ("result","state","error"):r.pop(key,None)
             if generation.intersection(patch):
-                for key in ("project","artifact","waiting_for_ai"):r.pop(key,None)
+                for key in ("project","artifact","waiting_for_ai","redub_fast"):r.pop(key,None)
             self.label(j)
         if tool is not None:self.inspect(tool,details)
         else:self.summary()
@@ -1420,7 +1441,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 if r["options"].get("srt"):new["srt"]=r["options"]["srt"]
                 if new==r["options"]:continue
                 if any(new.get(k)!=r["options"].get(k) for k in INPUTS):
-                    for key in ("artifact","project","waiting_for_ai"):r.pop(key,None)
+                    for key in ("artifact","project","waiting_for_ai","redub_fast"):r.pop(key,None)
                 for key in ("result","state","error"):r.pop(key,None)
                 r["options"]=new
             else:
@@ -1741,7 +1762,14 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             else:
                 l.addWidget(b("Chọn SRT có sẵn...",self.choose_srt))
                 l.addWidget(b("Dùng nhận dạng tự động",lambda:self.batch_change(dict(srt="",autoOnly=True,subtitles=True),2)))
-                l.addWidget(b("Tắt phụ đề" if c.get("subtitles",True) else "Bật phụ đề",lambda:edit("subtitles",not c.get("subtitles",True),True)))
+                visible=c.get("subtitlesVisible",True)
+                toggle=b("● Phụ đề: Đang bật" if visible else "○ Phụ đề: Đang ẩn",
+                         lambda:edit("subtitlesVisible",not visible,True))
+                toggle.setToolTip("Bật hoặc ẩn hiển thị phụ đề trên video xem trước và khi xuất (không xóa lớp phụ đề)")
+                toggle.setCheckable(True)
+                toggle.setChecked(visible)
+                l.addWidget(toggle)
+                l.addWidget(b("Sửa phụ đề && Lồng tiếng",lambda:open_dubbing(self,fast=True),"captions"))
                 l.addWidget(b("Xuất phụ đề ra SRT",self.save_srt,"save"))
                 l.addWidget(b("Chỉnh thông số phụ đề",lambda:self.inspect(2,True)))
                 choice("model","Nhận dạng",{"":"Theo Thiết lập chung","base":"Whisper Base","small":"Whisper Small","medium":"Whisper Medium"})
@@ -1910,7 +1938,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
 
     def play_result(self,it):
         r=self.records[self.queue.row(it)]
-        if r.get("result"):QDesktopServices.openUrl(QUrl.fromLocalFile(r["result"]))
+        if r.get("result"):
+            from rnv_player import play_video
+            play_video(self,r["result"],modal=False)
         elif r.get("error"):self.warn(r["error"])
         else:self.toggle()
 
@@ -1927,11 +1957,12 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             m.addAction("Tiếp tục phần còn thiếu",lambda:self.begin([i]))
         def fresh():
             r.pop("artifact",None)
+            r.pop("redub_fast",None)
             r.pop("project",None)
             self.begin([i])
         m.addAction("Tạo lại từ đầu · Giọng mới",fresh)
         m.addAction("Xuất lại toàn hàng",lambda:self.begin([i for i,row in enumerate(self.records) if row.get("checked",True)],True))
-        if r.get("project") and Path(r["project"]).is_file():
+        if (r.get("project") and Path(r["project"]).is_file()) or "generated" in (r.get("artifact") or {}).get("done",[]):
             m.addAction("Xuất lại · Dùng kết quả đã lưu",lambda:self.begin([i],True))
         m.addAction("Xử lý lại" if r.get("result") else "Thử lại" if r.get("error") else "Xử lý video",lambda:self.begin([i]))
         if r.get("result"):

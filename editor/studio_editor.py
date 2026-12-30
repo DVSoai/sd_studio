@@ -32,6 +32,7 @@ from overlay_dialogs import CoverDialog, WatermarkDialog
 from review_dialog import CapCutWebDialog, ReviewDialog
 from subtitle_tracks import export_srt, parse_srt
 from timeline_preview import TimelinePreview
+from subtitle_dubbing import camera, open_dubbing, is_voice
 from timeline_actions import TimelineActions
 from timeline_project import Clip, MAX_TIME, Motion, TRANSITION_IDS, TRANSITION_NAMES, TimelineProject, new_id, probe, property_value
 from timeline_recording import RecordingDialog
@@ -445,7 +446,7 @@ class Editor(QWidget, TimelineActions):
         self.button(transport, "+10s", lambda: self.seek(self.position + 10_000), "end")
         self.last_frame_button = self.button(transport, "Đến cuối", lambda: self.seek(self.project.duration), "end", True)
         transport.addStretch()
-        self.button(transport, "Chụp ảnh", self.save_preview_snapshot, "image")
+        camera(self.button(transport, "Chụp ảnh", self.save_preview_snapshot, "image", True))
         self.inspector_toggle = self.button(transport, "Ẩn Chi tiết", self.toggle_inspector, "panel-hide", True)
         self.inspector_toggle.setToolTip("Hiện hoặc ẩn bảng chi tiết (F4)")
         stage_layout.addLayout(transport)
@@ -484,8 +485,7 @@ class Editor(QWidget, TimelineActions):
         self.button(playback, "Thu âm", self.record_audio, "mic", True)
         self.button(playback, "Tách âm", self.extract_audio, "audio")
         self.button(playback, "Xóa mục", self.remove_clip, "trash", True)
-        self.key_toggle = self.button(playback, "Keyframe", self.open_keyframes, "key")
-        self.key_toggle.setCheckable(True)
+        self.button(playback,"Sửa phụ đề && Lồng tiếng",lambda:open_dubbing(self),"subtitle")
         playback.addStretch()
         self.button(playback, "Lồng tiếng", self.voiceover, "voice").setObjectName("editorVoice")
         self.button(playback, "Review phim", self.review_movie, "review").setObjectName("editorReview")
@@ -671,6 +671,10 @@ class Editor(QWidget, TimelineActions):
             self.media_kind.addItem(label, key)
         self.media_kind.currentIndexChanged.connect(self.filter_media)
         filters.addWidget(self.media_kind)
+        self.media_voiceover_btn = self.button(filters, "Tài nguyên lồng tiếng và Review", self.filter_media, "mic", True)
+        self.media_voiceover_btn.setCheckable(True)
+        self.media_voiceover_btn.setFixedSize(30,30)
+        self.media_voiceover_btn.setStyleSheet("QPushButton{background:#16253a} QPushButton:checked{background:#155359;border-color:#5eead4}")
         self.library_add = self.button(filters, "Đưa Media vào layer", lambda: None, "plus", True)
         self.library_add.setObjectName("mediaAddButton")
         self.library_add.setFixedHeight(30)
@@ -754,6 +758,8 @@ class Editor(QWidget, TimelineActions):
         column.addWidget(hint)
         self.button(column, "Tạo phụ đề tự động", self.start_subtitles, "subtitle").setObjectName("mediaImport")
         self.button(column, "Nhập tệp SRT", self.import_subtitles)
+        self.button(column, "Sửa phụ đề && Lồng tiếng", lambda:open_dubbing(self), "subtitle")
+        self.caption_toggle = self.button(column, "● Phụ đề: Đang bật", self.toggle_subtitles)
         self.button(column, "Xuất lớp chữ ra SRT", self.save_subtitles)
         self.button(column, "Xuất lớp lồng tiếng ra MP3", self.save_voice_layer, "audio")
         self.button(column, "Giọng đọc đã tạo", self.speech_history, "voice")
@@ -902,17 +908,32 @@ class Editor(QWidget, TimelineActions):
 
     def import_subtitles(self):
         self.pause()
-        filename, _ = QFileDialog.getOpenFileName(self, "Nhập phụ đề vào timeline", "", "Phụ đề SRT (*.srt)")
-        if not filename:
-            return
-        try:
-            cues = parse_srt(Path(filename))
-            if self.position + max(end for _, end, _ in cues) > MAX_TIME:
-                raise ValueError("Phụ đề vượt quá giới hạn timeline.")
-        except (OSError, ValueError) as error:
-            self.status.setText(str(error))
-            return
-        self.add_subtitle_cues(cues, "Phụ đề SRT", self.position)
+        from media_picker import choose_source,remember
+        from video_library import pick_media
+        choice=choose_source(self,subtitle=True)
+        if choice=="library":
+            release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
+            paths=pick_media(self,release,3)
+        elif choice=="disk":
+            filename,_=QFileDialog.getOpenFileName(self,"Nhập phụ đề SRT","","Phụ đề SRT (*.srt)")
+            paths=[filename] if filename else []
+        else:return
+        imported=[]
+        errors=[]
+        offset=self.position
+        for filename in paths:
+            try:
+                cues=parse_srt(Path(filename))
+                if offset+max(end for _,end,_ in cues)>MAX_TIME:
+                    raise ValueError("Phụ đề vượt quá giới hạn timeline.")
+                self.add_subtitle_cues(cues,"Phụ đề SRT" if len(paths)==1 else Path(filename).stem,offset,checkpoint=not imported)
+                imported.append(filename)
+            except (OSError,ValueError) as error:
+                errors.append(Path(filename).name+": "+str(error))
+        if imported:
+            try:remember(3,imported)
+            except OSError as exc:errors.append(str(exc))
+        if errors:QMessageBox.warning(self,"Không nhập được một số phụ đề","\n".join(errors[:8]))
 
     def add_subtitle_cues(self, cues, label, offset=0, *, checkpoint=True):
         if checkpoint:
@@ -932,6 +953,15 @@ class Editor(QWidget, TimelineActions):
             clip.style = "plain"
         self.track_id = track.id
         self.changed()
+
+    def toggle_subtitles(self):
+        self.snapshot()
+        self.project.subtitles_visible = not self.project.subtitles_visible
+        for track in self.project.tracks:
+            if any(c.track==track.id and c.kind=="text" and not (c.watermark or c.logo or c.waveform)
+                   for c in self.project.clips):
+                track.visible = self.project.subtitles_visible
+        self.changed(seek=True)
 
     def start_subtitles(self):
         if self.subtitle_job is not None or self.voice_job is not None or self.pending is not None:
@@ -1155,6 +1185,7 @@ class Editor(QWidget, TimelineActions):
         if (getattr(self, "_media_signature", None) == signature and self.library_media.count() == len(media)
                 and (selected or not active)):
             self.sync_media_checks()
+            self.filter_media()
             return
         for obsolete in self.media_thumbnails.keys() - media.keys():
             del self.media_thumbnails[obsolete]
@@ -1188,9 +1219,19 @@ class Editor(QWidget, TimelineActions):
     def filter_media(self, *_):
         term = self.media_search.text().strip().casefold()
         kind = self.media_kind.currentData()
-        for index in range(self.library_media.count()):
-            item = self.library_media.item(index)
-            item.setHidden(term not in item.text().casefold() or bool(kind and item.data(Qt.ItemDataRole.UserRole + 1) != kind))
+        voice_paths = {c.path for c in self.project.clips if c.kind=="audio" and is_voice(c,self.project.find_track(c.track))}
+        from redub_session import is_voice_asset
+        scope = self.media_voiceover_btn.isChecked()
+        self.media_kind.setEnabled(not scope)
+        voice_count = 0
+        for item in self.gallery_items():
+            media_kind = item.data(Qt.ItemDataRole.UserRole + 1)
+            voice = is_voice_asset(media_kind,item.data(Qt.ItemDataRole.UserRole + 2),voice_paths)
+            voice_count += int(voice)
+            item.setHidden(voice != scope or term not in item.text().casefold()
+                           or bool(not scope and kind and media_kind != kind))
+        self.media_voiceover_btn.setToolTip(f"Tài nguyên lồng tiếng & Review ({voice_count}) · Bấm để "+
+                                             ("quay lại Media chung" if scope else "xem riêng"))
         self.update_gallery_add()
 
     def update_gallery_add(self, *_):
@@ -1210,9 +1251,9 @@ class Editor(QWidget, TimelineActions):
 
     def media_paths_for(self, mode):
         return [item.data(Qt.ItemDataRole.UserRole + 2) for item in self.gallery_items()
-                if mode == "all" or (mode == "selected" and item.isSelected() and not item.isHidden())
+                if not item.isHidden() and (mode == "all" or (mode == "selected" and item.isSelected())
                 or (mode == "checked" and item.data(Qt.ItemDataRole.UserRole + 2) in self.media_checked)
-                or (mode in ("video", "audio", "image") and item.data(Qt.ItemDataRole.UserRole + 1) == mode)]
+                or (mode in ("video", "audio", "image") and item.data(Qt.ItemDataRole.UserRole + 1) == mode))]
 
     def sync_media_checks(self):
         self.library_media.blockSignals(True)
@@ -1311,7 +1352,7 @@ class Editor(QWidget, TimelineActions):
 
     def delete_gallery_clip(self):
         item = self.library_media.currentItem()
-        if item is None:
+        if item is None or item.isHidden():
             return
         path = item.data(Qt.ItemDataRole.UserRole + 2)
         if any(clip.path == path for clip in self.project.clips):
@@ -1437,6 +1478,9 @@ class Editor(QWidget, TimelineActions):
         self.title_color.setAccessibleName("Màu chữ")
         self.title_color.clicked.connect(self.select_title_color)
         title_form.addRow("Màu chữ", self.title_color)
+        self.redub_line = QPushButton("↻ Tạo lại âm lồng câu này")
+        self.redub_line.clicked.connect(lambda:open_dubbing(self,inline=True))
+        title_form.addRow(self.redub_line)
         form.addRow(self.text_controls)
         self.create_waveform_inspector(form)
         self.speed_field = InspectorValue("Tốc độ (×)", .25, 4., .05)
@@ -1741,6 +1785,7 @@ class Editor(QWidget, TimelineActions):
         self.status.setText("Chưa lưu thay đổi.")
 
     def refresh(self):
+        self.caption_toggle.setText("● Phụ đề: Đang bật" if self.project.subtitles_visible else "○ Phụ đề: Đang ẩn")
         self.position = min(self.position, self.project.duration)
         self.timeline.position, self.timeline.selected, self.timeline.track = self.position, self.selected, self.track_id
         self.timeline.selected_ids = {clip.id for clip in self.selection_members()}
@@ -2157,7 +2202,6 @@ class Editor(QWidget, TimelineActions):
     def open_keyframes(self):
         opening = self.key_panel.isHidden()
         if opening and self.clip() is None:
-            self.key_toggle.setChecked(False)
             self.status.setText("Chọn clip trên timeline để đặt keyframe.")
             return
         if opening:
@@ -2167,7 +2211,6 @@ class Editor(QWidget, TimelineActions):
             self.workspace_split.setSizes([size-height, height])
         else:
             self.workspace_split.setSizes(self.normal_sizes)
-        self.key_toggle.setChecked(opening)
         self.key_panel.setVisible(opening)
         if opening:
             self.inspector.show()
@@ -2184,25 +2227,11 @@ class Editor(QWidget, TimelineActions):
 
     def import_media(self):
         self.pause()
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Nhập phương tiện")
-        dialog.setMinimumWidth(450)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("Nhập phương tiện")
-        title.setObjectName("title")
-        layout.addWidget(title)
-        layout.addWidget(QLabel("Chọn nguồn video, âm thanh hoặc ảnh."))
-        sources = QHBoxLayout()
-        layout.addLayout(sources)
-        for label, icon, result in (("Từ ổ đĩa", "import", 1), ("Từ kho", "media", 2)):
-            button = self.button(sources, label, lambda _checked=False, choice=result: dialog.done(choice), icon)
-            button.setMinimumHeight(72)
-        self.button(layout, "Hủy", dialog.reject)
-        choice = dialog.exec()
-        if choice == 0:
-            return
-        folder = ""
-        if choice == 2:
+        from media_picker import choose_source
+        choice=choose_source(self)
+        if not choice:return
+        folder=""
+        if choice=="library":
             from video_library import pick_media
             release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
             files=pick_media(self,release,(0,1,2))
@@ -2575,6 +2604,8 @@ class Editor(QWidget, TimelineActions):
     def refresh_text_controls(self, clip):
         is_text = clip is not None and clip.kind == "text"
         self.text_controls.setVisible(is_text)
+        self.redub_line.setVisible(is_text and not (clip.watermark or clip.logo or clip.waveform))
+        self.redub_line.setEnabled(is_text and not self.project.find_track(clip.track).locked)
         if not is_text:
             self.text_content_clip = ""
             self.text_content_undo = False
@@ -3234,6 +3265,12 @@ class Editor(QWidget, TimelineActions):
                 return
             self.add_voice_clips(rows, self.voice_layer_name)
             if self.voice_layer_name == "Review phim":
+                srt = rows[0][1].parent/"Review-phim.srt"
+                if srt.exists():
+                    voice = self.clip()
+                    self.add_subtitle_cues(parse_srt(srt),"Phụ đề review",checkpoint=False)
+                    voice.voiceover_source_track_id = self.track_id
+                    self.select_clip(voice.id)
                 self.seek(rows[0][0])
                 self.status.setText(f"Đã thêm Review phim vào timeline. Kết quả lưu tại {rows[0][1].parent}")
         except Exception as error:
@@ -3252,6 +3289,10 @@ class Editor(QWidget, TimelineActions):
         if result.cover and videos and not locked:
             for clip in videos:
                 clip.cover = clip.cover or self.project.subtitle_cover or (result.covers or {}).get(clip.id)
+        if result.translations:
+            for item in self.project.clips:
+                if item.track==voice.track and item.kind=="audio":
+                    item.voiceover_source_track_id = self.track_id
         self.select_clip(voice.id)
         self.seek(voice.start)
         self.changed()

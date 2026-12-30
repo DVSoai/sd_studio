@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QFrame,QDialog,QStackedWidge
 from studio_workspace import Projects,box,label,send
 import manga_library as lib
 import comic_engine as eng
+import comic_document as doc
 from comic_brush import Brush,layer
 
 STYLE="""
@@ -144,24 +145,26 @@ class ComicImage(QGraphicsPixmapItem):
         eng.draw_text(painter,self.runs)
 
 
-class Canvas(QGraphicsView):
+from comic_interaction import CanvasEditing,LayerEditing
+
+
+class Canvas(CanvasEditing,QGraphicsView):
     def mousePressEvent(self,e):
         if e.button()==Qt.LeftButton and self.editor.editable():
             point=self.mapToScene(e.position().toPoint())
             if self.editor.brush.mode:
+                if e.modifiers() & Qt.AltModifier:self.editor.brush.activate('clone')
                 self.editor.brush.start(point)
                 return
             if self.editor.drawing:
                 self.origin=point
                 self.band=self.scene().addRect(QRectF(point,point),QPen(QColor("#8beaff"),2))
                 return
-            for i,r in reversed(list(enumerate(self.editor.regions()))):
-                if QRectF(*r["rect"]).contains(point):
-                    self.editor.dialogues.setCurrentRow(i)
-                    return
+            if self.pick(point):return
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self,e):
+        if self.drag:return self.shift_drag(self.mapToScene(e.position().toPoint()))
         if self.editor.brush.live is not None:
             self.editor.brush.move(self.mapToScene(e.position().toPoint()))
             return
@@ -170,6 +173,13 @@ class Canvas(QGraphicsView):
         else:super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self,e):
+        if self.drag:
+            self.shift_drag(self.mapToScene(e.position().toPoint()))
+            i,_,_,_,rect=self.drag
+            self.drag=None
+            self.editor.commit_rect(i,list(rect.toRect().getRect()))
+            self.viewport().update()
+            return
         if self.editor.brush.live is not None:
             self.editor.brush.finish()
             return
@@ -183,7 +193,7 @@ class Canvas(QGraphicsView):
         else:super().mouseReleaseEvent(e)
 
 
-class ComicPage(QWidget):
+class ComicPage(LayerEditing,QWidget):
     output=Signal(int,object,str)
     done=Signal(str)
 
@@ -193,8 +203,8 @@ class ComicPage(QWidget):
         self.setObjectName("comic")
         self.setStyleSheet(STYLE)
         from PySide6.QtGui import QShortcut
-        for key,action in [("Ctrl+S",self.save),("Ctrl+Z",lambda:self.undo(False)),("Ctrl+Y",lambda:self.undo(True))]:
-            QShortcut(key,self,activated=lambda fn=action:fn() if self.path and not self.busy else None,context=Qt.WidgetWithChildrenShortcut)
+        for key,action in [("Ctrl+S",self.save),("Ctrl+Z",lambda:self.undo(False)),("Ctrl+Y",lambda:self.undo(True)),("Ctrl+Shift+Z",lambda:self.undo(True))]:
+            QShortcut(key,self,activated=lambda fn=action:fn() if self.path and not self.busy and self.stack.currentWidget()==self.work else None,context=Qt.WidgetWithChildrenShortcut)
         self.cfg=QSettings("SD Studio","StoryTranslation")
         self.root=eng.ROOT.parent/"MangaLibrary"
         self.production=None
@@ -220,6 +230,10 @@ class ComicPage(QWidget):
         self.work=QWidget()
         self.stack.addWidget(self.work)
         self.build()
+        from comic_reading import Reading
+        self.reading=Reading(self)
+        self.stack.addWidget(self.reading)
+        QApplication.instance().installEventFilter(self)
 
     def button(self,text,icon,fn,w=100,primary=False):
         button=self.shell.button(text,icon,w,34,fn,"create" if primary else "","#c9c3dc")
@@ -322,13 +336,18 @@ class ComicPage(QWidget):
         self.left.setFixedWidth(143)
         self.count=label("Trang · 0")
         col.addWidget(self.count)
-        self.pages=QListWidget()
-        self.pages.setViewMode(QListWidget.IconMode)
-        self.pages.setMovement(QListWidget.Static)
+        from comic_interaction import PageList,PageDelegate
+        self.pages=PageList(self)
+        self.pages.setItemDelegate(PageDelegate(self.pages))
+        self.pages.verticalScrollBar().valueChanged.connect(self.pages.thumbnails)
+        self._thumb_rows=set()
+        self.pages.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.pages.setDragDropMode(QAbstractItemView.InternalMove)
+        self.pages.setDefaultDropAction(Qt.MoveAction)
         self.pages.setFlow(QListWidget.TopToBottom)
         self.pages.setWrapping(False)
         self.pages.setIconSize(QSize(104,80))
-        self.pages.setGridSize(QSize(116,108))
+        self.pages.setUniformItemSizes(True)
         self.pages.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.pages.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.pages.setStyleSheet("QListWidget::item{width:110px;padding:1px;border:1px solid #27364e;border-radius:6px;background:#151e2c} QListWidget::item:selected{background:#252c49;border:2px solid #9092ff}")
@@ -349,7 +368,6 @@ class ComicPage(QWidget):
         mid.addLayout(z)
         self.position=label("","muted")
         z.addWidget(self.position,1)
-        z.addWidget(self.button("100%","",self.native_size,61))
         z.addWidget(self.button("Vừa trang","editor-fit",self.fit,109))
         self.zoom_mode="reading"
         self.zoom=QSlider(Qt.Horizontal)
@@ -371,6 +389,9 @@ class ComicPage(QWidget):
         form=box(content,True,(2,5,2,4),6)
         self.dialogues=QListWidget()
         self.dialogues.setMaximumHeight(95)
+        self.dialogues.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.dialogues.setTextElideMode(Qt.ElideRight)
+        self.dialogues.setToolTip("Chọn lớp · Ctrl+C/X/V để sao chép, cắt, dán · Delete để xóa")
         self.dialogues.currentRowChanged.connect(self.region)
         form.addWidget(self.dialogues)
         self.fields={}
@@ -390,11 +411,21 @@ class ComicPage(QWidget):
         tabs.addTab(style,"Kiểu chữ")
         fmt=QFormLayout(style)
         self.font=QComboBox()
-        self.font.addItems(["Segoe UI","Arial","Tahoma","Times New Roman","Verdana"])
+        from PySide6.QtGui import QFontDatabase
+        self.font.addItems(QFontDatabase.families())
         self.font.currentIndexChanged.connect(self.change)
-        fmt.addRow("Phông",self.font)
+        fmt.addRow("Phông chữ",self.font)
+        self.align=QComboBox()
+        for t,key in [("Trái","left"),("Giữa","center"),("Phải","right")]:self.align.addItem(t,key)
+        self.align.currentIndexChanged.connect(self.change)
+        fmt.addRow("Căn chữ",self.align)
+        self.rotation=QSpinBox()
+        self.rotation.setRange(-360,360)
+        self.rotation.setSuffix("°")
+        self.rotation.valueChanged.connect(self.change)
+        fmt.addRow("Góc xoay",self.rotation)
         self.size=QSpinBox()
-        self.size.setRange(0,160)
+        self.size.setRange(0,300)
         self.size.setSpecialValueText("Tự động")
         self.size.valueChanged.connect(self.change)
         fmt.addRow("Cỡ chữ",self.size)
@@ -409,6 +440,7 @@ class ComicPage(QWidget):
         for t in ["X","Y","Rộng","Cao"]:
             spin=QSpinBox()
             spin.setRange(0 if len(self.coords)<2 else 1,50000)
+            spin.setKeyboardTracking(False)
             spin.valueChanged.connect(self.change)
             form.addRow(t,spin)
             self.coords.append(spin)
@@ -440,6 +472,7 @@ class ComicPage(QWidget):
         self.clean_preview=False
         self.timeline=Tracks(3,0)
         self.timeline.setItemDelegate(TrackPainter(self))
+        self.timeline.horizontalScrollBar().valueChanged.connect(self.pages.thumbnails)
         t=self.timeline
         t.setVerticalHeaderLabels(["Trang","Lời thoại","Nền sạch"])
         t.verticalHeader().setFixedWidth(100)
@@ -468,16 +501,25 @@ class ComicPage(QWidget):
         """)
         t.cellClicked.connect(self.track_click)
         t.cellActivated.connect(self.track_click)
-        t.currentCellChanged.connect(lambda row,col,*_:self.pages.setCurrentRow(col) if col>=0 else None)
+        t.currentCellChanged.connect(lambda row,col,*_:self.pages.setCurrentRow(col) if col>=0 and col!=self.pages.currentRow() else None)
         layout.addWidget(t)
         foot=box(spacing=5)
         outer.addLayout(foot)
         self.status=label("Tạo dự án hoặc thêm trang truyện để bắt đầu.","muted")
         self.status.setMinimumWidth(0)
         foot.addWidget(self.status,1)
-        foot.addWidget(self.button("Phím tắt","",lambda:self.info("Ctrl+S   Lưu dự án\nCtrl+Z   Hoàn tác\nCtrl+Y   Làm lại\n← / →   Chuyển trang khi chọn Timeline"),87))
+        foot.addWidget(self.button("Phím tắt","",self.shortcuts_help,87))
         foot.addWidget(self.button("Nhật ký","review",lambda:self.info("\n".join(self.log[-30:]) or "Chưa có tác vụ."),97))
 
+
+    def shortcuts_help(self):
+        QMessageBox.information(self,"Phím tắt · Dịch truyện",
+            "Ctrl+N / O / S   Tạo, mở, lưu dự án\nCtrl+Z / Ctrl+Shift+Z   Hoàn tác, làm lại\n"
+            "Ctrl+C / X / V   Sao chép, cắt, dán lớp\nDelete   Xóa lớp đã chọn\n"
+            "Phím mũi tên   Di chuyển 1 px, giữ Shift để đi 10 px\n"
+            "Ctrl+0   Vừa trang\nCtrl + lăn chuột hoặc + / −   Thu phóng\n"
+            "B / E / I   Cọ, tẩy, lấy mẫu\n1 / 2 / 3   Tròn, vuông, mềm\n"
+            "C   Chọn màu cọ\n[ / ]   Cỡ cọ\nEsc   Thoát cọ hoặc chế độ xem")
 
     def info(self,message):
         QMessageBox.information(self,"Dịch truyện",str(message))
@@ -530,18 +572,28 @@ class ComicPage(QWidget):
 
     def open(self,path):
         if self.busy or not self.save():return False
+        if self.stack.currentWidget()==self.reading:self.mode(0)
         try:
             if path.suffix==".rcomicclone":
                 files=json.loads(Path(str(path)+".pages.json").read_text("utf-8-sig"))
                 if self.new(path.stem):self.add(files)
                 return True
-            data=json.loads(path.read_text("utf-8-sig"))
             assets=path.with_suffix(".assets")
-            if data.get("format")!="sd-comic" or len(data["pages"])>500:
-                raise ValueError("Hãy chọn dự án truyện của SD Studio.")
-            for p in data["pages"]:
-                if Path(p["image"]).name!=p["image"] or not (assets/p["image"]).is_file():
-                    raise ValueError("Thiếu ảnh trong thư mục .assets.")
+            try:
+                data=doc.read_json(path)
+                if data.get("format")=="sd-comic":doc.validate(data,assets)
+            except (ValueError,OSError,KeyError,TypeError,AttributeError):
+                backup=path.with_suffix(".autosave")
+                if not backup.is_file():raise
+                data=doc.validate(doc.read_json(backup),assets)
+                if QMessageBox.question(self,"Khôi phục dự án","Tệp lỗi. Giữ bản lỗi riêng và khôi phục từ bản tự lưu?")!=QMessageBox.Yes:return False
+                if path.exists():shutil.copyfile(path,path.with_suffix("."+uuid.uuid4().hex+".damaged"))
+                tmp=path.with_suffix(".recovery.tmp")
+                shutil.copyfile(backup,tmp)
+                tmp.replace(path)
+            if data.get("format")!="sd-comic":
+                path,data=doc.import_project(path,data,eng.ROOT)
+                assets=path.with_suffix(".assets")
         except Exception as e:
             self.info(e)
             return False
@@ -552,6 +604,7 @@ class ComicPage(QWidget):
         self.reference=""
         self.saved.setText("Đã lưu")
         self.status.setText(f"Đã mở {data['title']} · {len(data['pages'])} trang" if data["pages"] else "Thêm trang truyện để bắt đầu.")
+        if data.get("video_warnings"):self.status.setText("Chưa chuyển được · "+", ".join(data["video_warnings"]))
         self.history.clear()
         self.future.clear()
         self.cfg.setValue("recent",([str(path)]+[f for f in self.cfg.value("recent",[],list) if f!=str(path)])[:100])
@@ -565,27 +618,29 @@ class ComicPage(QWidget):
         backup=self.path.with_suffix(".autosave")
         if not backup.is_file():return self.info("Chưa có bản tự lưu trước đó.")
         try:
-            saved=json.loads(backup.read_text("utf8"))
-            if saved.get("format")!="sd-comic" or any(Path(p["image"]).name!=p["image"] or not (self.assets/p["image"]).is_file() for p in saved["pages"]):
-                raise ValueError("Bản tự lưu không hợp lệ hoặc thiếu ảnh.")
+            saved=doc.validate(doc.read_json(backup),self.assets)
             if QMessageBox.question(self,"Khôi phục bản tự lưu","Khôi phục thay đổi trước lần lưu gần nhất?")!=QMessageBox.Yes:return
             self.snapshot()
             self.data=saved
             self.name.setText(saved["title"])
             self.populate(saved.get("current",0))
             self.save()
-        except (ValueError,OSError,KeyError) as exc:self.info(exc)
+        except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:self.info(exc)
 
     def save(self):
         self.timer.stop()
         if not self.path:return True
+        if self.production:self.data["video_position"]=int(self.production.position)
         if self.production and (self.production.dirty or self.production.project.name!=self.name.text()) and not self.production.save():return False
         try:
-            self.data.update(title=self.name.text().strip() or self.path.stem,current=max(self.pages.currentRow(),0))
+            current=self.reading.strip.anchor()[0] if self.stack.currentWidget()==self.reading else self.pages.currentRow()
+            self.data.update(title=self.name.text().strip() or self.path.stem,current=max(current,0))
             tmp=self.path.with_suffix(".rcomic.tmp")
-            tmp.write_text(json.dumps(self.data,ensure_ascii=False,indent=2),encoding="utf8")
+            content=json.dumps(self.data,ensure_ascii=False,indent=2).encode("utf8")
+            if len(content)>16*1024*1024:raise ValueError("Dự án vượt 16 MB. Hãy tách bớt trang trước khi lưu.")
+            tmp.write_bytes(content)
             if self.path.exists():
-                old=json.loads(self.path.read_text("utf-8-sig"))
+                old=doc.read_json(self.path)
                 if old["pages"]!=self.data["pages"] or old["title"]!=self.data["title"] or old.get("review_scripts")!=self.data.get("review_scripts"):
                     backup=self.path.with_suffix(".autosave.tmp")
                     shutil.copyfile(self.path,backup)
@@ -593,12 +648,13 @@ class ComicPage(QWidget):
             tmp.replace(self.path)
             self.saved.setText("Đã lưu")
             return True
-        except OSError as e:
+        except (OSError,ValueError,KeyError,TypeError) as e:
             self.saved.setText("Lỗi lưu")
             self.status.setText(str(e))
             return False
 
     def back(self):
+        if self.stack.currentWidget()==self.reading:self.mode(0)
         if not self.busy and self.save() and self.end_video():
             self.path=None
             self.catalog.refresh()
@@ -624,7 +680,7 @@ class ComicPage(QWidget):
         tree.header().setSectionResizeMode(0,QHeaderView.Stretch)
         form.addWidget(tree)
         items=[]
-        for folder,data in lib.shelf(self.root):
+        for folder,data in lib.inventory(lib.roots(self.root,*self.shell.manga.roots())):
             pics=lib.files(folder,data)
             it=QTreeWidgetItem([data["book"]["title"]+" · "+data["chapter"]["title"],
                 f'{len(pics)}/{data["total"]}',"Đã tải đủ" if len(pics)==data["total"] else "Chưa đủ"])
@@ -660,7 +716,8 @@ class ComicPage(QWidget):
                 src=Path(f)
                 name=hashlib.sha256(src.read_bytes()).hexdigest()+src.suffix.lower()
                 if name in seen:continue
-                if len(seen)>=500:raise ValueError("Mỗi dự án tối đa 500 trang.")
+                if len(self.data['pages'])+len(new)>=500:raise ValueError("Mỗi dự án tối đa 500 trang.")
+                doc.dimensions(src)
                 if QImage(str(src)).isNull():raise ValueError("Không đọc được "+src.name)
                 seen.add(name)
                 shutil.copyfile(src,self.assets/name)
@@ -671,42 +728,26 @@ class ComicPage(QWidget):
         if new:
             self.snapshot()
             self.data["pages"].extend(new)
-            self.populate(len(seen)-len(new))
+            self.populate(len(self.data['pages'])-len(new))
             self.save()
         self.status.setText(f"Đã thêm {len(new)} trang · Bỏ qua {len(files)-len(new)} ảnh trùng.")
 
+    def selected_pages(self):
+        selected=sorted(i.row() for i in self.pages.selectedIndexes())
+        return selected or ([self.pages.currentRow()] if self.editable() else [])
+
     def merge(self,vertical):
-        n=self.pages.currentRow()
-        if n<0 or n+1>=len(self.data["pages"]):return self.info("Chọn trang có trang kế tiếp.")
+        if not self.editable():return
+        pages=self.data["pages"]
+        indexes=self.selected_pages()
+        if len(indexes)<2:return self.info("Giữ Ctrl hoặc Shift để chọn ít nhất hai trang cần ghép.")
+        if len(pages)>=500:return self.info("Mỗi dự án tối đa 500 trang.")
+        try:
+            new=doc.merge([pages[i] for i in indexes],self.assets,vertical)
+        except (ValueError,OSError) as exc:return self.info(exc)
         self.snapshot()
-        a,b=self.data["pages"][n:n+2]
-        first,second=self.image(a),self.image(b)
-        dx,dy=(0,first.height()) if vertical else (first.width(),0)
-        dest=QImage(max(first.width(),dx+second.width()),max(first.height(),dy+second.height()),QImage.Format_RGB32)
-        dest.fill(Qt.white)
-        p=QPainter(dest)
-        p.drawImage(0,0,first)
-        p.drawImage(dx,dy,second)
-        p.end()
-        name=uuid.uuid4().hex+".png"
-        if not dest.save(str(self.assets/name)):return self.info("Không lưu được ảnh ghép.")
-        for region in a["regions"]+b["regions"]:region.pop("background",None)
-        for region in b["regions"]:
-            for rect in [region["rect"]]+region.get("lines",[]):
-                rect[0]+=dx
-                rect[1]+=dy
-        merged=dict(image=name,regions=a["regions"]+b["regions"])
-        if a.get("overlay") or b.get("overlay"):
-            top=QImage(dest.size(),QImage.Format_ARGB32_Premultiplied)
-            top.fill(Qt.transparent)
-            painter=QPainter(top)
-            painter.drawImage(0,0,layer(a,self.assets,first.size()))
-            painter.drawImage(dx,dy,layer(b,self.assets,second.size()))
-            painter.end()
-            merged["overlay"]="overlay-"+name
-            if not top.save(str(self.assets/merged["overlay"])):return self.info("Không lưu được lớp cọ.")
-        self.data["pages"][n:n+2]=[merged]
-        self.populate(n)
+        pages.append(new)
+        self.populate(len(pages)-1)
         self.save()
 
     def snapshot(self):
@@ -725,29 +766,33 @@ class ComicPage(QWidget):
 
     def remove_page(self):
         if self.editable():
-            n=self.pages.currentRow()
+            indexes=self.selected_pages()
+            if len(indexes)>1 and QMessageBox.question(self,"Bỏ trang",f"Bỏ {len(indexes)} trang đã chọn?")!=QMessageBox.Yes:return
             self.snapshot()
-            self.data["pages"].pop(n)
-            self.populate(n)
+            for n in reversed(indexes):self.data["pages"].pop(n)
+            self.populate(indexes[0])
             self.save()
 
     def image(self,page):
         return QImage(str(self.assets/page["image"]))
 
     def populate(self,n):
+        self.canvas.drag=None
         self.pages.blockSignals(True)
         self.timeline.blockSignals(True)
+        self._thumb_rows.clear()
         self.pages.clear()
         self.timeline.clearContents()
         self.timeline.setColumnCount(len(self.data["pages"]))
         for i,page in enumerate(self.data["pages"],1):
-            self.pages.addItem(QListWidgetItem(QIcon(str(self.assets/page["image"])),f"Trang {i:03}"))
+            self.pages.addItem(QListWidgetItem(f"Trang {i:03}"))
             self.update_track(i-1)
         self.count.setText(f"Trang · {self.pages.count()}")
         self.pages.blockSignals(False)
         self.timeline.blockSignals(False)
         if self.pages.count():self.pages.setCurrentRow(min(max(n,0),self.pages.count()-1))
         else:self.select(-1)
+        QTimer.singleShot(0,self.pages.thumbnails)
 
     def toggle_timeline(self):
         visible=self.timeline.isHidden()
@@ -808,26 +853,38 @@ class ComicPage(QWidget):
         self.position.setText(f"Trang {n+1:03} / {self.pages.count():03}")
         self.drawing=False
         self.canvas.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.canvas.drag=None
+        if n>=0:doc.ensure(self.page(),self.assets)
         self.source=self.image(self.data["pages"][n]) if n>=0 else QImage()
         self.populate_regions()
         self.resize_canvas()
         self.canvas.verticalScrollBar().setValue(0)
 
     def populate_regions(self,n=0):
+        self.canvas.drag=None
         self.dialogues.blockSignals(True)
         self.dialogues.clear()
         for i,r in enumerate(self.regions()):
             self.dialogues.addItem(f'{i+1:02}   '+(r["translated"] or r["original"] or "Vùng mới"))
+        if self.pages.currentRow()>=0:
+            for j,p in enumerate(self.page()["panels"]):
+                self.dialogues.addItem(f"Ảnh {j+1}"+(" · Ẩn" if p.get("hidden") else ""))
         self.dialogues.blockSignals(False)
-        if self.regions():self.dialogues.setCurrentRow(min(n,len(self.regions())-1))
+        if self.dialogues.count():self.dialogues.setCurrentRow(max(0,min(n,self.dialogues.count()-1)))
         else:self.region(-1)
 
     def region(self,n):
         self.sync=True
-        r=self.regions()[n] if n>=0 else {}
+        r=self.layers()[n] if n>=0 else {}
+        panel="image" in r
+        self.rotation.setValue(round(r.get("rotation",0)))
+        self.align.setCurrentIndex(self.align.findData(r.get("align","center")))
+        for w in [self.font,self.size,self.bold,self.align,self.rotation]:w.setEnabled(n>=0 and not panel)
+        self.hide_text.setText("Ẩn lớp ảnh" if panel else "Ẩn bản dịch vùng chọn")
+        if r.get("font") and self.font.findText(r["font"])<0:self.font.addItem(r["font"])
         for k,f in self.fields.items():
             f.setPlainText(r.get(k,""))
-            f.setEnabled(n>=0)
+            f.setEnabled(n>=0 and not panel)
         self.font.setCurrentText(r.get("font","Segoe UI"))
         self.size.setValue(r.get("size",0))
         self.bold.setChecked(r.get("bold",True))
@@ -839,6 +896,10 @@ class ComicPage(QWidget):
     def change(self):
         n=self.dialogues.currentRow()
         if self.sync or n<0 or not self.editable():return
+        if n>=len(self.regions()):
+            return self.commit_rect(n,[s.value() for s in self.coords],self.hide_text.isChecked())
+        if self.sender() in self.coords:
+            return self.commit_rect(n,[s.value() for s in self.coords])
         if self.sender() is self.fields["translated"] and self.hide_text.isChecked():
             self.hide_text.blockSignals(True)
             self.hide_text.setChecked(False)
@@ -847,9 +908,11 @@ class ComicPage(QWidget):
         r=self.regions()[n]
         if self.sender() is self.hide_text:r["manual_visibility"]=True
         r.update(font=self.font.currentText(),size=self.size.value(),bold=self.bold.isChecked(),
+            rotation=self.rotation.value(),align=self.align.currentData(),
             rect=[s.value() for s in self.coords],hidden=self.hide_text.isChecked())
         for k,f in self.fields.items():r[k]=f.toPlainText()
         self.dialogues.item(n).setText(f'{n+1:02}   '+(r["translated"] or r["original"]))
+        self.saved.setText("Chưa lưu thay đổi")
         self.timer.start()
         self.paint()
 
@@ -862,13 +925,13 @@ class ComicPage(QWidget):
 
     def add_region(self,rect):
         self.snapshot()
-        self.regions().append(dict(rect=rect,lines=[rect.copy()],original="",translated=""))
+        self.regions().append(dict(rect=rect,lines=[rect.copy()],original="",translated="",panel_id=self.panel_for(rect)))
         self.populate_regions(len(self.regions())-1)
         self.save()
 
     def delete_region(self):
         i=self.dialogues.currentRow()
-        if i>=0:
+        if 0<=i<len(self.regions()):
             self.snapshot()
             self.regions().pop(i)
             self.populate_regions()
@@ -876,7 +939,7 @@ class ComicPage(QWidget):
 
     def color(self):
         i=self.dialogues.currentRow()
-        if i>=0:
+        if 0<=i<len(self.regions()):
             c=QColorDialog.getColor(parent=self)
             if c.isValid():
                 self.snapshot()
@@ -887,6 +950,14 @@ class ComicPage(QWidget):
     def move(self,step):
         i=self.dialogues.currentRow()
         regs=self.regions()
+        if i>=len(regs):
+            page=copy.deepcopy(self.page())
+            j=i-len(regs)
+            panels=page["panels"]
+            if 0<=j+step<len(panels):
+                panels.insert(j+step,panels.pop(j))
+                self.apply_panels(page,i+step)
+            return
         if i>=0 and 0<=i+step<len(regs):
             self.snapshot()
             regs.insert(i+step,regs.pop(i))
@@ -906,38 +977,30 @@ class ComicPage(QWidget):
         self.canvas.band=None
         scene.clear()
         if not hasattr(self,"source") or self.source.isNull():return
-        im,runs=eng.prepare(self.source,self.regions(),self.clean_preview,self.assets) if self.translated.isChecked() or self.clean_preview else (self.source,[])
+        im,runs=eng.prepare(self.source,self.regions(),self.clean_preview,self.assets,self.data['pages'][self.pages.currentRow()]) if self.translated.isChecked() or self.clean_preview else (self.source,[])
         if self.translated.isChecked() or self.clean_preview:
             eng.composite(im,self.data["pages"][self.pages.currentRow()],self.assets)
         self.display_image=im
         scene.addItem(ComicImage(im,runs))
         scene.setSceneRect(QRectF(im.rect()))
-        if self.outlines.isChecked():
-            for i,r in enumerate(self.regions()):
-                scene.addRect(QRectF(*r["rect"]),QPen(QColor("#88f3e3" if i==self.dialogues.currentRow() else "#8899ff"),2))
         self.update_track(self.pages.currentRow())
         self.timeline.viewport().update()
 
     def scale(self,v):
         self.canvas.resetTransform()
-        self.canvas.scale(v/100,v/100)
+        if hasattr(self,"source") and not self.source.isNull():
+            factor=max(1,self.canvas.viewport().width()-20)*1.4/self.source.width()*v/100
+            self.canvas.scale(factor,factor)
         self.percent.setText(str(v)+"%")
 
-    def native_size(self):
-        self.zoom_mode="manual"
-        self.zoom.setValue(100)
-
     def resize_canvas(self):
-        if self.zoom_mode=="fit":self.fit()
-        elif self.zoom_mode=="reading" and hasattr(self,"source") and not self.source.isNull():
-            self.zoom.setValue(round(100*min(860,max(1,self.canvas.viewport().width()-24))/self.source.width()))
+        if self.zoom_mode!="manual":self.zoom.setValue(50)
+        self.scale(self.zoom.value())
 
     def fit(self):
         self.zoom_mode="fit"
-        if hasattr(self,"source") and not self.source.isNull():
-            area=self.canvas.viewport()
-            self.zoom.setValue(int(98*min(area.width()/self.source.width(),area.height()/self.source.height())))
-
+        self.resize_canvas()
+        self.canvas.verticalScrollBar().setValue(0)
 
     def end_video(self):
         video=self.production
@@ -953,6 +1016,19 @@ class ComicPage(QWidget):
         return True
 
     def mode(self,i):
+        if self.stack.currentWidget()==self.reading and i!=1:
+            self.reading.leave()
+            self.stack.setCurrentWidget(self.work)
+        if i==1:
+            if self.stack.currentWidget()==self.reading:return
+            if not self.editable() or not self.save() or not self.end_video():
+                self.modes[1].setChecked(False)
+                self.info("Thêm trang truyện và lưu dự án trước khi đọc.")
+                return
+            if self.brush.mode:self.brush.activate(None)
+            self.stack.setCurrentWidget(self.reading)
+            self.reading.enter()
+            return
         if i==2 and not self.production:
             if not self.editable() or not self.save():
                 self.info("Thêm trang truyện và lưu dự án trước khi sản xuất video.")
@@ -1046,7 +1122,7 @@ class ComicPage(QWidget):
             for k,c in opts.items():self.cfg.setValue(k,c.currentData())
 
     def region_ocr(self):
-        if self.dialogues.currentRow()>=0:self.run(False,True,self.dialogues.currentRow())
+        if 0<=self.dialogues.currentRow()<len(self.regions()):self.run(False,True,self.dialogues.currentRow())
         else:self.info("Chọn hoặc vẽ một vùng trước.")
 
     def run(self,all_pages,ocr=False,region=-1):
@@ -1099,6 +1175,14 @@ class ComicPage(QWidget):
     def accept_page(self,i,regs,error):
         if regs is not None:
             self.data["pages"][i]["regions"]=regs
+            page=self.data["pages"][i]
+            doc.ensure(page,self.assets)
+            for r in regs:
+                point=QRectF(*r["rect"]).center()
+                for panel in reversed(page["panels"]):
+                    if not panel.get("hidden") and QRectF(*panel["rect"]).contains(point):
+                        r["panel_id"]=panel["id"]
+                        break
             self.data["pages"][i]["processed"]=True
             self.update_track(i)
             self.timeline.viewport().update()

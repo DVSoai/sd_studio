@@ -13,7 +13,10 @@ def read_page(url,source):
         u=urlsplit(url)
         if u.scheme!="https" or u.username or u.password or u.port not in (None,443) or platform(url)!=source:
             raise ValueError("Đường dẫn trang công khai không hợp lệ.")
-        with requests.get(url,headers={"User-Agent":"Mozilla/5.0"},stream=True,timeout=(8,18),allow_redirects=False) as response:
+        from link_profiles import site_cookies
+        cookies=site_cookies(url) if source in ("Facebook","TikTok") else None
+        with requests.get(url,headers={"User-Agent":"Mozilla/5.0"},cookies=cookies,
+                          stream=True,timeout=(8,18),allow_redirects=False) as response:
             response.raise_for_status()
             if response.is_redirect:
                 url=urljoin(url,response.headers["location"])
@@ -82,7 +85,7 @@ def search_social(source,q,limit):
     return dict(series=list(rows.values()),hasNext=False)
 
 
-def manju(url):
+def manju_info(url):
     doc,base=read_page(url,"Manju")
     for node in embedded(doc):
         series=node.get("series_data")
@@ -100,6 +103,15 @@ def manju(url):
         u=urlsplit(media)
         if u.scheme!="https" or u.username is not None or u.password is not None or u.port not in (None,443):break
         if any(u.hostname==h or (u.hostname or "").endswith("."+h) for h in ("hainanyuyue.com","douyinvod.com","bytevod.com","bytecdn.cn","pstatp.com","zjcdn.com","volcvod.com")):
-            return media,base
+            meta=node.get("video_meta") or series.get("video_meta") or {}
+            height=str(meta.get("height","")) if isinstance(meta,dict) else ""
+            return dict(url=media,referer=base,id=str(identity),
+                        title=str(series.get("series_name") or series.get("title") or identity),
+                        height=int(height) if height.isascii() and height.isdigit() and len(height)<=5 else 0)
         break
     raise ValueError("Mạn kịch chưa cung cấp luồng phát công khai cho tập này.")
+
+
+def manju(url):
+    info=manju_info(url)
+    return info["url"],info["referer"]

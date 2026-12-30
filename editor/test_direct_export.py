@@ -32,6 +32,44 @@ class DirectExport(unittest.TestCase):
         self.project = TimelineProject("Test")
         self.clip = self.project.import_clip(src, None, 0)
 
+    def test_compact_encoder_probe(self):
+        from timeline_render import available_gpu_encoder, encoder_pixel_format
+        from export_dialog import ExportDialog
+        dlg = ExportDialog(None, self.project, self.folder / "auto.mp4", compact=True)
+        opts = dlg.options()
+        self.assertTrue(opts.prefer_gpu)
+        dlg.load_settings({"prefer_gpu": False})
+        self.assertFalse(dlg.options().prefer_gpu)
+        dlg.reject()
+        with patch("timeline_render.subprocess.run") as run:
+            run.side_effect = [subprocess.CompletedProcess([], rc) for rc in (1, 0)]
+            encoder = available_gpu_encoder(self.ffmpeg, self.project, ".mp4", opts)
+            self.assertEqual(encoder[0], "h264_qsv")
+            self.assertEqual(encoder_pixel_format(encoder), "nv12")
+            for flag, value in [("-preset", "faster"), ("-bf", "0"), ("-look_ahead", "0")]:
+                self.assertEqual(encoder[encoder.index(flag) + 1], value)
+            run.reset_mock()
+            run.side_effect = subprocess.TimeoutExpired("ffmpeg", 4)
+            self.assertIsNone(available_gpu_encoder(self.ffmpeg, self.project, ".mp4", opts))
+            self.assertEqual(run.call_count, 3)
+            run.reset_mock()
+            self.assertIsNone(available_gpu_encoder(self.ffmpeg, self.project, ".mp4", ExportOptions(crf=0)))
+            run.assert_not_called()
+
+    def test_gpu_failure_retries_on_cpu(self):
+        path = self.folder / "fallback.mp4"
+        events = []
+        # Simulate hardware becoming unavailable after a successful probe.
+        with patch("timeline_render.available_gpu_encoder", return_value=["unavailable_test_encoder"]):
+            export_timeline(self.project, path, ExportOptions(prefer_gpu=True, fps=30),
+                            update=lambda stage, pct, msg: events.append(msg))
+        self.assertTrue(any(msg.endswith("unavailable_test_encoder") for msg in events))
+        self.assertTrue(any(msg.endswith("libx264") for msg in events))
+        data = json.loads(subprocess.check_output([self.probe, "-v", "error", "-count_frames", "-show_streams",
+                                                   "-of", "json", str(path)]))
+        self.assertEqual([s["codec_name"] for s in data["streams"]], ["h264", "aac"])
+        self.assertEqual(int(data["streams"][0]["nb_read_frames"]), 60)
+
     def test_shifted_video_pts(self):
         # Matroska with AAC priming starts video roughly 21 ms after the audio clock.
         import numpy as np

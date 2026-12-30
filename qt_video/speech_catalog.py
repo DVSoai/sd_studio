@@ -72,9 +72,12 @@ def installed(profile):
     c = root/"chatterbox"
     k = root/"kokoro"
     return dict(windows=True,
-                piper=has(root/"piper-vi","vi_VN-vais1000-medium.onnx","vi_VN-vais1000-medium.onnx.json"),
+                piper=has(root/"piper-vi","vi_VN-vais1000-medium.onnx","vi_VN-vais1000-medium.onnx.json")
+                      or has(root/"piper-vi","vi_VN-vais1000-medium.onnx","tokens.txt","espeak-ng-data/phondata"),
                 chatterbox=has(c,"ve.pt","s3gen.pt","grapheme_mtl_merged_expanded_v1.json") and any(c.glob("*.safetensors")),
-                kokoro=has(k,"kokoro-v1.1-zh.int8.onnx","voices-v1.1-zh.bin") or has(k,"kokoro-v1.0.onnx","voices-v1.0.bin"),
+                kokoro=has(k,"model.int8.onnx","tokens.txt","voices.bin","espeak-ng-data/phondata","lexicon-us-en.txt",
+                           "lexicon-zh.txt","phone-zh.fst","date-zh.fst","number-zh.fst")
+                       or has(k,"kokoro-v1.1-zh.int8.onnx","voices-v1.1-zh.bin") or has(k,"kokoro-v1.0.onnx","voices-v1.0.bin"),
                 vieneu=any(has(d,"vieneu_prefill.onnx","vieneu_decode_step.onnx","vieneu_acoustic_cached.onnx")
                            for d in (v,v/"onnx_int8",v/"onnx_update")))
 

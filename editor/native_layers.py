@@ -40,7 +40,7 @@ def build(project, filters, input_offset=0, *, caption_filter=None):
     if project.transitions or project.color_settings!=(0.,1.,1.):
         return None
     layers=[c for track in project.tracks if track.visible for c in project.clips
-            if c.track==track.id and c.kind!="audio"]
+            if c.track==track.id and c.kind!="audio" and project.show_clip(c)]
     if not layers or len(layers)>64 or sum(c.kind=="video" for c in layers)>16:return None
     count=(project.duration*fps+999)//1000
     sources={}
@@ -128,7 +128,7 @@ def imported_crossfades(project, filters, offset, directory):
     ordered = sorted(project.clips,key=lambda c:c.start)
     layers = [c for t in project.tracks if t.visible
               for c in ordered
-              if c.track == t.id and c.kind != 'audio']
+              if c.track == t.id and c.kind != 'audio' and project.show_clip(c)]
     if not layers or len(layers)>16:
         return None
     order = {c.id:i for i,c in enumerate(layers)}

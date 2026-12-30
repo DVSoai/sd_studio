@@ -189,12 +189,10 @@ class RecognitionPage(SpeechWorkbench):
     def choose_library(self):
         import sys
         from video_library import pick_media
-        from PySide6.QtWidgets import QInputDialog,QMessageBox
+        from PySide6.QtWidgets import QMessageBox
         if self.direct:return
-        kind,ok=QInputDialog.getItem(self,"Từ Kho","Loại tệp",["Video","Âm thanh"],0,False)
-        if not ok:return
         release=Path(sys.executable).parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]/"bin/Release"
-        paths=pick_media(self,release,int(kind=="Âm thanh"))
+        paths=pick_media(self,release,(0,1),single=True)
         if not paths:return
         if len(paths)!=1:
             return QMessageBox.information(self,"Nhận dạng","Chọn một video, tệp ghép ảo hoặc âm thanh.")

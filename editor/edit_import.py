@@ -174,6 +174,7 @@ def read_project(path, *, key_file=None, key_loader=None):
         project.transitions.extend(legacy_edges)
         warnings.update(legacy_warnings)
         overlays = data.get("video_overlays") or {}
+        project.subtitles_visible = data.get("subtitles_visible", True) is not False
         project.subtitle_cover = cover(overlays.get("subtitle_cover"))
         project.watermark_removal = cover(overlays.get("watermark_removal"))
         rows = {}

@@ -29,7 +29,16 @@ def layer(page,assets,size):
     name=page.get("overlay","")
     if name and Path(name).name==name:
         image=QImage(str(assets/name))
-        if image.size()==size:return image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        if not image.isNull():
+            # Retouch pixels are in page coordinates. Extend transparently as the paper grows.
+            if image.size()!=size:
+                canvas=QImage(size,QImage.Format_ARGB32_Premultiplied)
+                canvas.fill(Qt.transparent)
+                painter=QPainter(canvas)
+                painter.drawImage(0,0,image)
+                painter.end()
+                return canvas
+            return image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
     image=QImage(size,QImage.Format_ARGB32_Premultiplied)
     image.fill(Qt.transparent)
     return image
@@ -55,7 +64,7 @@ class Brush:
         layout=QFormLayout(form)
         layout.setContentsMargins(9,10,9,10)
         self.shape=QComboBox()
-        self.shape.addItems(["Nét tròn","Nét vuông"])
+        self.shape.addItems(["Nét tròn","Nét vuông","Nét mềm"])
         layout.addRow("Nét bút",self.shape)
         self.swatch=QPushButton("Màu")
         self.swatch.clicked.connect(self.choose)
@@ -63,7 +72,7 @@ class Brush:
         layout.addRow("Màu cọ",self.swatch)
         self.width=QSpinBox()
         self.alpha=QSpinBox()
-        for field,label,value,limit,unit in [(self.width,"Kích thước",24,512," px"),(self.alpha,"Độ đậm",100,100,"%")]:
+        for field,label,value,limit,unit in [(self.width,"Kích thước",24,400," px"),(self.alpha,"Độ đậm",100,100,"%")]:
             field.setRange(1,limit)
             field.setSuffix(unit)
             field.setValue(value)
@@ -74,7 +83,7 @@ class Brush:
         menu.addAction(editor_action)
         menu.addAction(glyph("sample","#c9c3dc"),"Lấy mẫu mới · Bước 1",lambda:self.activate("clone"))
         menu.addAction("Thoát Bút cọ · Esc",lambda:self.activate(None))
-        QShortcut(QKeySequence("Esc"),editor,activated=lambda:self.activate(None) if self.mode else None)
+        QShortcut(QKeySequence("Esc"),editor,activated=lambda:editor.mode(0) if editor.stack.currentWidget()==editor.reading else self.activate(None) if self.mode or editor.drawing else None,context=Qt.WidgetWithChildrenShortcut)
 
     def update_color(self):
         pix=QPixmap(18,18)
@@ -89,6 +98,9 @@ class Brush:
 
     def activate(self,mode):
         e=self.editor
+        if self.live is not None:
+            self.live=None
+            e.paint()
         self.mode=mode
         self.live=self.sample=None
         e.drawing=False
@@ -115,11 +127,42 @@ class Brush:
         self.last=pt
         self.offset=self.sample-pt if self.sample is not None else QPointF()
         self.source=e.display_image
+        self.soft=self.shape.currentIndex()==2
         self.stroke=QPainterPath(pt)
         self.move(pt+QPointF(.01,0))
 
     def move(self,pt):
         if self.live is None:return
+        if self.soft:
+            from PySide6.QtGui import QRadialGradient
+            from PySide6.QtCore import QLineF
+            radius=self.width.value()/2
+            diameter=self.width.value()+2
+            segment=QLineF(self.last,pt)
+            stamp=QImage(diameter,diameter,QImage.Format_ARGB32_Premultiplied)
+            painter=QPainter(self.live)
+            try:
+                if self.mode=="erase":painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+                steps=max(1,round(segment.length()/max(1,radius*.3)))
+                center=QPointF(diameter/2,diameter/2)
+                for j in range(1,steps+1):
+                    target=segment.pointAt(j/steps)-center
+                    stamp.fill(Qt.transparent)
+                    p=QPainter(stamp)
+                    try:
+                        if self.mode=="clone":p.drawImage(-target-self.offset,self.source)
+                        else:p.fillRect(stamp.rect(),self.color)
+                        p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                        mask=QRadialGradient(center,radius)
+                        mask.setColorAt(0,QColor(0,0,0,round(255*self.alpha.value()/100)))
+                        mask.setColorAt(1,Qt.transparent)
+                        p.fillRect(stamp.rect(),mask)
+                    finally:p.end()
+                    painter.drawImage(target,stamp)
+            finally:painter.end()
+            self.last=pt
+            self.item.setPixmap(QPixmap.fromImage(self.live))
+            return
         self.stroke.lineTo(pt)
         self.live=self.base.copy()
         p=QPainter(self.live)

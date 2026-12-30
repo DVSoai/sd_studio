@@ -173,7 +173,7 @@ def create(dest, files):
             tmp.unlink(missing_ok=True)
 
 
-def load(path):
+def load(path, *, progress=None):
     with Path(path).open("rb") as f:
         data = f.read(LIMIT + 1)
     if len(data) > LIMIT:
@@ -188,6 +188,8 @@ def load(path):
             raise ValueError(INVALID)
         starts, total = [], 0.
         for i, row in enumerate(rows):
+            if progress:
+                progress(i,len(rows))
             p = verify(row, legacy)
             if legacy:
                 rows[i] = row = inspect(p)

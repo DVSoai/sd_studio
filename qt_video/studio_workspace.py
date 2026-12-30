@@ -745,6 +745,7 @@ class Workspace(QWidget):
         if "settingsSaved" in state:
             self.ai.setEnabled(state["settingsAssistant"])
             self.comic.root=Path(state["settingsManga"])
+            self.manga.configure_root(self.comic.root)
         if "settingsSaved" in state and "settingsError" not in state and hasattr(self,"fast_edit"):
             self.fast_edit.preferences_changed()
         if "settingsSaved" in state or "settingsError" in state:

@@ -1,14 +1,144 @@
-# SD Studio · Backlog 219 và đối chiếu Rinachi 221
+# SD Studio · Backlog 219 và đối chiếu Rinachi 221–223
 
-## Bảng kiểm SD Studio theo Rinachi 221
+## Quy tắc đối chiếu cho mọi hạng mục
 
-**Cập nhật 29/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
+- [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (hiện là 223). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
+- [ ] Mở bản gốc đối chiếu bố cục, icon, menu và hành vi từng nguồn với SD Studio. Giữ ứng dụng Python Qt hoạt động độc lập.
+- [ ] Ghi lại module và hàm đã đối chiếu, kết quả build, dữ liệu thử thật trên Release, phần chỉ kiểm tra qua mã và sai khác còn lại. Đề xuất cải tiến thêm đưa vào hàng chờ theo thứ tự.
+
+## Bảng kiểm SD Studio theo Rinachi 221–223
+
+**Cập nhật 30/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
 
 ✅ Đã xử lý · 🟨 Đã làm một phần · 🧪 Cần kiểm thử hoặc đối chứng · ⬜ Chưa xử lý · ⏸ Tạm hoãn
 
 | Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
 |---:|---:|---:|---:|---:|---:|
-| 59 | 24 | 13 | 16 | 2 | 4 |
+| 63 | 31 | 11 | 11 | 6 | 4 |
+
+[Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223)
+
+<a id="ma06-223"></a>
+### MA06 · Sản xuất truyện · Rinachi 223
+
+Đã mở Rinachi 223 với DESIRES221, kiểm tra bố cục, nút và biểu tượng, hai tab Cuộn dọc và Chuyển cảnh nhẹ, Review Manga. Đã đọc bytecode 223 trong `Desktop\dichnguoc\studio_223\features\story_translation` gồm `production_shell.build`, `production_layers.restore/persist/insert_speech`, `production_assets`, `production_timeline`, `production_properties.advanced`, `production_speech.write_review/render_speech`, `scroll_effect.plan` và `video_plan`. Đã kiểm tra chuỗi âm thanh của `video_editor.layer_exporter.run` ở tốc độ 1×.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| ✅ Nhập dự án | Bản sao R221.rcomic của DESIRES có 24 trang, 117 vùng thoại, 24 lời dẫn, 2 layer, 48 clip. Giữ vị trí cắt của từng đoạn WAV, lưu và mở lại đúng mốc. SHA-256 dự án gốc không đổi. |
+| ✅ Giao diện sản xuất | Bốn ảnh mỗi hàng, thanh phát và tua, Về tranh, tab Lời thoại và Thuộc tính, hộp nâng cao, Review Manga. Đã bấm thử áp dụng cuộn, chuyển cảnh, hoàn tác, làm lại và trở về chỉnh lời thoại trên Qt. |
+| ✅ Camera và chuyển cảnh | Thử hai chiều, phạm vi và khóa lớp. Gắn và gỡ lần lượt 8 kiểu trên 23 điểm nối. Đã sửa lỗi gỡ chuỗi chuyển cảnh và lệch đầu câu do vùng chồng hình. Đối chiếu 60 khung hình của đoạn cuộn 640×360 với preview SD, sai số tuyệt đối trung bình RGB 3,76/255. |
+| ✅ SRT theo trang | Chức năng bổ sung của SD trong Thêm và Lời thoại. Ưu tiên kịch bản, sau đó dùng lời thoại. Cả 24 mốc đầu và cuối trên timeline gốc khớp âm lồng đến mili giây. |
+| ✅ Xuất thật | Build Release 108421AAF5BC, kiểm tra 6 module khớp nguồn. Chạy giao diện Qt bằng module lấy từ EXE, kích hoạt nút xuất trong hộp thoại. MP4 H.264 1920×1080, 30 fps, AAC stereo 44,1 kHz. Direct 1-Pass 53 nhánh, libx264, 53,3 giây xử lý. |
+| ✅ Đối soát | Giải mã đủ 4.532 khung hình, hình dài 151,067 giây. So khung giữa 24 trang với ảnh nguồn. Chênh RMS tối đa 0,0562 dB, tương quan đường bao 40 ms tối thiểu 0,9918. Tương quan với âm tham chiếu qua atempo và limiter tối thiểu 0,9904. |
+| ✅ Hồi quy | 23 bài kiểm tra qua. Thử lại nhập DESIRES221, xem 24 trang, chỉnh lớp, lưu, mở lại, khôi phục, xuất CBZ. Xem `qt_video/test_ma06.py`, `qt_video/verify_ma06.py`, `qt_video/test_comic_scroll.py`. |
+
+**Đối chứng MP4 mới ngày 30/12/2026** — Đã mở đúng R221 trong Rinachi 223 và xuất `work/preset-parity/original/R221-3.mp4` với thiết lập Cân bằng. So với `MA06-DESIRES.mp4` đã xuất từ các module Release của SD. Hai lượt dùng cùng lời dẫn, chạy khác thời điểm. Thời gian ghi trong nhật ký lần lượt là 117,5 và 53,3 giây.
+
+| Phép đo | Rinachi 223 | SD Studio |
+|---|---:|---:|
+| Khung hình H.264, 1920×1080, 30 fps | 4.532 | 4.532 |
+| Thời lượng MP4 | 151,079229 s | 151,079229 s |
+| Đổi trang khớp đến từng khung | 23/23 | 23/23 |
+| Âm lượng tích hợp, AAC stereo 44,1 kHz | −18,9 LUFS | −19,0 LUFS |
+| Đỉnh thực | −4,0 dBTP | −4,0 dBTP |
+| Bitrate hình | 406.113 bit/s | 245.128 bit/s |
+| Dung lượng | 11.311.975 byte | 8.285.029 byte |
+
+Đối chiếu 4.532 cặp khung hình, PSNR trung bình theo MSE khoảng 46,5 dB, thấp nhất 42,53 dB. Cả 24 đoạn âm thanh kênh trái có đỉnh tương quan chéo tại 0 mẫu, hệ số thấp nhất 0,99993. Có khác biệt nén hình. Báo cáo từng trang trong `Documents\Codex\2026-12-08\a\MA06-223-comparison.json`.
+
+**Phạm vi đã kiểm tra** — Bản xuất toàn chương dùng ảnh và lời dẫn có sẵn của R221, giữ timeline gốc. Lượt R221 chưa tạo lại giọng. Lượt MA01 bên dưới đã tạo giọng mới. Chưa so từng pixel của mọi biểu tượng. Đã thử chuyển cảnh trên timeline và xuất MP4 cuộn riêng trên SD. Bộ nhập xử lý .rcomic JSON và phương tiện trong .assets, chưa xác minh dự án tham chiếu tệp ngoài.
+
+<a id="ma01-capcut-223"></a>
+### MA01 · DESIRES · Giọng CapCut mới trên Rinachi 223 và SD Studio · 30/12/2026
+
+| Kiểm tra | Kết quả |
+|---|---|
+| ✅ Tạo giọng | Cùng kịch bản 24 trang, Cô Gái Hoạt Ngôn · vi-VN · BV074_streaming · 100%. Bật căn ảnh theo giọng, mỗi bên tạo WAV mới độc lập, 24 kHz mono 16 bit. |
+| ✅ Timeline | Hai WAV dài 151,056 s. So cuts.json, .rcomic Rinachi và SRT cùng 48 clip SD. Sai lệch điểm đầu, thời lượng ảnh và lời 0 ms ở 24/24 trang. |
+| ✅ MP4 | 1920 × 1080, 30 fps, H.264, AAC stereo 44,1 kHz. Luồng H.264 trùng SHA-256, 4.532/4.532 khung hình giải mã giống nhau. |
+| ✅ Âm lượng | Cả hai −19,0 LUFS, đỉnh −4,0 dBTP. Chênh lớn nhất theo trang 0.0078 dB RMS trên WAV, 0.0291 dB RMS và 0.0 LU trên MP4 (đo LUFS tới 0,1 LU). |
+| ✅ Tách nguyên nhân | Hai lượt CapCut không trùng từng mẫu. Đỉnh tương quan dạng sóng lệch tối đa 6.15 ms. Khi cấp cùng WAV cho hai bên, 24/24 đoạn có độ trễ 0 mẫu, chênh RMS tối đa dưới 0,00018 dB. |
+| ✅ Mã và bản chạy | Đọc production_speech.render_speech, LayerExportWorker.run và task_resources.video_encoder của 223. Sửa hộp xuất gọn để tự chọn GPU nếu chưa có lựa chọn riêng, H.264 thử NVENC, QSV, AMF rồi CPU. Máy thử dùng h264_qsv. Xác minh 9 module Release và 25 bài kiểm tra đạt. Xuất từ các module Qt trong EXE bằng trình kiểm thử. |
+
+Rinachi 223 gặp WinError 3 trên đường dẫn WAV tạm dài. Đã rút ngắn đường dẫn bằng liên kết tạm cho lượt này, lưu WAV vào .assets của bản thử và gỡ liên kết. SD chạy độc lập. Báo cáo từng trang ở `Documents\Codex\2026-12-08\a\MA06-CapCut-223\DESIRES-24-Release.csv`. Dùng `qt_video/verify_ma06.py` với `--source` và `--voice` để so đúng WAV từng lượt.
+
+<a id="ma05-223"></a>
+### MA05 · Đọc và sửa truyện · Rinachi 223
+
+Đã mở DESIRES221 trong Rinachi 223, kiểm tra Biên tập và Chế độ xem. Đã đối chiếu bytecode Python 3.12 trong `Desktop\dichnguoc\studio_223\features\story_translation`. SD Studio dùng Python Qt, không gọi Rinachi.
+
+| Phần | Mã 223 đã đọc | Kết quả |
+|---|---|---|
+| Đọc | reader_mode, workspace.refresh_page_icons, page_strip | Cuộn liên tục, nạp trang gần khung nhìn, ngăn Trang, vừa trang / chiều rộng, zoom và neo theo trang + tỷ lệ. Kiểm thử đủ 24 trang và giữ vị trí ở 25% trang 12. |
+| Biên tập | workspace.combine, commit_panel, Bubble.paint, ImagePanel, canvas_selection, workspace_inspector | Ghép ngang/dọc giữ trang gốc, kéo/đổi cỡ lớp, vùng thoại đi theo ảnh, đổi thứ tự, phông/cỡ chữ/căn/xoay và tự co chữ. Chọn nhiều trang bằng Ctrl hoặc Shift. Bật Hiện lớp chữ / ảnh để thao tác với ảnh. |
+| Cọ và bàn phím | retouch, brush_art, shortcuts | Tô, tẩy, lấy mẫu, nét mềm, sao chép/dán, hoàn tác/làm lại. |
+| Tệp và Kho | project, workspace.open_path, project_loading, manga_picker | Nhập bản sao .rcomic JSON cùng .assets. Giữ tệp nguồn, kiểm tra đường dẫn, khôi phục bằng .autosave đã kiểm tra và giữ tệp hỏng .damaged. Thử hai thư mục Kho với ảnh DESIRES, chỉ nhận hai chương đủ trang. |
+
+**Đối chứng DESIRES** — Dùng `bin/desires-221-full/DESIRES221.rcomic` (dự án cũ mở được trong 223). So RGB của 24 PNG trong CBZ ở kích thước gốc với 24 trường `output` của dự án. Đây là ảnh lưu trong dự án, chưa phải lượt xuất mới từ Rinachi 223. Kiểm tra băm tệp gốc trước và sau thử. Chạy `qt_video/test_ma05.py` với đường dẫn mô-đun `qt_video;editor`. Mọi chỉnh sửa và xuất thử dùng thư mục tạm.
+
+**Release 30/12/2026 · 11:21:53 · SHA-256 4E6CA55F4C42…** — Đã chạy EXE và mở DESIRES · Chương 1 (24 trang). Bảy module trùng với mã nguồn khi so đối tượng mã đã biên dịch. Chạy bộ kiểm thử với các module nạp từ EXE qua trình kiểm thử Python.
+
+- [x] 20/20 kiểm tra hồi quy, thêm bài thử cọ/tẩy/sao chép, khôi phục và kiểm tra lớp cọ khi tăng khổ trang.
+- [x] Nhập 24 trang, 117 vùng chữ, đọc liên tục, chỉnh lớp ảnh và chữ, ghép ngang/dọc, lưu và mở lại, từ chối rồi đồng ý khôi phục tệp lỗi. SHA-256 tệp gốc không đổi.
+- [x] Đọc lại đủ 24 PNG trong CBZ tạm 26.620.342 byte. Ba trang giống từng điểm ảnh. 232.584 trên 21.039.644 điểm ảnh khác nhau, tất cả nằm trong vùng chữ tính cả biên 2 px. Chênh lệch tuyệt đối trung bình mỗi kênh RGB là 1,0894 trên 255.
+
+**Giới hạn và việc để sau**
+
+- [ ] Còn khác nét chữ so với ảnh lưu. Ở trang 2, nền sạch và ảnh xuất Rinachi đều còn sót một phần chữ tiếng Anh. Bản nhập giữ nguyên nền này. Xem xét cải thiện phát hiện chữ sót riêng, không tự xóa hình vẽ.
+- [ ] Đối chiếu thao tác quản lý dự án ở danh sách gần đây và Thùng rác. Phạm vi MA05 là đọc và biên tập trên trang.
+- [x] Xem [MA06](#ma06-223) về nhập lớp video, âm thanh và camera.
+- [ ] Rinachi 223 có lúc báo Trang 24 / 24 khi vẫn ở ảnh bìa. SD hiển thị số theo vị trí cuộn thực.
+
+<a id="ma04-223"></a>
+### MA04 · Tải manga và Kho manga · Rinachi 223
+
+Đã mở Rinachi 223 và đối chiếu cả 5 tab, chế độ ngôn ngữ, chi tiết DESIRES, Kho và trình đọc. Đã đọc lệnh và hằng số trong `Desktop\dichnguoc\studio_223\features\manga_download\*.pyc` bằng Python 3.12. Thư mục `decompiled_223` chỉ chứa mã nguồn các module thay đổi.
+
+| Phạm vi | Mã 223 đã đối chiếu | SD Studio |
+|---|---|---|
+| Điều hướng, chọn chương | source_tabs.sync, navigation.build, layout.build, presentation.compact, page.render_chapters, selected_chapters, download_chapters | Dùng 5 SVG điều hướng, bộ lọc ngôn ngữ MangaDex, bảng 2 cột, chọn nhiều chương đang hiện và bỏ qua chương đủ trang |
+| Nguồn | weebcentral, creators, mangatown, providers._search, _md_latest, _chapters, pages, _katana_rows | Phân trang Creators, gom thông tin chương MangaDex, nhiều ảnh MangaTown, bìa lazy-src MangaKatana |
+| Chạy nền | content_cache.read/write, runtime_client.call, library.download_chapter, image_ready | Tiến trình SD Studio riêng qua JSON, bộ nhớ đệm 180/120 giây giới hạn 24 mục và 8 MiB, 4 lượt tải đồng thời, ghi đúng thứ tự và tải tiếp |
+| Kho và đọc | storage._roots, library.is_complete, offline_ui.reflow, reader_ui.image_width, refresh_visible, reading_anchor, page.save_position | Nhớ thư mục cũ, ưu tiên bản đủ trang, lưới tự giãn, nạp ảnh quanh vùng đọc, vừa trang hoặc chiều rộng, zoom 50–200%, danh sách chương, ảnh nhỏ, lưu vị trí theo chương, CBZ qua tệp tạm |
+
+Vị trí đọc SD dùng QSettings theo thư mục chương và tỷ lệ trong trang, đọc lại khóa số trang cũ của SD. Rinachi dùng reader-state.json theo tỷ lệ cuộn toàn chương. Chưa thử chuyển lịch sử đọc giữa hai ứng dụng. Chưa kiểm từng kích cỡ màn hình hoặc mọi ngôn ngữ MangaDex.
+
+**Để sau MA04** — Trên chính Rinachi, DESIRES hiện 1 → 2 → 3 khi chọn “Mới nhất trước”. SD giữ cách hiển thị này. Cân nhắc đổi nhãn hoặc sắp xếp theo số chương sau khi duyệt. Xem kết quả đọc và sửa truyện tại [MA05](#ma05-223).
+
+### Kiểm thử MA04 trên Release · 30/12/2026
+
+| Nguồn | Trang đầu Rinachi / SD | Truyện thử | Chương | Trang đã giải mã | CBZ |
+|---|---:|---|---|---:|---|
+| Weeb Central | 32 / 32 | One Piece | 1203 | 12 | ✅ |
+| MangaDex | 20 / 20 | Blue Lock | 150 | 20 | ✅ |
+| MANGA Plus Creators | 30 / 30 | DESIRES | 1 | 24 | ✅ |
+| MangaTown | 30 / 30 | Anti-Gravity Boy | 1.5 | 17 | ✅ |
+| MangaKatana | 35 / 35 | Bocchiman | 11 | 29 | ✅ sau khi chạy lại riêng |
+
+- Đã xác minh 6 module đóng gói và 5 SVG. Mở EXE thật và kiểm tra điều hướng Tải manga, Kho manga. Chạy 12 kiểm thử hồi quy với các module của Release. Chạy lại bằng đường dẫn EXE thật sau khi bộ thử ban đầu nhận sai thư mục Python.
+- `qt_video/test_ma04_release_live.py` gọi tiến trình EXE cho cả 5 nguồn. Đã giải mã đủ 102 trang và kiểm tra 5 CBZ. Dừng DESIRES, giữ nguyên 2 ảnh và tải tiếp đủ 24 trang. MangaKatana lần đầu hết thời gian chờ đọc, lần hai chạy riêng thành công. Đã sửa và thử ảnh bìa lazy-src.
+- Kiểm thử Qt với mã từ EXE và Kho tạm đã tìm, chọn, tải DESIRES, mở từ Kho, đọc tiếp và xuất CBZ. Thử nhiều thư mục và đổi zoom trên dữ liệu mô phỏng. Kho SD mặc định trên máy đang trống. Không nhập lịch sử hoặc ảnh từ Kho Rinachi. Không tải lại 5 chương bằng Rinachi để so từng tệp.
+
+<a id="thay-doi-223"></a>
+### Rinachi 223 · Ghi nhận để xử lý sau KH03
+
+Theo mô tả đối chiếu 222 → 223 người dùng cung cấp ngày 30/12/2026. Theo dõi riêng, chưa tính vào 63 mục. Không áp dụng các thay đổi dưới đây trong bản KH03.
+
+| Mã | Trạng thái | Thay đổi cần đối chiếu và kiểm thử |
+|---|---|---|
+| 223-01 | ⬜ | `features.fast_edit.page.FastEditPage.layout_drawer` (1064 → 502 byte). Khi `body.width() > 0`, đặt chiều rộng bảng phải bằng `max(270, min(340, round(body.width() * 0.24)))`, nếu chưa có chiều rộng thì dùng 300 px. Bỏ phụ thuộc vào tỉ lệ khung, kích thước preview, viewport và hàng đợi. Thử thu phóng cửa sổ, phim ngang, dọc và khi chưa có video. |
+| 223-02 | ⬜ | `features.fast_edit.ui.build` (34406 → 34366 byte). Bỏ ép `page.preview.setAlignment(Qt.AlignLeft \| Qt.AlignVCenter)`. Kiểm tra vị trí preview, vùng trống và tọa độ kéo lớp sau khi thay đổi chiều rộng. |
+| 223-03 | ⬜ | `studio_hub` đổi chuỗi phiên bản tham chiếu từ `1.0.0.222` sang `1.0.0.223`. Kiểm tra nhãn phiên bản khi nâng mốc đối chiếu, giữ số phiên bản phát hành của SD Studio độc lập. |
+
+### Để đối chiếu sau do lỗi tương ứng trên Rinachi
+
+| Mục | Chứng cứ và lý do tạm hoãn |
+|---|---|
+| EV01 và EV11 | Rinachi lỗi alphamerge khi xuất năm hiệu ứng riêng và bản 11 lớp chưa tách. SD đã xuất được. Giữ dự án gốc, chỉ đo lại khi có MP4 đối chứng hợp lệ. |
+| 222-02 | Chatterbox trên Rinachi 222 lỗi t3_model ở cả hai trình. SD tạo được WAV. Chờ bản gốc xuất được cùng câu để đo. |
+
+Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 
 ### Ưu tiên đang mở
 
@@ -19,9 +149,9 @@
 | FE02 | 🟨 | Tên riêng và diễn giải sai | Soát tên theo OCR, nghe lại đoạn nghi ngờ, kiểm tra trên phim khác |
 | FE03 | 🧪 | Khôi phục phiên AI thật | Kiểm tra đăng nhập lại, xoay tài khoản và chạy tiếp phần thiếu khi được phép |
 | EV01 | 🧪 | Spin, Camera Roll, Snap Zoom, Spin Zoom và Blur In | SD đã xuất được. Cần video gốc hợp lệ cho từng hiệu ứng để so từng khung |
-| EV02 | 🟨 | Chuyển cảnh và lớp phủ còn lệch | Đã sửa cặp Parallax → Whip Pan Left và thêm tùy chọn khớp khung xoay 221. FX221H giảm từ 2,13 xuống 1,6418/255 khi bật. Còn 4 khung sai số trên 20/255 ngoài hai đoạn này. |
+| EV02 | 🟨 | Chuyển cảnh và lớp phủ còn lệch | FX221H đủ 2.586 khung. Sửa 4 khung tại điểm cắt, sai số RGB trung bình 1,501/255, cao nhất 6,351 khi bật khớp 221. Đã sửa khung 37 và 97 của FXsolo9. Còn chênh màu nhỏ. [Đo CPU và QSV](#kiem-tra-cuoi-222) |
 | EV03 | 🧪 | Review hình ảnh không thoại | Đã thử đọc cảnh 8 giây. Cần thử tiếp viết lời, tạo giọng và xuất phim dài |
-| MA01 | 🧪 | Mốc giọng từng trang DESIRES | Đã so MP4 cùng nguồn. Cần đối chiếu mốc tự động khi Rinachi không còn báo WinError 3 |
+| MA01 | ✅ | [Mốc giọng từng trang DESIRES](#ma01-capcut-223) | Tạo mới hai lượt CapCut BV074, 24/24 trang khớp lời, điểm đầu và thời lượng. Cả hai MP4 đạt −19,0 LUFS |
 
 ### Fast Edit và Edit Video
 
@@ -34,32 +164,32 @@
 | FE08 | ✅ | Phụ đề Lồng tiếng | Mốc từng từ, tách và ghép câu theo khoảng nghỉ, mốc cuối theo giọng thực |
 | FE09 | ✅ | Review phim | Prompt theo thể loại, ngữ cảnh, hạn chế lặp, tốc độ đọc, ghép và làm mượt điểm nối |
 | FE10 | 🧪 | So sánh cả ba chế độ sau mọi lần sửa | Cần đồng nhất phụ đề đầu vào, nguồn AI và cấu hình giọng. Không dùng thời gian chạy lại để so tốc độ nhận dạng |
-| EV04 | ✅ | Mở .rnc độc lập | Đã mở 2 dự án thật, nhập thành bản sao. SD không cần gọi Rinachi |
+| EV04 | ✅ | Mở .rnc độc lập | Đã mở 2 dự án Edit Video và FastVoice.rnc của Fast Edit, nhập thành bản sao độc lập. [Thử khôi phục 4 mốc](#kiem-tra-cuoi-222) |
 | EV05 | ⏸ | Khóa riêng của SD Studio | Thiết kế khi chốt định dạng lưu. Không đóng gói khóa của ứng dụng khác |
 | EV06 | ✅ | Keyframe và preview | Đường cong Bézier, đảo easing, proxy khi lỗi phát, lớp sóng âm |
 | EV07 | ✅ | Che phụ đề và OCR | Dò dải chữ, lưu khoảng nguồn, quản lý giọng theo vai và lịch sử |
 | EV08 | ✅ | Xuất video | Direct 1-Pass, chia đoạn dài, điểm khôi phục, nhật ký, thử QSV và ghép âm thanh |
 | EV09 | 🧪 | Tình huống xuất lỗi | Đã mô phỏng 3 ngưỡng treo và theo dõi tệp tăng dung lượng. Còn mất điện, đầy đĩa, GPU khác và Turbo |
-| EV10 | 🧪 | Biên tập nhiều lớp | Đã thử kéo mép, khóa, dồn lớp, Che Sub, watermark, fade, khung tự động và chọn chuyển cảnh sát nhau. Đã xuất tổ hợp 11 lớp trong SD. Chưa so từng thao tác của tổ hợp này trong Rinachi. |
-| EV11 | 🧪 | Nhập và xuất dự án phức tạp | Đã sửa ưu tiên keyframe gốc khi clip có chuyển cảnh ở cả hai đầu. Kiểm tra nhập .rnc → lưu bản SD → mở lại và xuất cả 2 và 8 lớp. Còn các tổ hợp gain, kiểu chữ, hiệu ứng khác và xuất ngược .rnc. |
+| EV10 | 🧪 | Biên tập nhiều lớp | Đã mở 11 lớp trên Rinachi 221, 222 và SD. Đã đo hình và âm thanh bản tách video sang hai lớp trên 222 và SD. Cần đối chiếu thêm thao tác thủ công trên nhiều lớp. |
+| EV11 | 🧪 | Nhập và xuất dự án phức tạp | Đã xuất từ SD dự án .rnc 11 lớp có 3 chuyển cảnh và bản tách lớp. Rinachi 221 và 222 lỗi alphamerge trên bản gốc. Cần thêm mẫu gain, kiểu chữ, hiệu ứng khác và xuất ngược .rnc. |
 
 ### Kho, Tải video và Manga
 
 | Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
 |---|---|---|---|
 | KH01 | ✅ | Kho video | Ảnh bìa, tìm kiếm giữ lựa chọn, chọn khoảng, menu chuột phải, quét và phát hiện tệp hỏng |
-| KH02 | ✅ | Ghép và phát .rnv | Ghép ảo, lịch sử, tiến trình phát riêng, tốc độ, âm lượng và toàn màn hình |
-| KH03 | 🟨 | Bộ chọn Kho | Đã nối Fast Edit. Kiểm tra tiếp Editor, TTS, ảnh và Auto |
-| KH04 | 🧪 | Trình phát nâng cao | Kiểm chứng nạp trước tập kế, đồng bộ âm thanh và chuyển tập liên tục |
+| KH02 | ✅ | Ghép và phát .rnv | Ghép ảo, lịch sử, trình phát Qt tích hợp, tốc độ, âm lượng và toàn màn hình |
+| KH03 | ✅ | Bộ chọn Kho | Fast Edit, Edit Video, TTS, STT, chọn ảnh và Auto. [Chi tiết và ảnh](#kh03-bo-chon) |
+| KH04 | ✅ | Trình phát nâng cao | Nạp trước, tự chuyển tập, kiểm tra mốc hình và tiếng, giao diện Kho. [Kết quả và giới hạn](#kh04-player) |
 | TV01 | ✅ | Tải video và hàng đợi | Giữ chất lượng từng mục, chống trùng, tiến độ, cache, tải tiếp MP4 có ETag mạnh |
 | TV02 | ✅ | Thử phiên khách và theo dõi | Đã thử TikTok, Facebook và mùa trung gian của 2 phim Hongguo. [Chi tiết](KHO-TAI-VIDEO-219.md) |
-| TV03 | 🧪 | Nguồn bị giới hạn | Cần link Mạn kịch thật, hồ sơ đăng nhập và trường hợp giới hạn khu vực |
-| TV04 | 🧪 | Danh mục và tìm kiếm | 219 ẩn Hôm nay, TMDB và Dramabos. Không tự thêm tab. Rà tìm kiếm theo nguồn và bộ lọc |
+| TV03 | 🟨 | Nguồn bị giới hạn | Đã thử giới hạn Hỏa Long và phiên khách Xiaohongshu. Còn thiếu link Mạn kịch và phiên đăng nhập thật. [Kết quả 223](#tv03-223) |
+| TV04 | ✅ | Danh mục và tìm kiếm | 11 nguồn, 9 từ khóa, chủ đề và phân trang. [Kết quả và chênh lệch với 223](#tv04-223) |
 | MA02 | ✅ | Review Manga 221 | Hộp thoại gộp, OCR khi thiếu chữ, viết theo lô, tạo giọng, xuất 24 trang DESIRES |
 | MA03 | ✅ | Cuộn và chuyển cảnh | Cuộn liền hoặc từng trang, hai hướng, tốc độ, 8 chuyển cảnh và hoàn tác |
-| MA04 | 🟨 | Tải manga và Kho manga | Đã có 5 nguồn. Rà cache, tải song song, tiến trình riêng, nhiều thư mục và đọc tiếp |
-| MA05 | 🟨 | Đọc và sửa truyện | Kiểm tra tải ảnh khi cuộn, neo vị trí, chương, panel, cọ, thu phóng và phục hồi tệp lỗi |
-| MA06 | 🧪 | Sản xuất truyện | Đối chiếu camera giữa xem trước và video, xuất SRT từng trang và dự án .rcomic nhiều lớp |
+| MA04 | ✅ | [Tải manga và Kho manga](#ma04-223) | Cache, tiến trình riêng, tải 4 trang song song, nhiều thư mục, đọc tiếp. EXE tải 102 trang từ 5 nguồn. MangaKatana cần thử lại một lần |
+| MA05 | ✅ | [Đọc và sửa truyện](#ma05-223) | Kiểm tra cuộn, neo trang, chương, lớp ảnh, cọ, zoom và phục hồi. DESIRES 24 trang, 117 vùng thoại. Khác nét chữ trong vùng thoại |
+| MA06 | ✅ | [Sản xuất truyện](#ma06-223) | DESIRES 24 trang, 48 clip, kiểm tra camera, SRT và xuất MP4 1080p từ Release |
 
 ### Giọng đọc, nhận dạng, phụ đề và AI
 
@@ -94,9 +224,96 @@
 | HT05 | 🟨 | Hỗ trợ và vận hành | Rà chủ đề, dọn theo nhóm, kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
 | HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
 
+### Cải thiện sau TV04 · Chờ đến lượt
+
+Giữ thứ tự các mục trước. Khi đến nhóm này, làm lần lượt từ TV05 đến TV08. [Số liệu gốc để đối chiếu](#tv04-223).
+
+| Mã | Trạng thái | Hạng mục | Việc cần làm và cách kiểm tra |
+|---|---|---|---|
+| TV05 | ⬜ | Số tập trên thẻ phim | Phân biệt số mục tìm thấy, tập chính và ngoại truyện. Sau khi mở danh sách, cập nhật thẻ từ kết quả đã xác nhận. Thử MangoTV `以爱为营` với 64 mục và 36 tập chính, Hồng Quả 999/1000, WeTV 432 tập. Không ghi 0 tập khi nguồn chưa cung cấp số liệu. |
+| TV06 | ⬜ | Thứ tự và độ đầy đủ của phim | Đo lại Hỏa Long `开心锤锤` ở vị trí 7–8 và Hồng Quả `反转` ở vị trí 10. So ID, thời điểm, trạng thái lưu tạm và thứ tự qua nhiều lượt. Giữ kết quả hợp lệ, kiểm tra trùng hoặc mất phim khi sang trang. |
+| TV07 | ⬜ | Tốc độ và phục hồi tìm kiếm | Đo thời gian tìm MangoTV khi máy bận, kiểm tra dừng giữa chừng, trình duyệt thiếu hoặc đóng sớm. Thử mạng chậm, phân biệt lỗi nguồn với kết quả rỗng và kiểm tra thư mục phiên khách được dọn. |
+| TV08 | ⬜ | Phân trang và giao diện trên nhiều máy | Lưu vị trí đọc tiếp theo nguồn, thể loại, chủ đề và từ khóa để giảm tải lại khi xem trang sâu. Kiểm tra trang 1, 2, 5, 10 rồi quay lại. So thẻ, biểu tượng, bộ lọc và điều hướng bàn phím ở 1366×768, 1920×1080 và tỷ lệ hiển thị 125–150%. |
+
 **Cách cập nhật** — Khi xử lý một mục, sửa ngay dòng có mã tương ứng và thêm bằng chứng vào nhật ký. Chỉ đánh ✅ khi đã kiểm tra đúng phạm vi. [Đối chiếu mã 219 và 221](AUDIT-219-LOGIC.md) · [Fast Edit](FAST-EDIT-219-AUDIT.md) · [Kho và Tải video](KHO-TAI-VIDEO-219.md)
 
 ---
+
+<a id="kh03-bo-chon"></a>
+### KH03 · Bộ chọn Kho · 30/12/2026
+
+- Đối chiếu mã 222 trong `Desktop/dichnguoc` ở `media_library`, `media_picker_video`, `media_catalog`, `media_index`, `library_picker`, `library_sources` và các điểm gọi nhập tệp. Quan sát trực tiếp Nhập phương tiện → Từ kho của Edit Video trên Rinachi 223. Chưa đối chiếu từng điểm ảnh ở mọi cửa sổ.
+- Fast Edit chọn video. Edit Video chọn nhiều video, âm thanh và ảnh, giữ lựa chọn khi lọc hoặc chuyển tab. Nhập nhiều SRT tại đầu phát và hoàn tác cùng lúc. TTS lấy một SRT, STT lấy một video hoặc âm thanh. Sửa ảnh chọn một ảnh rồi chuyển cho Paint. Trình chỉnh ảnh riêng thuộc hạng mục khác.
+- Auto lưu danh sách theo thứ tự đã chọn hoặc lọc lại khi chạy theo loại, bộ, từ khóa và giới hạn số tệp. Kiểm tra tệp bị mất, sai loại và trùng lặp. FFmpeg xuất thật video lọc theo tập (1,021 giây) và video ghép ảo .rnv (2,005 giây). Tệp thử nằm trong thư mục tạm.
+- Bản Release 08:05. Đối chiếu 10 mô-đun trong EXE với mã nguồn. [68/68 kiểm thử](bin/kh03/release.log) gồm 11 ca KH03, nạp mô-đun từ EXE bằng Python và chạy tiến trình Auto riêng. [Kiểm tra Kho quản lý](bin/kh03/management.log) gồm ghép thật, ghép ảo, kiểm khung đầu và tạo dự án. [Quét Kho tại máy](bin/kh03/real.json) có 4 video, 3 âm thanh, xem trước video thành công, không có ảnh trong thư mục đã quét. Kiểm tra chọn ảnh với PNG mẫu.
+- Ảnh trên bộ dữ liệu thử gồm [Kho video](bin/kh03/release/Kho-video.png), [âm thanh](bin/kh03/release/Kho-1.png), [ảnh](bin/kh03/release/Kho-2.png), [SRT](bin/kh03/release/Kho-SRT.png) và [Auto](bin/kh03/release/Kho-auto.png).
+
+<a id="kh04-player"></a>
+### KH04 · Trình phát nâng cao · 30/12/2026
+
+| Mục | Kiểm tra |
+|---|---|
+| Đối chứng | Trực tiếp Rinachi 223, Nhập phương tiện → Từ kho → Có video ghép → RNV Test 191. Quan sát tập 1 chuyển sang tập 2, phát lại từ đầu, tiêu đề, huy hiệu, thanh tua và các biểu tượng. Đọc mã 222 trong `features.collections.virtual_player`, `player_controls`, `video_library`, `media_picker_video`, `features.fast_edit.page`, `features.video_editor.media_cache` và `native_media`. |
+| Giao diện Qt | Video đơn hoặc ghép trong Kho, bộ chọn và kết quả Fast Edit dùng chung trình phát. Thanh tua toàn bộ phim, kéo tua theo nhịp 35 ms, một lần bấm phát/dừng, bấm đúp toàn màn hình, cuộn tăng giảm âm lượng, tốc độ 0,5–2×, phím tắt, tự ẩn thanh điều khiển và báo thao tác. [Ảnh chuyển tập](bin/kh04/release/Clone2.png) · [Khi phát xong](bin/kh04/release/Clone-end.png) · [MP4](bin/kh04/release/Edit-2221.png) |
+| Nạp trước | Hai bộ giải mã có đầu hình và tiếng riêng. Nạp và tắt tiếng tập sau, chỉ chuyển khi bộ phát chính kết thúc. Kiểm tra tua nhanh qua nhiều tập, nhảy khi tạm dừng, giữ tốc độ/âm lượng, phát lại, rút tệp sau khi mở rồi khôi phục, đóng khi đang chuẩn bị. |
+| Bản so sánh | Tệp `RNV Test 191 - Ghép 2 tập.rnv` yêu cầu khóa khi đọc trực tiếp bằng SD Studio trên môi trường thử. Dùng `Clone.rnv` và kiểm tra SHA-256 từng MP4 trùng nguồn của bộ gốc. [Kết quả](bin/kh04/release/play.json) ghi hai tập đỏ → xanh, 2.500 ms và MP4 riêng 6.000 ms. Không gọi sang Rinachi khi chạy SD Studio. |
+| Âm thanh | Thử nguồn HEVC + HE-AACv2 83 giây, tua và mở lần hai. Bộ nhớ đệm xem trước của SD giữ nguyên hình, chuyển âm thanh sang AAC-LC 160 kb/s. Dọn theo ngưỡng 2 GiB, bỏ qua tệp đang dùng. Mở tệp lần đầu 3,59 giây, lần hai 0,46 giây. [Kết quả so sánh](bin/kh04/audio.json). |
+| Đo thời gian | [19/19 kiểm thử](bin/kh04/hub-regression.log) gồm 8 ca phát và 11 ca chọn Kho trên các module của bản Release 08:49. Trên clip 12 giây, tập sau đã sẵn sàng ở mốc 41 ms. Cả ba tập mẫu đều có 40 khung hình và 75 khối PCM, mốc đầu hình và tiếng bằng 0. Khoảng giữa khung cuối và khung đầu tập kế là 112,1 và 230,7 ms ở 25 fps. Trung vị độ lệch mốc khung hình so với đồng hồ phát Qt là 39–40 ms. |
+| Giới hạn | Đo thời gian Qt giải mã và vẽ khung hình trong ứng dụng. Chưa đo trực tiếp màn hình vật lý hay tín hiệu ra loa. |
+| Kiểm tra mã 222 và 223 | So từng byte của 6 module trong hai gói mã ở Desktop/dichnguoc. Cả `virtual_player`, `player_controls`, `video_library`, `virtual_video`, `native_media`, `media_cache` đều trùng. SHA-256 của virtual_player.pyc bản 223 là `289846c8b817305f5a635545d7db460a718cd2c024d72dc961386531a9a22b01`. |
+| Chuyển tập | Trên ứng dụng 223, RNV Test 191 chạy từ tập 1 đến hết tập 2 (2.500 ms). Không dùng tần suất đọc giao diện để suy ra khoảng khựng. Trong mã gốc, `VirtualVideoPlayer._load` dòng 531 nạp trước, `_status` dòng 564 chờ EndOfMedia, `_advance_ended` dòng 586 kiểm tra tập và kênh, `seek` dòng 616 bật kênh đã nạp rồi đặt lại vị trí. SD dùng [Channel.status](editor/rnv_player.py#L148), [advance](editor/rnv_player.py#L158), [apply](editor/rnv_player.py#L171) và [Player.seek](editor/rnv_player.py#L583), tránh tua lại khi đã ở mốc 0. |
+| So sánh cùng Qt 6.12.0 | Dùng riêng các hàm chuyển tập và đổi lớp hình gốc với tệp đã sẵn sàng, thay giao diện phụ và tra cứu bộ nhớ đệm bằng bộ thử. SD chạy mã nguồn trên cùng môi trường. Đảo thứ tự hai bên qua 4 lượt mỗi bộ. Khoảng đo tính từ lần vẽ đầu của khung cuối đến lần vẽ đầu của khung kế, có tính cả thời gian bình thường của một khung. Ở bộ 3 tập 25 fps, trung vị 8 điểm nối là 237,09 ms trên mã gốc và 233,99 ms trên SD. Bộ RNV Test 191 24 fps có trung vị 4 điểm nối lần lượt 267,32 và 271,36 ms. Có một lần phía gốc lên tới 574,71 ms. [24 điểm đo](bin/kh04/paint-ab.csv). |
+| Kết luận KH04 | Khoảng chờ chủ yếu ở trước EndOfMedia. Chưa có bằng chứng bản gốc mượt hơn ổn định. Giữ nguyên logic phát. Bổ sung [test_visible_boundary](qt_video/test_kh04.py#L69) và chạy [20/20 ca đạt](bin/kh04/boundary-release.log) trên các module lấy từ EXE Release. Hai điểm nối của lần này là 239,0 và 241,5 ms. Số 112–231 ms trước đó là phép đo nhận khung theo bộ hẹn giờ, không phải thời gian vẽ. |
+| Giao diện Kho | So trực tiếp bốn tab trên 223 và đọc mã 222 ở `library_hub`, `library_design`, `library_cards`, `video_library`, `library_icons`, `media_library`. Thanh trên 60 px, thanh tìm 56 px, chân cửa sổ 64 px. Hai mốc bố cục 1060 và 1360 px. Tìm theo video, bộ hoặc nền tảng. Các lệnh bổ sung của SD Studio “Mở video ghép ảo…” và “Thêm vào kho” ở menu chuột phải nút “Dự án từ tệp…” hoặc nền lưới. Chỉnh sửa ảnh vẫn dùng Paint. |
+| Ảnh kiểm thử | Đã mở trực tiếp EXE → Kho → Đã xuất → nút trên ảnh bìa Mau - Fast Edit, thanh tua chạy từ 510 tới 6.000/6.000 ms. Kiểm tra riêng phông Segoe UI và ảnh chụp bằng Qt Windows với mã lấy từ EXE. Chế độ Qt offscreen trên máy thử không liệt kê phông nào nên tránh dùng cho ảnh đối chiếu. [Lưới](bin/kh04/release/Kho-video.png) · [Danh sách](bin/kh04/release/Kho-list.png) · [Cửa sổ hẹp](bin/kh04/release/Kho-compact.png) · [Âm thanh](bin/kh04/release/Kho-audio.png) · [Ảnh](bin/kh04/release/Kho-image.png) · [Phụ đề](bin/kh04/release/Kho-sub.png). Thẻ màu là các clip kiểm thử do FFmpeg tạo. |
+| Kiểm thử | [Phím tắt](bin/kh04/hub-follow.log) · [Âm thanh hỗn hợp và HLS](bin/kh04/shelf.log) · [Ghép ảo và MP4](bin/kh04/hub-library.log) · [Bốn tab và nút phát](bin/kh04/hub-release.log) · [Bản đóng gói](bin/kh04/hub-regression.log). |
+
+<a id="tv03-223"></a>
+## TV03 · Nguồn bị giới hạn · Rinachi 223
+
+| Phần | Đối chiếu và kết quả trên Release |
+|---|---|
+| ✅ Hỏa Long | Đọc `features/download/source_modules/huolong/source`, `catalog_page`, `catalog_paging` và `workspace` bản 223. Kiểm tra metadata HD của một tập đại diện mỗi bộ với tối đa 8 luồng. Chỉ ghi nhận lỗi vùng xác định. Lỗi mạng không đủ để kết luận bị chặn. Hết hạn cache sau một giờ để kiểm tra lại khi đổi mạng. |
+| ✅ Danh mục | Tối đa 4 lượt bù trang, giữ vị trí và bỏ trùng. Trang đầu EXE và Rinachi 223 khớp thứ tự số tập của 16 bộ. Hai trang EXE có 32 mã bộ khác nhau. Trở về trang đầu vẫn đúng thứ tự. Rinachi vẫn hiển thị trang 1 sau hai lần bấm Trang sau nên chưa so trực tiếp được trang 2. |
+| ✅ Tải thật | Nguồn trả 80.1 với tập r3302kq016n. EXE từ chối liên kết giới hạn khi kiểm tra và thêm hàng đợi thử. Tập công khai t3379pgfso6 tải được 54.422.610 byte, FFprobe đọc HEVC 1280×720 và AAC, 367,79 giây. Đã dọn tệp thử. |
+| 🟨 Xiaohongshu | Đọc `source_session`, `source_module_client`, `runtime_link_client`. Khởi tạo lại phiên khách tối đa một lần cho lỗi phiên. Không thử lại nếu đã hủy hoặc có yêu cầu xác minh. EXE trả 16 video sau 70,41 giây. Lỗi hết phiên kiểm thử bằng mô phỏng. |
+| 🟨 Hồ sơ | Đọc `cookie_profiles` và kiểm tra giao diện Tải qua link trên 223. Nút Cookie BiliBili bị ẩn. SD giữ lối vào qua Tải qua link → Gợi ý → Hồ sơ kết nối. Dùng danh sách theo nguồn, thêm, sửa, xóa, không dùng Cookie. Tệp Netscape giả đã kiểm tra lọc miền và hạn dùng. Chưa dùng tài khoản đăng nhập thật. |
+| 🧪 Mạn kịch | Đọc `public_pages.kylin_info` và `manju_page`. Đã thử dữ liệu trang mẫu, tên, mã tập, độ cao, liên kết bị khóa, kiểm tra HTTPS, tải tuần tự, lỗi một phần, dừng tải. Chưa có liên kết chia sẻ công khai thật trên hainanyuyue.com để đối chiếu trọn luồng. |
+
+Đã chạy 16 ca trong `test_tv03`, `test_shelf219`, `test_catalog_disk`, `test_queue_quality` cả trên mã nguồn và mã đóng gói. `test_download_flow.py` chạy EXE với máy chủ cục bộ, thử giới hạn, tải song song và thử lại sau lỗi. `test_manju210.py` và `test_follow219.py` đã qua kiểm thử hồi quy.
+
+<a id="tv04-223"></a>
+### TV04 · Danh mục và tìm kiếm theo Rinachi 223
+
+| Nguồn | Kiểm tra danh mục | Từ khóa thử trên SD Studio |
+|---|---|---|
+| Hồng Quả | Mạn kịch, Phim người thật, Phim AI. Mạn kịch có 26 chủ đề, gồm `反转` theo nhãn phim | 公路求生榜一 |
+| Hỏa Long | 6 lựa chọn, số tập trên thẻ và trạng thái lọc theo vùng | 开心锤锤 |
+| MangoTV | 37 chủ đề. Mục Phim bộ trả 765 bộ trong lần thử | 以爱为营 |
+| WeTV | 12 chủ đề sau khi gộp nhãn cùng nghĩa, giữ ID riêng từng thể loại | Tales of Demon and God |
+| iQIYI | 35 chủ đề. Gõ `co trang` trên 223 tìm đúng Cổ trang | Luo Xiaohei |
+| DramaBox | 5 thể loại và 27 chủ đề | Số Phận |
+| Anime | Sub/Dub, khóa bộ lọc không được nguồn hỗ trợ | Bananya |
+| Phim truyền hình | Giữ Phim bộ, khóa lọc chủ đề | Bluey |
+| Douyin | 17 lựa chọn, không có nút tìm kiếm chung | Chỉ thử danh mục |
+| BiliBili | 10 thể loại, nhận từ khóa, mã và liên kết | 猫咪 |
+| Xiaohongshu | 10 thể loại, không có nút tìm kiếm chung | Chỉ thử danh mục |
+
+Đối chiếu trực tiếp thanh nguồn, biểu tượng, nút tìm kiếm, các hộp thoại và bộ chọn trên Rinachi 223. Đọc mã bản 223 trong `Desktop/dichnguoc/studio_223/features/download`, gồm `workspace`, `catalog_page`, `manju_page`, `theme_picker`, `source_tab`, `source_symbols`, `empty_results`, `search_translation`, `expanded/page`, `catalog_paging` và các bộ xử lý nguồn. Giữ 11 tab và Tải qua link. Hôm nay, TMDB, Dramabos không xuất hiện trên thanh nguồn 223.
+
+- MangoTV tìm trên trang công khai bằng trình duyệt khách riêng của SD Studio. Cùng từ khóa trên hai ứng dụng trả 5 bộ theo thứ tự 64, 36, 50, 36 và 0 tập. Số 0 là danh sách tìm kiếm không công bố tập. Để tìm MangoTV cần Chrome hoặc Edge trên máy.
+- Hồng Quả có 25 liên kết chủ đề công khai. Với `反转`, SD đọc nhãn trên thẻ và lưu vị trí trang để đọc tiếp. Khi đối chiếu 16 bộ, có 15 bộ cùng thứ tự tương đối. SD có thêm `末世选择，从解析神明开始` (111 tập, nhãn chính `反转`) ở vị trí 10. Không loại thủ công một phim hợp lệ để khớp danh sách. Số tập hiển thị theo dữ liệu tại thời điểm truy vấn.
+- Kiểm tra giao diện và mã không đồng nghĩa đã đối chiếu từng ID trên mọi trang, mọi chủ đề hay mọi phiên đăng nhập. TV03 vẫn theo dõi giới hạn truy cập và Mạn kịch qua link riêng.
+
+**Kiểm tra bản Release 30/12/2026.** [Bài thử trực tuyến](qt_video/test_tv04_live.py) chạy 33 truy vấn trong phiên tách riêng, không lỗi ở [lượt cuối](bin/tv04-live-final.log). 11/11 danh mục có dữ liệu, Douyin trả 6, các nguồn khác trả 16. Đối chiếu trực tiếp 9 từ khóa theo thứ tự trong bảng trên. Số kết quả trang đầu trên hai ứng dụng bằng nhau, lần lượt là 5, 13, 5, 1, 16, 16, 5, 10, 16. Chưa khẳng định trùng mọi tiêu đề hoặc thứ tự. Hỏa Long đổi vị trí hai bộ 30 và 59 tập ở mục 7–8. Số tập vài phim trên trang chính Hồng Quả còn khác, ví dụ 999 và 1000.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Phân trang | Không trùng ID trang 1–2 MangoTV, WeTV, iQIYI. iQIYI lấy 30 mục trước khi lọc, hai trang tìm kiếm trả 32 ID khác nhau. |
+| Mở từ thẻ | WeTV đọc danh sách dài từ trang phát công khai, 432/432 địa chỉ khác nhau. iQIYI mở bộ 40 tập và video lẻ 1 tập. MangoTV trả 36 tập chính từ thẻ ghi 64 mục tìm kiếm. Không tải trọn phim. |
+| Giao diện | Kiểm tra bằng bàn phím trên Windows, popup WeTV 300 × 375, hàng 35 px, lọc không dấu. Khi thử 223, chuyển giữa các nguồn mở rộng đặt lại thể loại. |
+| Hồi quy | 30 ca đạt với mã trong EXE, gồm [test_tv04.py](qt_video/test_tv04.py). Đã thử tải đồng thời, lỗi và thử lại trên máy chủ cục bộ. Mạn kịch và Theo dõi phim đã qua bài thử hồi quy riêng. |
+| Độ ổn định | Một lượt thử trước của MangoTV hết thời gian chờ. Đã thêm một lần nạp lại trang đầu khi hết thời gian, không thử lại nếu nguồn từ chối. |
 
 ## Nhật ký đối chiếu và báo cáo gốc
 
@@ -113,7 +330,8 @@ Các nhận xét bên dưới được giữ theo thời điểm ghi nhận. B�
 - [x] Điều chỉnh thanh tab. Giữ phiên bản SD Studio riêng. SD không dùng dịch vụ cấp quyền tải của Rinachi nên không áp dụng dung sai 1.800 giây.
 - [x] So sánh 633 mục. Có 8 mục đổi, 625 giữ nguyên, gồm Fast Edit, Review phim, STT, lồng tiếng và xuất video.
 - [x] DESIRES 24 trang, Gemini Web hai bên, kiểm tra cùng văn bản với CapCut BV074_streaming và hai bản MP4. Xem giới hạn đối chứng trong AUDIT-219-LOGIC.md.
-- [ ] Rinachi 221 báo WinError 3 khi thêm giọng tự động. Cần đối chứng lại mốc từng trang do chính nút này tạo khi chạy được. Còn kiểm tra từng hiệu ứng và lỗi OCR board/boar ở trang 7.
+- [x] Đã đối chiếu 24 mốc tự động trên Rinachi 223 và SD. Xem [MA01](#ma01-capcut-223).
+- [ ] Còn kiểm tra từng hiệu ứng và lỗi OCR board/boar ở trang 7.
 
 ## Phạm vi bằng chứng
 
@@ -676,3 +894,76 @@ Còn mở FE02, FE03, FE10, FE11, EV01, EV02, EV03, EV09, EV10, EV11. EV05 tạm
 Ở dự án nhập có cặp Parallax → Whip Pan trên clip phù hợp, bật “Khớp khung xoay 221” trong thiết lập xuất nếu cần tái hiện vùng đen. Không áp dụng dịch khung cho clip có keyframe biến đổi thủ công, crop hoặc chuyển động riêng.
 
 Đã mở 3 bản sao trong tiến trình --editor của EXE Release, không thay đổi tệp gốc. 136 kiểm thử đạt với bộ nạp mô-đun đóng gói, có 5 bài mới trong editor/test_paired_edges221.py. Đo xuất qua export_timeline nạp từ EXE. Kết quả ở bin/edit221/whip221-1798551965224050200/scores.json, combo.json và các CSV. Nhật ký ở bin/edit221/verify-whip221.log.
+
+<a id="kiem-tra-lop"></a>
+### Đối chiếu 11 lớp và điểm cắt · Release 7A2B522DBA3F
+
+| Phép thử | Kết quả |
+|---|---|
+| FX221H của Rinachi 221 · 320 × 180, 30 fps | Đối chiếu MP4 tham chiếu có sẵn với bản SD xuất mới khi bật khớp khung xoay. [Sai số RGB mỗi khung](bin/edit221/final-layers-1798556792227310400/errors.csv) tính từ 0. |
+| Khung 1566, 1710, 1806, 1950 | Trước 52,30 / 116,27 / 124,62 / 31,67. Sau 2,126 / 1,285 / 0,13 / 1,41. FFmpeg tính t bằng PTS nhân time_base, giữ ảnh trước ở đúng mép cắt theo between. Không kéo dài mặt nạ đã kết thúc. |
+| [Bản gốc 11 lớp](bin/edit221/whip221-1798551965224050200/SDOverlay11-Compare.rnc) | Rinachi 221 và 222 nạp đủ 9 mục. Direct 1-Pass 23 nhánh, thử giải mã QSV, giải mã CPU với mã hóa QSV, sau đó libx264. Cùng lỗi alphamerge 112 × 62 và 320 × 180. SD xuất được [đầy khung](bin/edit221/final-layers-1798556792227310400/Compare-full.mp4) và [khớp khung xoay](bin/edit221/final-layers-1798556792227310400/Compare-match.mp4). Không có MP4 Rinachi của bản gốc để so trực tiếp. |
+| [Bản tách lớp](bin/edit221/whip221-1798551965224050200/SDOverlay11-Split.rnc) | Hai video thu nhỏ dùng hai lớp sẵn có. Giữ 11 lớp và 9 mục. Thay Crossfade bằng 2 điểm mờ tuyến tính 0–0,98 s, bỏ phần đệm khung của cặp này. Giữ Parallax và Whip Pan Left. Hai ứng dụng cùng dùng một tệp này. Rinachi 222 xuất 21 nhánh. [SD khớp 221](bin/edit221/final-layers-1798556792227310400/Split-match.mp4) |
+| [Đo ảnh](bin/edit221/final-layers-1798556792227310400/overlay.csv) | 68 khung. MAE trung bình 1.6809/255, cao nhất 2.8258. Đã sửa giữ hình quá cuối nguồn, kéo logo dự án đến hết nội dung và cỡ chữ, viền, bóng của chữ nhập. |
+| [Đo âm thanh](bin/edit221/final-layers-1798556792227310400/results.json) | Cùng AAC stereo 44,1 kHz. Đo sau khi chuyển mono, mỗi bên 99.328 mẫu, tương quan 0.999991, trễ 0 mẫu trong cửa sổ ±100. Cả hai −40,8 LUFS và −38,8 dBTP. |
+| Kiểm thử | 140 bài đạt. Mở bản sao bằng EXE --editor và xuất bằng export_timeline nạp từ EXE. Dự án SD không cần gọi Rinachi. |
+
+<a id="bo-sung-222"></a>
+### Phần bổ sung 222 · theo dõi riêng ngoài bảng 59 mục của 221
+
+Đối chiếu module_map và 222_vs_221_diff.txt. Bộ xuất layer_exporter trùng bytecode giữa 221 và 222. Bảng này theo dõi riêng năm thay đổi 222. Trạng thái phản ánh chức năng và phép thử ở dưới.
+
+| Mã | Trạng thái | Hạng mục |
+|---|---|---|
+| 222-01 | ✅ | Hộp sửa phụ đề và lồng tiếng dùng chung, phát qua khoảng trống, tua theo mốc, phân trang và lọc câu sửa. |
+| 222-02 | 🧪 | Tạo lại từng câu hoặc toàn bộ câu sửa qua các nguồn TTS. Chuẩn hóa WAV mono 24 kHz s16, căn thời lượng, âm lượng, nối và thay đoạn, lịch sử hoàn tác. |
+| 222-03 | ✅ | Edit Video lưu hiện/ẩn phụ đề, tách media giọng, nút tạo lại âm lồng trong thuộc tính, thanh công cụ và timeline lớp giọng. |
+| 222-04 | ✅ | Fast Edit có thanh công cụ cuộn ngang, camera, nút sửa Sub/Lồng, trạng thái phụ đề và màu timeline, đọc trường bool. |
+| 222-05 | ✅ | Kiểm tra thay đổi giao diện Review phim và thiết lập lồng tiếng. |
+
+#### Đối chiếu và kiểm thử phụ đề 222
+
+| Mục | Kết quả |
+|---|---|
+| Đối chiếu gốc | Đã mở TestDub222.rnc với 2 câu trong Edit Video và dự án phim 11 câu trong Fast Edit của Rinachi 222. Đã kiểm tra điều kiện mở, thanh phát, thao tác từng câu và đọc bytecode của subtitle_dubbing_dialog, editor_shell, editor_v2, layer_timeline, fast_edit, film_review.dialog và voiceover.settings_ui. |
+| Sửa và lưu | Hộp thoại dùng chung, 25 câu/trang. Có thể lọc, lưu chữ trước, đổi giọng và tốc độ, tạo lại một câu hoặc các câu đánh dấu. Lịch sử theo lớp hoặc video giữ bản gốc và tối đa 29 mốc tiếp theo. Các bản trước cần tệp âm thanh tương ứng để khôi phục. |
+| Thử giọng | VieNeu chạy cục bộ. CapCut BV074_streaming, Edge Hoài My và Google trả về giọng thật với câu thử tự tạo. Đã thử một lô trộn CapCut và Edge, khoảng trống 600 ms có RMS bằng 0. Đã sửa suy hao mono ở lớp có gain 0,5 và đo lại tỉ lệ 0,50000006. |
+| Kết quả Release | Đối chiếu 12 mô-đun trong EXE với mã nguồn. 152 bài đạt, gồm 12 bài cho đợt này. EXE mở bản sao .rnc trong Edit Video, 3 lớp, 4 đối tượng. Nút tạo giọng nhanh ở thuộc tính đã thử CapCut, Undo và Redo. |
+| Tệp thử 6 giây | Sửa câu đầu trong Edit Video, câu sau trong Fast Edit bằng VieNeu. WAV của câu còn lại giữ nguyên từng mẫu PCM. Xuất Edit Video bằng bộ xuất nạp từ EXE, xuất Fast Edit bằng EXE --fast-edit-batch. Cả hai MP4 có H.264 640 × 360 và AAC 44,1 kHz. Bật và ẩn phụ đề trong Edit Video cho cùng dữ liệu âm thanh sau giải mã. Đã phân tích 180 khung ở mỗi bản. |
+| Bằng chứng cục bộ | [Hộp thoại](bin/edit221/dub222/release/edited.png) · [Fast Edit](bin/edit221/dub222/release/fast.png) · [Edit Video](bin/edit221/dub222/release/editor.png) · [Phép đo](bin/edit221/dub222/release/verified.json) · [Kiểm thử](bin/edit221/verify-redub222.log). Các tệp trong bin chỉ có trên máy thử. |
+| Phạm vi cần kiểm tiếp | Chưa có WAV Chatterbox từ Rinachi 222 để đối chiếu vì lỗi t3_model. Chỉ thử hồ sơ clone từ giọng tổng hợp. Chưa thử giọng cá nhân. Chưa đối chiếu từng điểm ảnh ở các mức DPI. Đã thử 2.000 câu giả lập và 33 lần sửa. |
+
+#### 222-02 · Tạo lại câu thoại cục bộ ngày 29/12/2026
+
+Thử hai dự án 6 giây. Sửa câu đầu từ 0 đến 4 giây, tốc độ 100%. Câu kế tiếp bắt đầu ở 4,5 giây. Đã thao tác trong cả hai giao diện Rinachi 222. SD Studio chạy hộp thoại Qt tự động với các mô-đun nạp từ EXE Release và bộ tạo giọng thật trên máy. Bảng ghi thời lượng (ms) và âm lượng tích hợp (LUFS) của riêng câu đầu trước khi bù khoảng trống.
+
+| Giọng | Màn hình | Rinachi 222 | SD Studio | SD trừ Rinachi (ms / LU) |
+|---|---|---:|---:|---:|
+| Piper VAIS1000 | Fast Edit | 1695,08 / −11,60 | 1637,04 / −11,69 | −58,04 / −0,09 |
+| Piper VAIS1000 | Edit Video | 1683,46 / −11,39 | 1637,04 / −11,41 | −46,42 / −0,02 |
+| Kokoro Maple | Fast Edit | 2005,33 / −13,44 | 2009,58 / −13,49 | +4,25 / −0,05 |
+| Kokoro Maple | Edit Video | 2008,21 / −13,41 | 2008,00 / −13,42 | −0,21 / −0,01 |
+| VieNeu clone | Cả hai | 2040 / −12,63 | 2190 / −12,66 | +150 / −0,03 |
+
+- Piper và VieNeu dùng “Xin chào, đây là bản thu mới.”. Kokoro và Chatterbox dùng “Hello, this is a new recording.”. Tên hồ sơ thử là SDTest222 Synthetic. Đã tắt clone trong Rinachi và lưu lại CapCut Cô Gái Hoạt Ngôn như ban đầu.
+- Ba lần thử Piper 100% trên cùng bản phát triển cho 1579–1672 ms. Cả Piper và Kokoro đều đọc chậm hơn ở 80% và nhanh hơn ở 125%. Sherpa áp tốc độ một lần, hệ thống chỉ căn lại nếu vượt khoảng thời gian còn trống.
+- Với VieNeu, hai bản WAV mẫu giống nhau nhưng đường dẫn tham gia tạo seed. Khi dùng cùng đường dẫn trong phép thử riêng, đo được 2040 ms và −12,63 LUFS ở cả hai, sai số đỉnh 3 đơn vị PCM s16. Trong sử dụng bình thường SD Studio dùng hồ sơ riêng.
+- Chatterbox 0.1.7 của Rinachi 222 từ chối tham số `t3_model` trong cả hai cửa sổ. Mã `features.tts.jobs._synthesize_clone` truyền giá trị v3. SD nạp trọng số v3 cục bộ bằng các thành phần của thư viện. Máy thử dùng Python 3.12 tại `AI/runtime/local-tts312` với [gói phụ thuộc riêng](editor/requirements-local-tts312.txt). Mô hình và môi trường Python nằm ngoài Git.
+- Đã kiểm tra 15 mô-đun trong EXE, 154 bài hồi quy và 4 bài trang TTS đạt. MP4 clone xuất từ bộ dựng Edit Video nạp từ EXE và Fast Edit qua EXE `--fast-edit-batch` đều có hình H.264 dài 6 giây, âm AAC stereo 44,1 kHz dài 6,023 giây, cùng âm lượng −14,13 LUFS. PCM giải mã từ hai MP4 có cùng SHA-256.
+- SD đạt 10/10 lượt tạo lại câu trên hai màn hình. Mọi đoạn từ 4,5 giây trở đi giữ nguyên từng mẫu so với WAV đầu vào. Trên cả hai màn hình Chatterbox mặc định đo 1620 ms / −11,81 LUFS và Chatterbox dùng hồ sơ đo 1940 ms / −12,05 LUFS. Sau điều chỉnh nhiệt độ lấy mẫu, [Whisper kiểm tra lại](bin/edit221/dub222/voices/whisper-check.json) nhận đúng câu tiếng Anh ở cả bốn tệp. Đây là kiểm tra tự động trên câu thử.
+- Bằng chứng cục bộ gồm [đo từng câu](bin/edit221/dub222/voices/metrics.json), [thử tốc độ](bin/edit221/dub222/voices/sherpa-rates.json), [đo MP4](bin/edit221/dub222/voices/video.json), [nhật ký Qt](bin/edit221/dub222/voices/packed.log) và [hồi quy](bin/edit221/verify-voice222.log).
+
+<a id="kiem-tra-cuoi-222"></a>
+#### Fast Edit và Edit Video · 30/12/2026
+
+| Phạm vi | Kết quả thực đo |
+|---|---|
+| Mã đối chứng | So sánh [116 mô-đun](bin/edit221/audit222/module-delta.json) của hai nhóm với 221. Có 106 mô-đun giữ nguyên, 9 thay đổi và 1 mới. Đọc logic 222 về tua, phát, lịch sử, lớp âm thanh và nhập dự án. Dùng tệp dự án và MP4 đối chứng đã có trên máy. Không chạy lại giao diện Rinachi trong lượt này. |
+| Release | [217/217 bài đạt](bin/edit221/audit222/verify-release.log). Đối chiếu 17 mô-đun nạp từ EXE với mã nguồn. Fast Edit vẫn cần Python và `editor/fast_worker.py` của SD Studio. |
+| 222-01 và 222-04 | [Sửa Sub/Lồng](bin/edit221/audit222/final-dialogs/fast-dub.png) cho phép tua bằng dấu phẩy, nhảy đúng trang, nghe riêng và phát liên tục. Ở câu hết lúc 2,4 giây, trình phát dừng tại 2,474 giây. Khi phát liên tục đã qua khoảng im lặng đến 3,244 giây. |
+| Lịch sử | [Mốc và nội dung đã sửa](bin/edit221/audit222/final-dialogs/history.png). Xóa lịch sử không ghi đè bản nháp. [Thử dữ liệu mô phỏng](bin/edit221/audit222/stress.log) 2.000 câu, 33 lần sửa, còn 30 mốc gồm bản gốc. Mở lại, tua đến câu cuối ở trang 80. |
+| FE06 và EV04 | [FastVoice.rnc](bin/edit221/dub222/voices/FastVoice.rnc) có hai câu. Fast Edit dùng bộ đọc dự án và khóa đã cấu hình. Nhập bản sao .sdfast, lưu WAV và SRT riêng, khôi phục đủ bốn mốc và mở lại. Âm thanh PCM từng mốc trùng bản gốc. [EXE xuất lại MP4](bin/edit221/audit222/packimport/Mau%20-%20Fast%20Edit.mp4) chỉ dùng dữ liệu đã lưu. Cần có video và các WAV được tham chiếu khi nhập. Chưa hỗ trợ ghi ngược .rnc. |
+| 222-02 và 222-03 | Tạo lại câu bằng VieNeu thật ở hai trình, kiểm tra PCM ngoài vùng thay không đổi. [Số liệu MP4](bin/edit221/audit222/final-dialogs/verified.json) từ hàng đợi EXE Fast Edit và bộ xuất Edit Video nạp từ EXE. Hai bản Edit Video bật và ẩn phụ đề có kết quả ảnh khác ở 180/180 khung, âm thanh giải mã giống nhau. |
+| EV02 | Tính điểm kết thúc mặt nạ theo khung thực của FFmpeg. FXsolo9 có 158 khung. [CPU](bin/edit221/audit222/final/FXsolo9.csv) giảm sai số RGB trung bình từ 2,333 xuống 0,853/255. [QSV](bin/edit221/audit222/final-qsv/FXsolo9.csv) đạt 0,677/255. Khung 37 và 97 tính từ 0 còn 0,00047 và 0 trên QSV. FX221H có 2.586 khung, sai số trung bình 1,501/255. |
+| EV10 và EV11 | Dự án 11 lớp tách đoạn, so 68 khung với video Rinachi 222. [QSV](bin/edit221/audit222/gpu.log) sai số trung bình 1,681/255, [CPU](bin/edit221/audit222/frames.log) 1,960/255. [Âm thanh QSV](bin/edit221/audit222/split-audio-qsv.json) giải mã mono 48 kHz, 108.113 mẫu mỗi bên, tương quan 0,999990, chênh RMS 0,0011 dB. |
+| Chưa đủ đối chứng | Bản 11 lớp chưa tách và năm hiệu ứng EV01 xuất được trên SD nhưng thiếu MP4 đối chứng hợp lệ do lỗi alphamerge ở bản gốc. Chưa có WAV Chatterbox từ Rinachi. Chưa thử phiên đăng nhập cá nhân, không chạy lại phim dài cả ba chế độ trong lượt này. Giữ mở các hàng tương ứng trước khi chuyển sang KH03. |

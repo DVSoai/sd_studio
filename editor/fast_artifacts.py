@@ -156,3 +156,94 @@ class Stages:
                     raise
                 self.emit(message=f"AI tạm gián đoạn · Thử lại sau {delay:g} giây · giữ phần hoàn tất")
                 time.sleep(delay)
+
+def import_record_audio(record, raw, base, imports):
+    """Materialize a Fast Edit voice track and its revisions without writing into the original project."""
+    import tempfile, wave
+    from timeline_project import MAX_TIME, Clip, new_id
+    from redub_session import merge
+    from subtitle_tracks import write_cues
+    def ms(value):
+        return round(float(value)*1000)
+    def local(value):
+        if not isinstance(value,str) or not value or "\0" in value:
+            raise ValueError("Đường dẫn không hợp lệ.")
+        path=Path(value)
+        if path.drive.startswith("\\") or (path.drive and not path.is_absolute()):
+            raise ValueError("Chỉ hỗ trợ đường dẫn cục bộ.")
+        return base/path
+    record["source"]=str(local(record["source"]))
+    art=raw.get("artifact")
+    if not art:
+        return 0
+    cues=art["cues"]
+    rows=[(ms(c["start"]),ms(c["end"]),str(c["text"]).strip()) for c in cues]
+    if not rows or any(not (0<=a<b<=MAX_TIME and t) for a,b,t in rows) or rows!=sorted(rows,key=lambda c:c[0]):
+        raise ValueError("Mốc câu không hợp lệ.")
+    options=record["options"]
+    wav,srt=files(options)
+    imports.mkdir(parents=True,exist_ok=True)
+    root=Path(tempfile.mkdtemp(dir=imports))
+    def materialize(name,item,texts):
+        path=local(item["path"])
+        if path.suffix.lower()!=".wav" or not path.is_file():
+            raise ValueError("Không tìm thấy WAV của dự án.")
+        with wave.open(str(path),"rb") as w:
+            length=round(w.getnframes()*1000/w.getframerate())
+            pcm=w.getparams()[:3]==(1,2,24000)
+            w.setpos(max(0,w.getnframes()-1))
+            if len(w.readframes(1))!=w.getnchannels()*w.getsampwidth():
+                raise ValueError("WAV bị thiếu dữ liệu.")
+        start=ms(item.get("start",0))
+        trim=ms(item.get("trim_in",0))
+        speed=float(item.get("speed",1))
+        duration=ms(item["duration"]) if item.get("duration") else length-trim
+        if not (0<=trim<length<=MAX_TIME and 0<=start<start+duration<=MAX_TIME and .25<=speed<=4):
+            raise ValueError("Thời lượng âm lồng không hợp lệ.")
+        dest=root/name
+        dest.mkdir()
+        if pcm and not start and not trim and speed==1 and duration==length:
+            shutil.copyfile(path,dest/wav)
+        else:
+            clip=Clip(new_id(),"",str(path),"audio",duration,start=start,trim=trim,speed=speed,has_audio=True)
+            merge([clip],dest/wav,start+duration)
+        write_cues(dest/srt,[(a,b,t) for (a,b,_),t in zip(rows,texts)])
+        if options["mode"]!="voiceover":
+            words="\n\n".join(texts)
+            windows=[[a,b,i,i+1] for i,(a,b,_) in enumerate(rows)]
+            (dest/"Loi-dan.txt").write_text(words,"utf8")
+            (dest/".review-script.json").write_text(json.dumps(dict(start=0,words=words,windows=windows)),"utf8")
+            (dest/".review-timing.json").write_text(json.dumps(windows),"utf8")
+        if not ready(dest,options):
+            raise ValueError("Không thể nhập bản lồng tiếng.")
+        saved={}
+        Stages(record,dest,saved.update).save("generated")
+        return saved["artifact"]
+    texts=[t for _,_,t in rows]
+    try:
+        current=materialize("current",art["narration"],texts)
+        info=art.get("_subtitle_dubbing_history") or {}
+        bucket=info.get("captions",{}) if isinstance(info,dict) else {}
+        entries=bucket.get("entries",[]) if isinstance(bucket,dict) else []
+        history=[]
+        missing=int(not isinstance(entries,list))
+        if missing:entries=[]
+        for i,e in enumerate(entries[:1]+entries[1:][-29:]):
+            try:
+                old=[e["cues"][f"fast-cue-{n}"].strip() for n in range(len(rows))]
+                item,=e["voice_items"]
+                same=old==texts and all(item.get(k,v)==art["narration"].get(k,v)
+                    for k,v in (("path",None),("start",0),("duration",0),("trim_in",0),("speed",1)))
+                saved=current if same else materialize(str(i),item,old)
+                details=e.get("details")
+                history.append(dict(label=str(e.get("title") or "Bản đã lưu"),date=str(e.get("time","")),
+                                    texts=old,artifact=saved,voices={},pending=[],kind=str(e.get("kind","")),
+                                    details=list(map(str,details)) if isinstance(details,list) else []))
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,EOFError,wave.Error,OverflowError,ZeroDivisionError):
+                shutil.rmtree(root/str(i),ignore_errors=True)
+                missing+=1
+        record.update(artifact=current,redub_fast=dict(key=current["key"],history=history,voices={},pending=[]))
+        return missing
+    except Exception:
+        shutil.rmtree(root,ignore_errors=True)
+        raise

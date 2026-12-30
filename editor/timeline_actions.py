@@ -174,7 +174,6 @@ class TimelineActions:
         add("Đến đầu mục", lambda: self.seek(clip.start))
         add("Đến cuối mục", lambda: self.seek(clip.end))
         menu.addSeparator()
-        add("Keyframe tự do…", self.open_keyframes)
         quick = menu.addMenu("Đặt nhanh keyframe")
         for key, label in (("x", "Vị trí ngang"), ("y", "Vị trí dọc"), ("scale", "Kích thước"),
                            ("rotation", "Xoay"), ("opacity", "Độ mờ"), ("volume", "Âm lượng")):

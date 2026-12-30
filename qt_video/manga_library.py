@@ -1,5 +1,6 @@
 """Durable chapter records shared with SD Studio's comic editor."""
 import hashlib
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import re
 from pathlib import Path
@@ -54,6 +55,8 @@ def record(folder):
 
 def save(folder, data):
     tmp=folder/"chapter.json.tmp"
+    if tmp.is_symlink():
+        raise ValueError("Tệp tạm không hợp lệ.")
     tmp.write_text(json.dumps(data,ensure_ascii=False),encoding="utf8")
     tmp.replace(folder/"chapter.json")
 
@@ -85,6 +88,58 @@ def shelf(root):
     return sorted(items,key=lambda x:x[0].stat().st_mtime,reverse=True)
 
 
+def roots(*folders):
+    result=[]
+    for value in folders:
+        if not value or not isinstance(value,(Path,str)):
+            continue
+        try:
+            path=Path(value).expanduser()
+            if not path.is_absolute():continue
+            path=path.resolve()
+            if path!=Path(path.anchor) and path not in result:
+                result.append(path)
+        except (OSError,RuntimeError,ValueError):
+            continue
+        if len(result)>=128:break
+    return result
+
+
+def owner(folders,folder):
+    try:
+        path=Path(folder).resolve()
+        for root in folders:
+            if path!=root and path.is_relative_to(root):
+                return root
+    except (OSError,RuntimeError,ValueError):
+        pass
+    return None
+
+
+def book_key(book):
+    return book.get("url") or str((book.get("provider"),book["title"]))
+
+
+def complete(data,count):
+    return bool(count and count==data.get("total") and data.get("status","Hoàn tất")=="Hoàn tất")
+
+
+def inventory(folders):
+    unique={}
+    def score(f,d):
+        n=len(files(f,d))
+        return (complete(d,n),n)
+    for root in folders:
+        for folder,data in shelf(root):
+            ch=data["chapter"]
+            key=(book_key(data["book"]),ch.get("url") or str(folder))
+            old=unique.get(key)
+            if old and score(*old)>=score(folder,data):
+                continue
+            unique[key]=(folder,data)
+    return list(unique.values())
+
+
 def saved_links(data):
     from ai_api import unprotect
     try:
@@ -114,8 +169,10 @@ def direct_image(url):
 
 
 def download(root,b,ch,stop,notify,folder=None,links=None):
+    root=Path(root).resolve()
     folder=folder or location(root,b,ch)
-    if not folder.resolve().is_relative_to(Path(root).resolve()):
+    if (root==Path(root.anchor) or folder.resolve()==root or not folder.resolve().is_relative_to(root)
+            or any(p.is_symlink() or getattr(p,"is_junction",lambda:False)() for p in (folder,folder.parent))):
         raise ValueError("Thư mục chương không hợp lệ.")
     folder.mkdir(parents=True,exist_ok=True)
     data=record(folder)
@@ -142,6 +199,12 @@ def download(root,b,ch,stop,notify,folder=None,links=None):
         data.update(meta)
     else:
         urls=pages(ch)
+        # Ignore changing CDN hosts and expiring query tokens, but never mix different page sets.
+        from urllib.parse import urlsplit
+        sig=hashlib.sha256("\n".join(urlsplit(u).path for u in urls).encode()).hexdigest()
+        if valid and data.get("sd_pages") and sig!=data["sd_pages"]:
+            raise ValueError("Thứ tự hoặc nguồn trang đã đổi. Đã giữ bản đang tải.")
+        data["sd_pages"]=sig
     if total and total!=len(urls):
         raise ValueError("Số trang đã đổi. Đã giữ nguyên bản đang tải.")
     data.update(book=b,chapter=ch,total=len(urls),page_files=valid)
@@ -150,32 +213,60 @@ def download(root,b,ch,stop,notify,folder=None,links=None):
         save(folder,data)
         notify(len(valid),len(urls))
     persist("Đang tải")
+    def transfer(n):
+        if stop.is_set():
+            return None
+        url=urls[n-1]
+        raw=direct_image(url) if legacy else image_bytes(ch,url)
+        from PySide6.QtCore import QBuffer,QByteArray,QIODevice
+        buf=QBuffer()
+        buf.setData(QByteArray(raw))
+        buf.open(QIODevice.ReadOnly)
+        reader=QImageReader(buf)
+        size=reader.size()
+        if not size.isValid() or size.width()*size.height()>50_000_000 or reader.read().isNull():
+            raise ValueError(f"Trang {n} không phải ảnh hợp lệ.")
+        return raw
+
+    def store(n,raw):
+        import tempfile
+        ext="jpg" if raw.startswith(b"\xff\xd8") else "png" if raw.startswith(b"\x89PNG") else "webp" if raw[8:12]==b"WEBP" else "img"
+        name=f"{n:04}.{ext}"
+        if name in valid.values():
+            raise ValueError("Tên ảnh trùng với trang đã tải.")
+        with tempfile.NamedTemporaryFile(dir=folder,suffix=".part",delete=False) as tmp:
+            temp=Path(tmp.name)
+            try:
+                tmp.write(raw)
+                tmp.close()
+                temp.replace(folder/name)
+            finally:
+                temp.unlink(missing_ok=True)
+        valid[str(n)]=name
+        persist("Hoàn tất" if len(valid)==len(urls) else "Đang tải")
+
+    missing=iter(n for n in range(1,len(urls)+1) if str(n) not in valid)
+    pending={}
     try:
-        for n,url in enumerate(urls,1):
-            if str(n) in valid:
-                continue
-            if stop.is_set():
-                persist("Đã dừng")
-                return folder
-            raw=direct_image(url) if legacy else image_bytes(ch,url)
-            image=QImage.fromData(raw)
-            if image.isNull():
-                raise ValueError(f"Trang {n} không phải ảnh hợp lệ.")
-            ext="jpg" if raw.startswith(b"\xff\xd8") else "png" if raw.startswith(b"\x89PNG") else "webp" if raw[8:12]==b"WEBP" else "img"
-            name=f"{n:04}.{ext}"
-            if name in valid.values():
-                raise ValueError("Tên ảnh trùng với trang đã tải.")
-            import tempfile
-            with tempfile.NamedTemporaryFile(dir=folder,suffix=".part",delete=False) as tmp:
-                temp=Path(tmp.name)
-                try:
-                    tmp.write(raw)
-                    tmp.close()
-                    temp.replace(folder/name)
-                finally:
-                    temp.unlink(missing_ok=True)
-            valid[str(n)]=name
-            persist("Hoàn tất" if len(valid)==len(urls) else "Đang tải")
+        with ThreadPoolExecutor(max_workers=4,thread_name_prefix="manga") as pool:
+            while not stop.is_set():
+                while len(pending)<4:
+                    n=next(missing,None)
+                    if n is None:
+                        break
+                    pending[pool.submit(transfer,n)]=n
+                if not pending:
+                    break
+                done,_=wait(pending,timeout=.2,return_when=FIRST_COMPLETED)
+                for job in done:
+                    n=pending.pop(job)
+                    raw=job.result()
+                    if raw is not None and not stop.is_set():
+                        store(n,raw)
+            for job in pending:
+                job.cancel()
+        if len(valid)!=len(urls):persist("Đã dừng")
+        elif data["status"]!="Hoàn tất":persist("Hoàn tất")
     except Exception:
         persist("Chưa hoàn tất")
         raise
@@ -183,7 +274,18 @@ def download(root,b,ch,stop,notify,folder=None,links=None):
 
 
 def export(folder, dest):
-    with ZipFile(dest,"x") as zipfile:
-        for n,page in enumerate(files(folder,record(folder)),1):
-            zipfile.write(page,f"{n:04}"+page.suffix)
+    import tempfile
+    dest=Path(dest)
+    pages=files(folder,record(folder))
+    if not pages:raise OSError("Chương chưa có trang để xuất.")
+    if dest.exists() or dest.is_symlink():raise FileExistsError("Tệp CBZ đã tồn tại, hãy chọn tên khác.")
+    with tempfile.NamedTemporaryFile(dir=dest.parent,suffix=".part",delete=False) as tmp:
+        partial=Path(tmp.name)
+    try:
+        with ZipFile(partial,"w") as archive:
+            for n,page in enumerate(pages,1):
+                archive.write(page,f"{n:04}"+page.suffix)
+        partial.rename(dest)
+    finally:
+        partial.unlink(missing_ok=True)
 
