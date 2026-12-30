@@ -935,7 +935,18 @@ class Editor(QWidget, TimelineActions):
             except OSError as exc:errors.append(str(exc))
         if errors:QMessageBox.warning(self,"Không nhập được một số phụ đề","\n".join(errors[:8]))
 
-    def add_subtitle_cues(self, cues, label, offset=0, *, checkpoint=True):
+    def add_subtitle_cues(self, cues, label, offset=0, *, checkpoint=True, generated=False):
+        asset=""
+        if generated and cues:
+            from studio_preferences import profile_home
+            from editor_speech import speech_files
+            from subtitle_tracks import write_cues
+            from uuid import uuid4
+            path=profile_home()/"EditorSubtitles"/("phu-de-"+uuid4().hex+".srt")
+            path.parent.mkdir(parents=True,exist_ok=True)
+            write_cues(path,cues)
+            speech_files([path],self.project.name)
+            asset=str(path)
         if checkpoint:
             self.snapshot()
         track = self.project.add_track()
@@ -951,6 +962,7 @@ class Editor(QWidget, TimelineActions):
                 new_tracks.append(lane)
             clip = self.project.add_text(text, "Segoe UI", "#ffffff", length, lane, start)
             clip.style = "plain"
+            clip.editor_subtitle_path=asset
             clip.subtitle_continues = index in getattr(cues, "continuations", ())
         self.track_id = track.id
         self.changed()
@@ -992,7 +1004,7 @@ class Editor(QWidget, TimelineActions):
         try:
             cues = job.result()
             if self.subtitle_into_timeline:
-                self.add_subtitle_cues(cues, "Phụ đề tự động")
+                self.add_subtitle_cues(cues, "Phụ đề tự động",generated=True)
             self.status.setText(f"Đã tạo {len(cues)} đoạn phụ đề.")
         except RUN_ERRORS as error:
             self.status.setText(str(error))
@@ -3277,7 +3289,7 @@ class Editor(QWidget, TimelineActions):
                 srt = rows[0][1].parent/"Review-phim.srt"
                 if srt.exists():
                     voice = self.clip()
-                    self.add_subtitle_cues(parse_srt(srt),"Phụ đề review",checkpoint=False)
+                    self.add_subtitle_cues(parse_srt(srt),"Phụ đề review",checkpoint=False,generated=True)
                     voice.voiceover_source_track_id = self.track_id
                     self.select_clip(voice.id)
                 self.seek(rows[0][0])
@@ -3292,7 +3304,7 @@ class Editor(QWidget, TimelineActions):
         voice = self.clip()
         for cues, label in ((result.originals, "Phụ đề gốc"), (result.translations, "Phụ đề lồng tiếng")):
             if cues:
-                self.add_subtitle_cues(cues, label, checkpoint=False)
+                self.add_subtitle_cues(cues, label, checkpoint=False,generated=True)
         videos = [clip for clip in self.project.clips if clip.kind == "video"]
         locked = any(self.project.find_track(clip.track).locked for clip in videos)
         if result.cover and videos and not locked:

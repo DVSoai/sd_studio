@@ -466,6 +466,7 @@ class Desktop(Workspace):
             self.write(command)
 
     def navigate(self, name):
+        if name!="Auto" and getattr(getattr(self,"automation",None),"active",None):return
         self.view.update(editor=self.edit_session.proc is not None,
                          projectPath=str(self.edit_session.path) if self.edit_session.path else None)
         self.view["page"] = name
@@ -541,6 +542,10 @@ class Desktop(Workspace):
         self.close()
 
     def closeEvent(self, event):
+        from studio_storage import StorageDialog
+        if any(d.task for d in self.findChildren(StorageDialog)):
+            event.ignore()
+            return
         if hasattr(self,"fast_edit") and not self.fast_edit.leave():
             event.ignore()
             return

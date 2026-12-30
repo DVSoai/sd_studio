@@ -38,9 +38,6 @@ partial class StudioClone {
         updates.Click += delegate { UpdateCheck.Show(this); };
         nav.Controls.Add(updates);
         nav.Controls.Add(help);
-        var cleanup = Style(new WorkspaceButton { Text = "Dọn rác", BadgeAsset="storage-cleanup" });
-        cleanup.Click += delegate { CleanupPage.Show(this); };
-        nav.Controls.Add(cleanup);
         var account=Style(new WorkspaceButton{Text="Account",Glyph="\uE77B",BadgeColor=Color.FromArgb(105,83,153)});
         account.Click+=delegate {
             using(var dialog=StudioDialog("Account",475,230)) {
@@ -56,7 +53,7 @@ partial class StudioClone {
             }
         };
         nav.Controls.Add(account);
-        foreach(var command in new[]{updates,help,cleanup,account}) {
+        foreach(var command in new[]{updates,help,account}) {
             command.AutoSize=false;command.Size=new Size(169,36);command.TextAlign=ContentAlignment.MiddleLeft;
         }
     }

@@ -83,6 +83,19 @@ class Theme(QObject):
         self.changing=False
         self.fonts=set()
         self.cfg=BASE.copy()
+        if not self.file.exists() and (root/"palette-name.txt").is_file():
+            def legacy(key):
+                try:return (root/("palette-"+key+".txt")).read_text("utf-8-sig").strip()
+                except OSError:return ""
+            name=legacy("name")
+            bg,accent=legacy("background"),legacy("accent")
+            if name in SWATCHES:self.cfg["name"]=name
+            if valid(bg,True) and valid(accent,False):
+                self.cfg.update(bg=bg,accent=accent)
+                if [bg.lower(),accent.lower()]!=[colors(self.cfg)[i].lower() for i in (0,9)]:
+                    self.cfg["name"]=CUSTOM
+            self.cfg["font"]=legacy("font")
+            self.apply(self.cfg)
         self.stamp=-1
         self.reload()
         app.installEventFilter(self)

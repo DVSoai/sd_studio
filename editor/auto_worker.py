@@ -41,15 +41,15 @@ def caption(media,folder,options):
     os.environ["RINACHI_WHISPER_MODELS"]=str(preference("models-directory") or AI/"models")
     args=[runtime,"-I","-B","-X","utf8",worker,"--stt",packages,media,target,
           "" if lang=="auto" else lang]
-    if not options.get("fast"):
+    if not options.get("fast") and not options.get("monitor"):
         command(*args)
     else:
         import re,tempfile
         from timeline_project import probe
-        total=max(1,probe(media)[1])
+        total=max(1,probe(Path(media))[1])
         event(message=f"Recognizing clip 1/1: {Path(media).name}")
         event(message="Checking speech-recognition acceleration...")
-        with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1",SD_SKIP_LYRICS="1" if options.get("skip_lyrics") else "0"),
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(list(map(str,args)),stdin=subprocess.DEVNULL,env=dict(os.environ,SD_FAST_STT_RESUME="1",SD_SKIP_LYRICS="1" if options.get("skip_lyrics") else "0") if options.get("fast") else None,
                 stdout=subprocess.PIPE,stderr=errors,encoding="utf8",errors="replace",
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as worker:
             last=0
@@ -69,7 +69,9 @@ def caption(media,folder,options):
                 h,m,sec,ms=map(int,match.groups())
                 progress=min(16.9,round(17*((h*3600+m*60+sec)*1000+ms)/total,2))
                 if progress>last:
-                    event(percent=progress)
+                    if options.get("monitor"):
+                        event(phase="recognize",percent=min(99,round(progress*100/17)),message=detail[:220])
+                    else:event(percent=progress)
                     last=progress
             if worker.wait():
                 errors.seek(0)
@@ -191,6 +193,8 @@ def speech(item,o,folder):
     with wave.open(str(target),"wb") as wav:
         wav.setparams((1,2,24000,0,"NONE",""))
         for index,((start,end,words),role) in enumerate(roles):
+            if o.get("monitor"):
+                event(phase="synthesize",percent=round(100*index/len(roles)),message=f"Tạo giọng {index+1}/{len(roles)}")
             opts.voice=o.get(role) or voice.removeprefix("google:")
             if o.get("fast") and index%5==0:event(message=f"Đang tạo giọng {index+1}/{len(cues)}",percent=29+int(index/len(cues)*10))
             part=None
@@ -242,7 +246,7 @@ def project(item,folder,dub=None,options=None,*,include_audio_tail=False):
     for port in ("v","a"):
         if item.get(port):
             clip=p.import_clip(Path(item[port]),p.add_track(),0,include_audio_tail=include_audio_tail and port=='v')
-            if port=="v" and dub is not None:clip.base["volume"]=max(0,min(100,dub))/100
+            if port=="v" and clip.has_audio and dub is not None:clip.base["volume"]=max(0,min(100,dub))/100
     if item.get("s"):
         track=p.add_track()
         for start,end,text in parse_srt(Path(item["s"])):
@@ -295,8 +299,16 @@ def download(url,path,o,duration=0):
 
 def execute(n,item,d,job):
     k=n["kind"]
-    o=n["options"]
+    o=dict(n["options"])
     value=n["value"]
+    if k in ("stt","dub","tts","review-ai"):
+        o["monitor"]=True
+    if k=="episodes" and "_episode" in item:
+        episode=item.pop("_episode")
+        metadata=d/(str(episode["number"]).zfill(5)+".episode.json")
+        metadata.write_text(json.dumps(episode,ensure_ascii=False),"utf8")
+        item["e"]=str(metadata)
+        return item
     if k=="condition":
         media=item.get("v") or item.get("a")
         if value in ("","srt","has_subtitles"):
@@ -317,17 +329,23 @@ def execute(n,item,d,job):
         if k in ("video","library","episodes") and src.lower().endswith(".rnv"):
             from timeline_project import TimelineProject
             from timeline_render import export_timeline,ExportOptions
-            project=TimelineProject(Path(src).stem)
-            project.import_clip(Path(src),project.add_track(),0)
+            joined=TimelineProject(Path(src).stem)
+            joined.import_clip(Path(src),joined.add_track(),0)
             target=d/"joined.mp4"
-            export_timeline(project,target,ExportOptions(prefer_gpu=True))
+            export_timeline(joined,target,ExportOptions(prefer_gpu=True))
             src=str(target)
         if k=="srt" and src.lower().endswith(".txt"):item["t"]=Path(src).read_text("utf-8-sig")
         else:item[FILES[k][0]]=src
     elif k=="text":item["t"]=value
     elif k.startswith("download-"):
-        path=d/"video.mp4"
-        download(item.pop("_src"),path,o,item.pop("_duration",0))
+        from auto_library import change,state
+        from auto_sources import site
+        url=item.pop("_src")
+        episode=item.pop("_number",None)
+        if episode:o["quality"]=item.pop("_quality","best")
+        path=d/(f"Tập {episode}.mp4" if episode else "video.mp4")
+        download(url,path,o,item.pop("_duration",0))
+        change(state(),path=path,kind="download",source=site(url))
         item["v"]=str(path)
     elif k=="convert":
         path=d/(Path(item["v"]).stem+".mp4")
@@ -342,7 +360,10 @@ def execute(n,item,d,job):
                 ff(*args,"-vf",f"subtitles='{escaped}'","-c:v","libx264","-crf",str(o.get("crf",20)),"-c:a","aac",path)
         else:ff(*args,"-c:v","libx264","-preset","veryfast","-crf",str(o.get("crf",20)),"-c:a","aac",path)
         item["v"]=str(path)
-    elif k=="stt":item["s"]=caption(item.get("a") or item["v"],d,o)
+    elif k=="stt":
+        event(phase="recognize",percent=0,message="Đang chuẩn bị nhận diện lời thoại")
+        item["s"]=caption(item.get("a") or item["v"],d,o)
+        event(phase="recognize",percent=100,message="Đã lưu phụ đề nguồn")
     elif k.startswith("translate"):
         translate(item,o,d,k=="translate-local")
     elif k=="tts":speech(item,o,d)
@@ -350,8 +371,17 @@ def execute(n,item,d,job):
         if k=="edit":project(item,d,o.get("original_volume",30),o or None)
         elif not item.get("p"):project(item,d)
     elif k in ("dub","review-ai"):
-        if not item.get("s"):item["s"]=caption(item["v"],d,{**o,"reuse":True})
-        if k=="review-ai":review(item,o,d)
+        if not item.get("s"):
+            event(phase="recognize",percent=0,message="Nhận diện lời thoại")
+            item["s"]=caption(item["v"],d,{**o,"reuse":True})
+            event(phase="recognize",percent=100,message="Đã nhận diện lời thoại")
+        if k=="review-ai":
+            event(phase="translate",percent=0,message="Viết lời dẫn")
+            o["on_voice"]=lambda:event(phase="synthesize",percent=0,message="Tạo giọng Review")
+            o["part_done"]=lambda phase,i,total:event(phase="translate" if phase=="write" else "synthesize",
+                percent=round(i*100/total),message=f"Đã xử lý phần {i}/{total}")
+            review(item,o,d)
+            event(phase="timeline",percent=100,message="Đã dựng dự án Review")
         else:
             engine=preference("voiceover-engine")
             o=dict(o)
@@ -361,13 +391,19 @@ def execute(n,item,d,job):
                 o["voice"]=o.get("voice") or preference("voiceover-"+key)
             if o.get("translate",True):
                 o.setdefault("Target",preference("voiceover-target-language") or "vi")
+                event(phase="translate",percent=0,message="Dịch lời thoại")
                 translate(item,o,d,o.get("local",False),dubbing=True)
+                event(phase="translate",percent=100,message="Đã dịch lời thoại")
             o.setdefault("skip_lyrics",preference("voiceover-translate-lyrics")!="1")
             speech(item,o,d)
+            event(phase="mix",percent=100,message="Đã ghép âm lồng")
+            event(phase="timeline",percent=0,message="Đang tạo dự án")
             project(item,d,o.get("original_volume",30))
     elif k=="render":
         path=d/"render.mp4"
+        from auto_library import change,state
         command(sys.executable,ROOT/"editor/workflow_project.py","--render",item["p"],path)
+        change(state(),path=path,kind="render")
         item["v"]=str(path)
     elif k=="save":
         from subtitle_tracks import parse_srt
@@ -386,12 +422,13 @@ def execute(n,item,d,job):
             path.write_text(item["t"],encoding="utf8")
             item["txt"]=str(path)
     elif k=="library-save":
-        lib=preference("media-library")
-        if not lib:raise ValueError("Chọn thư mục Kho trước khi lưu.")
-        path=Path(lib)/("Auto-"+uid()[:10]+Path(item["v"]).suffix)
-        shutil.copy2(item["v"],path)
-        item["v"]=item["stored"]=str(path)
-    elif k=="library-last":item["v"]=item["stored"]
+        from auto_library import store
+        item["v"]=item["stored"]=store(item["v"],o.get("folder"),d.parent,n["id"])
+    elif k=="library-last":
+        from auto_library import verified
+        if item.get("stored")!=item.get("v"):
+            raise ValueError("Khối này chỉ nhận video vừa lưu từ Kho.")
+        item["v"]=verified(item["stored"])
     elif k in PUBLISH:
         if o.get("Live"):
             if job.get("approved")!=n["id"]:raise ValueError("Cần xác nhận trước khi đăng.")
@@ -408,6 +445,14 @@ def expand(n,rows):
     k=n["kind"]
     if k not in FILES and not k.startswith("download-"):return rows
     paths=[s.strip() for s in n["value"].splitlines() if s.strip()]
+    if k=="episodes" and (n["options"].get("series") or not paths or paths[0].startswith("https://") or not Path(paths[0]).is_file()):
+        from auto_sources import scan
+        o=n["options"]
+        first,last=int(o.get("first",1)),int(o.get("last",10))
+        found=scan(n["value"].strip(),o.get("source","Hongguo"))
+        batch=[dict(e,quality=o.get("quality","best")) for e in found if first<=e["number"]<=last]
+        if not batch:raise ValueError("Nguồn chưa trả tập trong khoảng đã chọn.")
+        return [dict(r,_episode=e) if r is not None else None for r in rows for e in batch]
     if k=="library":
         paths=list(dict.fromkeys(Path(p) for p in paths))
         paths=list(map(str,paths))
@@ -418,6 +463,15 @@ def expand(n,rows):
         from picker_catalog import auto_paths
         paths=auto_paths(scan_library(state_folder(),0),n["options"])
         if not paths:raise ValueError("Kho video chưa có tệp phù hợp với loại, bộ hoặc từ khóa đã chọn.")
+    if k=="download-episodes" and any(r and r.get("e") for r in rows):
+        picked=[]
+        for row in rows:
+            if not row:
+                picked.append(None)
+                continue
+            e=json.loads(Path(row["e"]).read_text("utf8"))
+            picked.append(dict(row,_src=e["url"],_number=e["number"],_duration=e["duration"],_quality=e["quality"]))
+        return picked
     if k=="download-episodes":
         from auto_sources import scan,select
         opts=n["options"]
@@ -430,6 +484,8 @@ def expand(n,rows):
     if k=="folder":
         paths=[str(p) for f in paths for p in sorted(Path(f).iterdir()) if p.suffix.lower() in (".mov",".mp4",".webm",".avi",".mkv",".m4v") and p.is_file()]
     if not paths:raise ValueError("Không có tệp phù hợp.")
+    paths=list(dict.fromkeys(paths))
+    if len(paths)>10000:raise ValueError("Chọn tối đa 10.000 tệp.")
     return [dict(r,_src=path) if r is not None else None for r in rows for path in paths]
 
 def join(n,results):
@@ -437,6 +493,29 @@ def join(n,results):
     if not parents:return [{}]
     sets=[results[p] for p in parents]
     if any(not r for r in sets):return []
+    # Pair independent video and subtitle lists by title, never by file dialog order.
+    if len(parents)>1 and "s" in n["inputs"] and "v" in n["inputs"] and n["inputs"]["s"]!=n["inputs"]["v"]:
+        import re
+        def alias(p):
+            return re.sub(r"[\s_-]+","",Path(p).stem.casefold())
+        sid=n["inputs"]["s"]
+        videos=results[n["inputs"]["v"]]
+        subs=results[sid]
+        if len(videos)>1 or len(subs)>1:
+            lookup={}
+            for row in subs:
+                if row and row.get("s"):
+                    lookup.setdefault(alias(row["s"]),[]).append(row)
+            selected=[]
+            for video in videos:
+                if video is None:
+                    selected.append(None)
+                    continue
+                match=lookup.get(alias(video["v"]),[])
+                if len(match)!=1:
+                    raise ValueError(("Nhiều phụ đề trùng tên với " if match else "Chưa có phụ đề trùng tên với ")+Path(video["v"]).name)
+                selected.append(match[0])
+            sets[parents.index(sid)]=selected
     size=max(map(len,sets))
     if any(len(r) not in (1,size) for r in sets):raise ValueError("Số tệp giữa các nhánh không khớp.")
     rows=[]
@@ -457,7 +536,7 @@ def join(n,results):
 
 def fingerprint(n,row):
     stamps={}
-    for k in ("v","a","s","p","_src"):
+    for k in ("v","a","s","p","e","_src"):
         if row.get(k) and not row[k].startswith("https://"):
             stat=Path(row[k]).stat()
             stamps[k]=(stat.st_size,stat.st_mtime_ns)
@@ -469,7 +548,7 @@ def fingerprint(n,row):
 
 def output_stamps(result):
     stamps={}
-    for key in ("v","a","p","s","txt"):
+    for key in ("v","a","p","s","txt","e"):
         if result.get(key):
             info=Path(result[key]).stat()
             stamps[key]=[info.st_size,info.st_mtime_ns]
@@ -534,7 +613,7 @@ def _run_steps(job,step,prior):
                 continue
             while (folder/".paused").exists():time.sleep(.2)
             key=f'{n["id"]}:{i}'
-            label=Path(row.get("_src") or row.get("v") or row.get("s") or "—").name
+            label=Path(row.get("_src") or row.get("v") or row.get("s") or row.get("a") or row.get("p") or "—").name
             info=dict(key=key,step=NAMES[k],file=label)
             digest=fingerprint(n,row)
             hit=saved.get(digest)
@@ -548,6 +627,10 @@ def _run_steps(job,step,prior):
                     valid=True
                 elif prior.get(key) in ("running","done","cached","failed"):
                     raise ValueError("Chưa xác định kết quả lần đăng trước. Kiểm tra trên kênh trước khi tạo lượt đăng mới.")
+            if valid and k in ("library-save","library-last"):
+                from auto_library import verified
+                try:verified(hit["v"])
+                except (ValueError,OSError,KeyError):valid=False
             if valid and (job["skip"] or k in PUBLISH):
                 step(key,"cached")
                 dest.append(hit)
@@ -555,7 +638,7 @@ def _run_steps(job,step,prior):
                 continue
             for attempt in range(1 if k in PUBLISH else 1+job["retry"]):
                 step(key,"running")
-                event(**info,status="Đang chạy" if not attempt else "Thử lại")
+                event(**info,status="Đang chạy" if not attempt else "Thử lại",kind=k,index=i+1,total=len(rows))
                 try:
                     d=folder/(f"{len(results):02}-{k}-{i+1}-"+uid()[:5])
                     d.mkdir()

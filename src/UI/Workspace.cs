@@ -47,7 +47,6 @@ partial class StudioClone {
 
         AddSystemControls(tools,system);
         commands["Thiết lập chung"]=()=>ShowSettingsStudio();
-        AddPreferences(title,tools);
         foreach(var group in new[]{title,tools,system})
             foreach(Control control in group.Controls) {
                 var button=control as Button;

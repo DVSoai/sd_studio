@@ -1,13 +1,13 @@
 """Inventory first. Only explicitly selected, unchanged local files can be removed."""
 from dataclasses import dataclass
 from pathlib import Path
-import os
+import time
 import re
 from threading import Event
 
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSignalBlocker
+from PySide6.QtCore import Qt, QThread, Signal, QSignalBlocker
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTableWidget,
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QTableWidget,
     QTableWidgetItem, QHeaderView, QFrame, QProgressBar, QMessageBox, QAbstractItemView)
 
 from studio_theme import SKIN, button, label
@@ -61,6 +61,7 @@ def display(size):
 
 def groups(root):
     return [
+        ("Tệp tải dở quá 24 giờ",root/"Cache",r"[a-f0-9]{32}\.partial"),
         ("Video xem trước",root.parent/"Preview",r"[a-f0-9]{32}\.mp4"),
         ("Âm thanh xem trước",root/"Cache/native-audio",r"[a-f0-9]{64}\.mkv"),
         ("Nghe thử hiệu ứng",root.parent/"Preview/audio-live-preview",r"live-\d+\.mp3"),
@@ -80,6 +81,7 @@ def inventory(root,stop,progress):
             if stop.is_set():
                 raise InterruptedError()
             if path not in seen and (entry:=snapshot(path)):
+                if path.suffix.lower()==".partial" and time.time_ns()-entry.stamp<86400*10**9:continue
                 files.append(entry)
                 seen.add(path)
         if files or kind!="video":
@@ -135,6 +137,7 @@ def remove_selected(root,rows,blocked,stop,progress):
                             and p.parent==g.folder and re.fullmatch(g.pattern,p.name,re.I|re.ASCII))
                            or (g.kind=="video" and p in allowed)
                            or (g.kind=="speech" and p in known))
+                    if p.suffix.lower()==".partial" and time.time_ns()-entry.stamp<86400*10**9:valid=False
                     try:
                         if not valid or p in active or snapshot(p)!=entry:
                             skipped.append(p)
@@ -201,8 +204,11 @@ QDialog#system QProgressBar::chunk {border-radius:6px;background:qlineargradient
         title=label("Dọn rác","name")
         title.setFixedHeight(30)
         outer.addWidget(title)
-        stats=QHBoxLayout()
-        outer.addLayout(stats)
+        self.stats=QGridLayout()
+        self.stats.setSpacing(10)
+        self.columns=0
+        self.tiles=[]
+        outer.addLayout(self.stats)
         self.metrics=[]
         for t,color in zip(("Cache có thể tạo lại","Video trong kho","Dữ liệu dự án gần đây","Dung lượng đã chọn"),
                            ("#56ddd5","#9bc5ff","#f4c983","#eb8edf")):
@@ -211,14 +217,16 @@ QDialog#system QProgressBar::chunk {border-radius:6px;background:qlineargradient
             box.setFixedHeight(48)
             row=QHBoxLayout(box)
             row.setContentsMargins(12,1,12,1)
-            row.addWidget(label(t),1)
+            row.setSpacing(5)
+            caption=label(t)
+            row.addWidget(caption,1)
             value=label("0 B","name")
             value.setStyleSheet("QDialog#system QLabel#name {font-size:20px;color:"+color+"}")
             self.metrics.append(value)
-            value.setMinimumWidth(98)
             value.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
             row.addWidget(value)
-            stats.addWidget(box,1)
+            self.tiles.append((box,caption,value))
+        self.layout_metrics()
         tools=QHBoxLayout()
         outer.addLayout(tools)
         self.check=button("Chọn cache","check",lambda:self.select(True),121)
@@ -261,6 +269,30 @@ QDialog#system QProgressBar::chunk {border-radius:6px;background:qlineargradient
         footer.addWidget(self.stop)
         footer.addWidget(self.clean)
         self.scan()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.layout_metrics()
+
+    def layout_metrics(self):
+        # A fixed reservation fails with a new font, scaling or a larger unit.
+        if len(getattr(self,"tiles",()))!=4:return
+        required=0
+        for tile,caption,value in self.tiles:
+            for field in (caption,value):
+                field.ensurePolished()
+                fm=field.fontMetrics()
+                field.setMinimumWidth(max(fm.horizontalAdvance(field.text()),fm.boundingRect(field.text()).width())+3)
+            required=max(required,caption.minimumWidth()+value.minimumWidth()+32)
+            tile.setMinimumWidth(0)
+        cols=4 if self.width()-44 >= required*4+30 else 2
+        if cols==self.columns:return
+        self.columns=cols
+        for tile,_,_ in self.tiles:self.stats.removeWidget(tile)
+        for i in range(4):
+            self.stats.setColumnStretch(i,int(i<cols))
+        for i,(tile,_,_) in enumerate(self.tiles):
+            self.stats.addWidget(tile,i//cols,i%cols)
 
     def scan(self):
         if self.task:
@@ -349,6 +381,7 @@ QDialog#system QProgressBar::chunk {border-radius:6px;background:qlineargradient
     def update_selection(self):
         selected=self.selection()
         self.metrics[-1].setText(display(sum(g.size for g in selected)))
+        self.layout_metrics()
         self.clear.setEnabled(bool(selected))
         self.clean.setEnabled(bool(selected) and not self.task)
         size=display(sum(g.size for g in self.rows.values() if g.kind!="project"))

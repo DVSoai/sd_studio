@@ -114,7 +114,9 @@ class Canvas(QGraphicsView):
             wire.setPath(curve(a.pos()+a.port(1,key),b.pos()+b.port(0,port)))
 
     def fit(self):
-        self.fitInView(self.scene().itemsBoundingRect().adjusted(-150,-100,150,100),Qt.KeepAspectRatio)
+        rect=self.scene().itemsBoundingRect().adjusted(-150,-100,150,100)
+        self.fitInView(rect,Qt.KeepAspectRatio)
+        self.centerOn(rect.center())
         self.zoom(1)
 
     def zoom(self,f):
