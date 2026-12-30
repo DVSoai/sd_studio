@@ -22,7 +22,7 @@ def providers(local):
         ["shared-ai","Theo thứ tự nguồn Cấu hình AI"]]
 
 
-def routes(root, profile, local, selected, source):
+def routes(root, profile, local, selected, source, *, detect=False):
     choices = dict(providers(local))
     if selected not in choices:
         raise ValueError("Chọn lại nguồn dịch.")
@@ -30,10 +30,10 @@ def routes(root, profile, local, selected, source):
     for key in order(profile,local) if selected=="shared-ai" else [selected]:
         route = dict(id=key,Name=choices[key])
         if key=="m2m100":
-            if not source:
+            if not source and not detect:
                 continue
             models = profile.models()
-            override = os.getenv("RINACHI_M2M100_DIR")
+            override = os.getenv("SD_M2M100_DIR")
             cache = Path(os.getenv("HF_HUB_CACHE") or Path(os.getenv("HF_HOME") or Path.home()/".cache/huggingface")/"hub")
             snapshots = cache/"models--facebook--m2m100_418M/snapshots"
             paths = [Path(override)] if override else [models,models/"m2m100_418M",models/"m2m100",*snapshots.glob("*")]
@@ -41,7 +41,7 @@ def routes(root, profile, local, selected, source):
                 any((d/f).is_file() for f in ("model.bin","pytorch_model.bin","model.safetensors","model.safetensors.index.json","pytorch_model.bin.index.json"))),None)
             if not directory:
                 continue
-            python = os.getenv("RINACHI_M2M100_PYTHON")
+            python = os.getenv("SD_M2M100_PYTHON")
             if not python and not (directory/"shared_vocabulary.json").is_file():
                 from worker_runtime import worker_python
                 python = worker_python(root,"local-tts312")
@@ -98,13 +98,53 @@ def transcript(audio, req, target, emit, queued):
     with TemporaryDirectory(dir=target.parent,prefix=".sd-stt-") as tmp:
         raw = Path(tmp)/"source.srt"
         audio.skip_lyrics=req.get("skip_lyrics",False)
-        audio.recognize(req["source"],raw,lang,req["model"],stream=notify)
-        rows = read_srt(raw.read_text(encoding="utf-8-sig"))
+        checkpoint=None
+        rows=[]
+        if req.get("routes") and Path(req["source"]).suffix.lower()!=".rnv":
+            import hashlib
+            media=Path(req["source"]).resolve()
+            stat=media.stat()
+            key=json.dumps([1,str(media),stat.st_size,stat.st_mtime_ns,lang,req["model"],audio.skip_lyrics,str(target)])
+            checkpoint=audio.profile.root/".recovery"/"stt"/(hashlib.sha256(key.encode()).hexdigest()+".json")
+            try:
+                if checkpoint.stat().st_size<16*1024**2:
+                    cached=json.loads(checkpoint.read_text("utf8"))
+                    rows=read_srt(cached["srt"])
+                    detected=cached["language"]
+                    if not isinstance(detected,str):raise ValueError()
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                rows=[]
+                detected=lang
+        if rows:
+            audio.report("Đang tiếp tục dịch từ bản nhận dạng đã lưu…")
+        else:
+            audio.recognize(req["source"],raw,lang,req["model"],stream=notify)
+            text=raw.read_text(encoding="utf-8-sig")
+            rows=read_srt(text)
+            if checkpoint and rows:
+                try:
+                    checkpoint.parent.mkdir(exist_ok=True,parents=True)
+                    atomic(checkpoint,json.dumps(dict(srt=text,language=detected),ensure_ascii=False).encode())
+                except OSError:
+                    audio.report("Không lưu được tiến độ nhận dạng.")
         if not rows:raise ValueError("Không nhận dạng được lời thoại.")
         plain = [f"[{stamp(c.start)} – {stamp(c.end)}] "+c.text.replace("\n"," ") for c in rows]
-        if req.get("routes") and dest!=lang:
-            payload = dict(routes=req["routes"],rows=[c.text for c in rows],target=dest,name=LANG[dest])
-            response = json.loads(audio.run([audio.root/"bin/Release/SD Studio.exe","--translate-batch"],json.dumps(payload)))
+        normalized=(detected or lang).lower().split("-")[0]
+        if req.get("routes") and dest!=normalized:
+            audio.report(f"Đang dịch {len(rows)} đoạn…")
+            selected=[dict(r,source=normalized) if r["id"]=="m2m100" else r for r in req["routes"]]
+            if not normalized and any(r["id"]=="m2m100" for r in selected):
+                raise ValueError("Whisper chưa xác định được ngôn ngữ. Hãy chọn ngôn ngữ gốc rồi thử lại.")
+            payload = dict(routes=selected,rows=[c.text for c in rows],target=dest,name=LANG[dest],
+                           source=normalized,delivery="stt",dialogueSettings=req.get("dialogueSettings"),
+                           scope=[str(req["source"]),req["model"],[(c.start,c.end) for c in rows]])
+            payload["streamProgress"]=True
+            result=[]
+            def receive(line):
+                if line.startswith("progress "):audio.report(line[9:])
+                else:result.append(line)
+            audio.run([audio.root/"bin/Release/SD Studio.exe","--translate-batch"],json.dumps(payload),stream=receive)
+            response=json.loads("".join(result))
             for msg in response["messages"]:
                 audio.report(msg)
             rows = [Cue(c.start,c.end,s) for c,s in zip(rows,response["lines"],strict=True)]
@@ -114,6 +154,9 @@ def transcript(audio, req, target, emit, queued):
         output.write_text(caption_text(rows) if target.suffix==".srt" else plain,encoding="utf-8-sig",newline="\r\n")
         audio.check()
         output.rename(target)
+        if checkpoint:
+            try:checkpoint.unlink(missing_ok=True)
+            except OSError:audio.report("Chưa dọn được bản nhận dạng tạm.")
     emit(saved=True,queuedResult=queued,text=plain,message=f"Đã lưu {len(rows)} đoạn · {detected}{confidence} · {target}")
 
 
@@ -263,9 +306,20 @@ class SpeechJobs:
                     q.emit(finished=False,message=str(exc))
         Thread(target=work,daemon=True).start()
 
+    def configured_caption_voice(self):
+        data = self.data
+        engine = data["engine"]
+        if engine in ("local","windows"):
+            engine = data["model"]
+        elif engine not in ("edge","google"):
+            engine = data["capcut"]
+        return engine, data["selected"].get(engine,"")
+
     def caption_voices(self,q):
         data = self.data
-        q.emit(capcut=data["catalog"][data["capcut"]],google=data["catalog"]["google"],clone=data["model"]=="profile")
+        key, ident = self.configured_caption_voice()
+        q.emit(capcut=data["catalog"][data["capcut"]],google=data["catalog"]["google"],
+               configured=dict(data["catalog"].get(key,())).get(ident,""),clone=key=="profile")
 
     def command(self, command):
         channel, payload = command.split(" ",1)
@@ -323,7 +377,11 @@ class SpeechJobs:
             if not folder or not Path(folder).is_dir():
                 folder = str(self.profile.ini.parent/"SpeechToText/Output")
             data.update(languages=list(LANG.items()),model=read("stt-model") or "small",language=read("stt-language"),
-                        folder=folder,mode=read("subtitle-ai-mode") or "online",online=providers(False),local=providers(True))
+                        folder=folder,mode=read("subtitle-ai-mode") or "online")
+            for local,key in ((True,"local"),(False,"online")):
+                names=dict(providers(local))
+                ranked=list(dict.fromkeys([*order(self.profile,local),*names]))
+                data[key]=[[k,names[k]] for k in ranked if k in names]
         q.emit(**data)
         q.publish()
 
@@ -353,10 +411,12 @@ class SpeechJobs:
         if r["target"] and r["target"]!=r["language"]:
             local = r["mode"]=="local"
             try:
-                r["routes"] = routes(self.root,self.profile,local,r["provider"],r["language"])
+                r["routes"] = routes(self.root,self.profile,local,r["provider"],r["language"],detect=True)
             except ValueError as exc:
                 q.emit(missing=local and bool(r["language"]),error=str(exc),finished=True)
                 return
+            from dialogue_translation import settings
+            r["dialogueSettings"]=settings(self.profile)
             r["skip_lyrics"]=self.profile.read("voiceover-translate-lyrics")!="1"
             desc += " → "+r["target"]+" · "+dict(providers(local))[r["provider"]]
         else:
@@ -469,17 +529,20 @@ class SpeechJobs:
             return
         engine,voice = r["engine"],r["voice"]
         if engine=="configured":
-            engine = self.data["engine"]
-            if engine in ("local","windows"):
-                engine = self.data["model"]
-            elif engine not in ("edge","google"):
-                engine = self.data["capcut"]
-            voice = self.data["selected"].get(engine,"")
+            engine,voice = self.configured_caption_voice()
         job = self.voice(engine,voice)
-        cues = [c for c in voice_rows(Path(r["path"]).read_text(encoding="utf-8-sig")) if any(ch.isalnum() for ch in c.text)]
+        from html import unescape
+        rows = read_srt(Path(r["path"]).read_text(encoding="utf-8-sig"))
+        cues = []
+        for row in rows:
+            text = unescape(re.sub(r"</?(?:b|i|u|font)\b[^>]*>", "", row.text, flags=re.I)).strip()
+            if any(ch.isalnum() for ch in text):
+                cues.append(Cue(row.start,row.end,text))
+        if not cues:
+            raise ValueError("Phụ đề chưa có lời để tạo giọng đọc.")
         if not 50<=r["speed"]<=200:
             raise ValueError("Tốc độ cần từ 50 đến 200%.")
-        job.update(cues=cues,tuning=[r["speed"],100,0,0,0,0,0])
+        job.update(cues=cues,caption_end=max(c.end for c in rows),tuning=[r["speed"],100,0,0,0,0,0])
         q.add(r,output.name,output,"",lambda a:a.export(job,output))
 
 
@@ -511,7 +574,8 @@ def speech_cli(release,args):
             raise ValueError("Nội dung phụ đề không hợp lệ.")
         if lang!=dest and lines:
             local = (job.get("Mode") or profile.read("subtitle-ai-mode"))=="local"
-            spec = dict(routes=routes(root,profile,local,"shared-ai",lang),target=dest,name=LANG[dest],rows=lines)
+            spec = dict(routes=routes(root,profile,local,"shared-ai",lang),target=dest,name=LANG[dest],rows=lines,
+                        source=lang,delivery="subtitle")
             lines = translate(profile,spec,release)["lines"]
         atomic(target,json.dumps(lines,ensure_ascii=False).encode())
         return

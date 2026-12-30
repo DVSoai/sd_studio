@@ -4,7 +4,9 @@ import ctypes as ct
 import json
 import os
 from urllib.error import HTTPError
-from urllib.parse import quote
+import re
+from urllib.parse import urlencode
+from ai_catalog import fetch
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from profile_store import chat_model, validate_url
@@ -12,14 +14,14 @@ from profile_store import chat_model, validate_url
 PROVIDERS = {
     "gemini-web":("Gemini Web","","https://gemini.google.com/app"),
     "chatgpt-web":("ChatGPT Web","","https://chatgpt.com/"),
-    "gemini":("Gemini API","GEMINI_API_KEY","https://generativelanguage.googleapis.com/v1beta/models/"),
-    "deepseek":("DeepSeek API","DEEPSEEK_API_KEY","https://api.deepseek.com/v1"),
-    "openai":("OpenAI","OPENAI_API_KEY","https://api.openai.com/v1"),
+    "gemini":("Gemini API","GEMINI_API_KEY","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+    "deepseek":("DeepSeek API","DEEPSEEK_API_KEY","https://api.deepseek.com/chat/completions"),
+    "openai":("OpenAI","OPENAI_API_KEY","https://api.openai.com/v1/chat/completions"),
     "claude":("Anthropic · Claude","ANTHROPIC_API_KEY","https://api.anthropic.com/v1/messages"),
-    "groq":("Groq","GROQ_API_KEY","https://api.groq.com/openai/v1"),
-    "mistral":("Mistral AI","MISTRAL_API_KEY","https://api.mistral.ai/v1"),
-    "openrouter":("OpenRouter","OPENROUTER_API_KEY","https://openrouter.ai/api/v1"),
-    "compatible":("API tương thích OpenAI","RINACHI_AI_API_KEY",""),
+    "groq":("Groq","GROQ_API_KEY","https://api.groq.com/openai/v1/chat/completions"),
+    "mistral":("Mistral AI","MISTRAL_API_KEY","https://api.mistral.ai/v1/chat/completions"),
+    "openrouter":("OpenRouter","OPENROUTER_API_KEY","https://openrouter.ai/api/v1/chat/completions"),
+    "compatible":("API tương thích OpenAI","SD_STUDIO_AI_API_KEY",""),
     "lmstudio":("LM Studio","LM_STUDIO_API_KEY","http://127.0.0.1:1234/v1"),
     "ollama":("Ollama","OLLAMA_API_KEY","http://127.0.0.1:11434/v1"),
 }
@@ -31,25 +33,48 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(url,headers,body=None,timeout=20):
+XAI_URL="https://api.x.ai/v1/chat/completions"
+
+
+def http_failure(code,raw,retry):
+    text=raw.decode("utf8","replace").lower()
+    if code in (401,403):return "Khóa API không hợp lệ hoặc chưa đủ quyền."
+    if code in (408,502,503,504,529):return "Máy chủ AI đang bận. Vui lòng thử lại sau."
+    if code==402 or any(v in text for v in ("insufficient_quota","insufficient_balance","billing_hard_limit_reached","credit balance is too low","monthly_spend_limit_exceeded")):
+        return "Tài khoản API hết hạn mức hoặc số dư. Kiểm tra thanh toán."
+    if code==429:
+        if "perday" in text:return "Đã hết hạn mức API trong ngày."
+        delay=f" sau {int(retry)} giây" if retry and retry.isdecimal() and len(retry)<=6 else " sau"
+        return "Quá nhiều yêu cầu API. Thử lại"+delay+"."
+    if code==404:return "Không tìm thấy model hoặc đường dẫn API."
+    return f"Máy chủ trả HTTP {code}. Kiểm tra kết nối và cấu hình."
+
+
+def request(url,headers,body=None,timeout=20,*,params=None):
     validate_url(url)
+    if params:url+="?"+urlencode(params)
     data=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
     try:
         return build_opener(NoRedirect).open(Request(url,data,{"Content-Type":"application/json",**headers}),timeout=timeout)
     except HTTPError as exc:
-        signature=exc.code==400 and "x-api-key" in headers and b"signature" in exc.read(4096).lower()
-        exc.close()
-        if signature:raise ValueError("Anthropic signature")
-        raise ValueError(f"Máy chủ trả HTTP {exc.code}. Kiểm tra kết nối và cấu hình.") from None
+        with exc:raw=exc.read(16384)
+        if exc.code in (400,404,422) and body and body.get("tools") and any(
+                k in raw.lower() for k in (b"tool",b"function",b"does not support",b"unsupported",b"not supported")):
+            raise ValueError("API chưa hỗ trợ gọi công cụ.") from None
+        if exc.code==400 and "x-api-key" in headers and b"signature" in raw.lower():
+            raise ValueError("Anthropic signature") from None
+        raise ValueError(f"HTTP {exc.code} · "+http_failure(exc.code,raw,(exc.headers or {}).get("Retry-After"))) from None
     except OSError:
         raise ValueError("Không kết nối được máy chủ.") from None
 
 
-def decode(response):
-    data=response.read(LIMIT+1)
-    if len(data)>LIMIT:
+def decode(response,*,catalog=False):
+    size=16*LIMIT if catalog else LIMIT
+    data=response.read(size+1)
+    if len(data)>size:
         raise ValueError("Phản hồi vượt giới hạn.")
     obj=json.loads(data)
+    if catalog and isinstance(obj,list):return obj
     if not isinstance(obj,dict):
         raise ValueError("Phản hồi không hợp lệ.")
     return obj
@@ -97,97 +122,151 @@ class Provider:
         self.required=not (self.web or self.editable)
         self.url=(profile.read("assistant-"+key+"-url") if self.editable else "") or self.endpoint
         self.model=profile.read(self.model_key)
-        self.key=(unprotect(profile.read(self.secret)) or os.getenv(env,"")) if env else ""
-        self.ready=bool(not self.web and self.url and chat_model(key,self.model) and (not self.required or self.key.strip()))
+        if key=="compatible" and self.url.rstrip("/")==XAI_URL:env="XAI_API_KEY"
+        self.key=(unprotect(profile.read(self.secret)) or os.getenv(env,"")).strip() if env else ""
+        needs_key=self.required or self.url.rstrip("/")==XAI_URL
+        self.ready=bool(not self.web and self.url and chat_model(key,self.model) and (not needs_key or self.key))
 
     def metadata(self):
         return dict(id=self.id,name=self.name,local=self.local,web=self.web,editable=self.editable,
                     endpoint=self.endpoint+("/chat/completions" if self.local else ""),
                     model=self.model_key,secret=self.secret,hasKey=bool(self.key),required=self.required,ready=self.ready)
 
-    def call(self,prompt=None,instruction="",*,actions=None):
+    def catalog(self,cancelled=None):
+        headers={"Accept":"application/json"}
+        if self.id=="gemini":headers["x-goog-api-key"]=self.key
+        elif self.id=="claude":headers.update({"x-api-key":self.key,"anthropic-version":"2023-06-01"})
+        elif self.key:headers["Authorization"]="Bearer "+self.key
+        def page(url,params):
+            with request(url,headers,params=params) as response:
+                return decode(response,catalog=True)
+        return fetch(self.id,self.url,page,cancelled)
+
+    def call(self,prompt=None,instruction="",*,actions=None,translation=False):
+        if prompt is None:return list(self.catalog())
+        if getattr(self,"text_only",False):actions=None
         url=self.url.rstrip("/")
         headers={"Accept":"application/json"}
-        if self.id=="gemini":
-            headers["x-goog-api-key"]=self.key
-        elif self.id=="claude":
+        if self.id=="claude":
             headers.update({"x-api-key":self.key,"anthropic-version":"2023-06-01"})
-        elif self.key:
-            headers["Authorization"]="Bearer "+self.key
-        if prompt is None:
-            url=url.removesuffix("/chat/completions").removesuffix("/messages")
-            with request(url if url.endswith("/models") else url+"/models",headers) as response:
-                result=decode(response)
-            names=[]
-            for entry in result.get("models" if self.id=="gemini" else "data",[]):
-                if self.id=="gemini" and "generateContent" not in entry.get("supportedGenerationMethods",["generateContent"]):
-                    continue
-                name=(entry.get("id") or entry.get("name") or "").removeprefix("models/")
-                if chat_model(self.id,name) and name not in names:
-                    names.append(name)
-            return names
-        combined=instruction+"\n"+prompt if instruction else prompt
-        if self.id=="gemini":
-            url+="/"+quote(self.model.removeprefix("models/"),safe="")+":generateContent"
-            body=dict(contents=[dict(role="user",parts=[dict(text=combined)])],generationConfig={"responseMimeType":"application/json"})
-        elif self.id=="claude":
-            body=dict(model=self.model,max_tokens=1536,messages=[dict(role="user",content=combined)])
+            body=dict(model=self.model,max_tokens=8192 if translation else 4096,messages=[dict(role="user",content=prompt)])
+            if instruction:body["system"]=instruction
         else:
+            if self.key:headers["Authorization"]="Bearer "+self.key
             if not url.endswith("/chat/completions"):
                 url+="/chat/completions"
             messages=[dict(role="system",content=instruction)] if instruction else []
             body=dict(model=self.model,messages=messages+[dict(role="user",content=prompt)],stream=False)
+            if translation and self.id not in ("ollama","lmstudio"):body["response_format"]={"type":"json_object"}
+            if self.id=="deepseek":body["thinking"]={"type":"disabled"}
         if self.id=="claude" and actions:
             body["tools"]=[dict(name="sd_action",description="Một thao tác SD Studio do người dùng yêu cầu",
                 cache_control={"type":"ephemeral"},input_schema=dict(type="object",properties={
                     "action":dict(type="string",enum=list(actions)),"reply":dict(type="string"),
-                    "more":dict(type="boolean"),"groups":dict(type="array",items=dict(type="string"))},required=["action","reply"]))]
+                    "more":dict(type="boolean"),"groups":dict(type="array",items=dict(type="string")),
+                    "names":dict(type="array",items=dict(type="string")),"arguments":dict(type="object")},required=["action","reply"]))]
+        elif actions and self.id not in ("lmstudio","ollama","compatible"):
+            body["tools"]=[dict(type="function",function=dict(name="sd_action",
+                description="Một thao tác trong SD Studio",
+                parameters=dict(type="object",properties={
+                    "action":dict(type="string",enum=list(actions)),"reply":dict(type="string"),
+                    "more":dict(type="boolean"),"groups":dict(type="array",items=dict(type="string")),
+                    "names":dict(type="array",items=dict(type="string")),"arguments":dict(type="object")},
+                    required=["action"])))]
+            body["tool_choice"]="auto"
         try:
-            with request(url,headers,body,90) as response:
+            with request(url,headers,body,55 if translation else 90) as response:
                 data=decode(response)
         except ValueError as exc:
-            if self.id!="claude" or str(exc)!="Anthropic signature":raise
+            if not actions or "tools" not in body:raise
+            if str(exc)=="API chưa hỗ trợ gọi công cụ.":
+                self.text_only=True
+            elif self.id!="claude" or str(exc)!="Anthropic signature":raise
             body.pop("tools",None)
+            body.pop("tool_choice",None)
             with request(url,headers,body,90) as response:
                 data=decode(response)
-        if self.id=="gemini":
+        if self.id=="gemini" and "candidates" in data:
+            if data["candidates"][0].get("finishReason") not in (None,"STOP"):raise ValueError("Gemini chưa hoàn tất phản hồi.")
             answer="".join(p.get("text","") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
         elif self.id=="claude":
+            allowed={"end_turn","stop_sequence"}
+            if actions:allowed.add("tool_use")
+            if not translation:allowed.add(None)
+            if data.get("stop_reason") not in allowed:
+                raise ValueError("Claude chưa hoàn tất phản hồi. Rút gọn yêu cầu rồi thử lại.")
+            if not isinstance(data.get("content"),list):raise ValueError("Claude trả lời sai định dạng.")
             for block in data["content"]:
                 if actions and block.get("type")=="tool_use" and block.get("name")=="sd_action":
                     return json.dumps(block["input"],ensure_ascii=False)
             answer="".join(p.get("text","") for p in data["content"] if p.get("type")=="text")
         else:
-            answer=data["choices"][0]["message"]["content"]
+            choices=data.get("choices")
+            if not isinstance(choices,list) or not choices or not isinstance(choices[0],dict):
+                raise ValueError("API trả phản hồi không đúng giao thức AI đã chọn.")
+            calls=choices[0].get("message",{}).get("tool_calls")
+            if actions and calls and choices[0].get("finish_reason") in (None,"stop","tool_calls"):
+                if len(calls)!=1 or calls[0]["function"]["name"]!="sd_action":
+                    raise ValueError("Mỗi bước chỉ nhận một thao tác SD Studio.")
+                values=calls[0]["function"]["arguments"]
+                if isinstance(values,str):values=json.loads(values)
+                if not isinstance(values,dict) or values.get("action") not in actions:
+                    raise ValueError("Nguồn AI trả thao tác không hợp lệ.")
+                return json.dumps(values,ensure_ascii=False)
+            if choices[0].get("finish_reason") not in (None,"stop"):
+                raise ValueError("Phản hồi AI chưa hoàn tất. Rút gọn yêu cầu rồi thử lại.")
+            answer=choices[0].get("message",{}).get("content")
         if not isinstance(answer,str) or not answer.strip():
             raise ValueError("Nguồn AI trả nội dung trống.")
         return answer.strip()
 
 
-def probe(profile,d):
+def translated_rows(answer,count):
+    answer=answer.strip()
+    block=re.fullmatch(r"\x60{3}(?:json)?\s*\n(.*?)\n\x60{3}",answer,re.S|re.I)
+    try:
+        rows=json.loads(block[1] if block else answer)["translations"]
+        if not isinstance(rows,list) or len(rows)!=count:raise ValueError
+        result=[None]*count
+        for row in rows:
+            index,text=row["id"],row["text"]
+            if type(index)!=int or not 0<=index<count or result[index] is not None:raise ValueError
+            if not isinstance(text,str) or not text.strip():raise ValueError
+            result[index]=text.strip()
+        return result
+    except (TypeError,KeyError,ValueError):
+        raise ValueError("Model chưa trả được kết quả dịch hợp lệ. Chọn model khác hoặc thử lại.") from None
+
+
+def translate_cues(provider,rows,instruction):
+    payload={"cues":[{"id":i,"text":row} for i,row in enumerate(rows)]}
+    system=instruction+' Return only JSON {"translations":[{"id":0,"text":"translated text"}]}. Preserve each id exactly once.'
+    answer=provider.call(json.dumps(payload,ensure_ascii=False),system,translation=True)
+    return translated_rows(answer,len(rows))
+
+
+def probe(profile,d,*,details=False,cancelled=None):
     p=Provider(profile,d["id"])
-    if p.web:
-        raise ValueError("Nguồn API không hợp lệ.")
-    url=d["url"] if p.editable else p.endpoint
+    if p.web:raise ValueError("Nguồn API không hợp lệ.")
+    url=d["url"].strip() if p.editable else p.endpoint
     validate_url(url)
-    if d["key"]:
-        p.key=d["key"]
+    if p.editable and not url.rstrip("/").endswith(("/chat/completions","/v1")):
+        raise ValueError("URL tùy chỉnh phải kết thúc bằng /chat/completions hoặc /v1.")
+    if d["key"].strip():
+        p.key=d["key"].strip()
     elif p.key and url.rstrip("/").removesuffix("/chat/completions")!=p.url.rstrip("/").removesuffix("/chat/completions"):
         raise ValueError("Địa chỉ đã thay đổi. Nhập lại khóa cho máy chủ mới.")
-    if p.required and not p.key:
-        raise ValueError("Cần nhập khóa API cho nguồn này.")
+    elif p.id=="compatible" and url.rstrip("/")==XAI_URL and not p.key:
+        p.key=os.getenv("XAI_API_KEY","").strip()
+    if (p.required or url.rstrip("/")==XAI_URL) and not p.key:
+        raise ValueError("Nhập khóa API của nhà cung cấp này.")
+    if "\r" in p.key or "\n" in p.key:raise ValueError("Khóa API không được chứa ký tự xuống dòng.")
     p.url=url
     if d["mode"]=="models":
-        return p.call()
-    p.model=d["model"]
-    if not chat_model(p.id,p.model):
-        raise ValueError("Chọn model hỗ trợ hội thoại.")
-    answer=p.call('{"cues":[{"id":0,"text":"Hello"}]}',
-                  'Translate cues into Vietnamese. Return only JSON {"translations":[{"id":0,"text":"translated text"}]}. Preserve each id.')
-    try:
-        row,=json.loads(answer[answer.index("{"):answer.rindex("}")+1])["translations"]
-        if type(row["id"]) is int and row["id"]==0 and isinstance(row["text"],str) and row["text"].strip():
-            return []
-    except (TypeError,KeyError,ValueError):
-        pass
-    raise ValueError("Model chưa trả được kết quả dịch hợp lệ. Chọn model khác hoặc thử lại.")
+        items=p.catalog(cancelled)
+        return items if details else list(items)
+    p.model=d["model"].strip()
+    if not p.model:raise ValueError("Tải danh sách rồi chọn model, hoặc nhập mã model.")
+    if not chat_model(p.id,p.model):raise ValueError("Chọn model hỗ trợ hội thoại.")
+    translate_cues(p,["Hello"],"Translate cues into Vietnamese.")
+    return []

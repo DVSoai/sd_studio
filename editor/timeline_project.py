@@ -658,6 +658,8 @@ class TimelineProject:
             data["transitions"] = [Transition(**row) for row in data.get("transitions", [])]
             project = cls(**data)
             project.validate()
+            from editor_speech import discard_cleaned_speech
+            discard_cleaned_speech(project)
             return project
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
             raise ValueError("Tệp timeline không hợp lệ.") from error

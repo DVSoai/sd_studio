@@ -86,7 +86,9 @@ class Timeline(QAbstractScrollArea):
         p.setClipRect(0,30,w,h-30)
         if self.media:
             y = 32-self.verticalScrollBar().value()
-            p.fillRect(-x,y,round(self.duration*self.scale),31,QColor('#254440'))
+            p.setBrush(QColor('#254440'))
+            p.setPen(QColor('#48716c'))
+            p.drawRoundedRect(QRectF(-x,y+1,round(self.duration*self.scale),28),4,4)
             p.setPen(QColor('#bcf3ef'))
             p.drawText(7,y+20,self.media)
         for i,c in enumerate(self.rows):
@@ -179,7 +181,7 @@ class Preview(QWidget):
             size = self.frame.size().scaled(self.size(),Qt.KeepAspectRatio)
             p.drawImage(QRectF((self.width()-size.width())/2,(self.height()-size.height())/2,size.width(),size.height()),self.frame)
         elif self.audio_icon:
-            p.drawPixmap((self.width()-42)//2,(self.height()-42)//2,self.audio_icon)
+            p.drawPixmap((self.width()-self.audio_icon.width())//2,(self.height()-self.audio_icon.height())//2,self.audio_icon)
         elif not self.content:
             p.setPen(QColor('#93a4bc'))
             p.drawText(self.rect(),Qt.AlignCenter,"Xem trước phụ đề")

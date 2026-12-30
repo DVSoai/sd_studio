@@ -131,7 +131,11 @@ class ResourceCenter(QDialog):
         if not entries:return
         title="Gỡ cài đặt" if operation=="remove" else "Cài tài nguyên"
         note="\n".join(e["title"] for e in entries)
-        if operation=="install":note+="\nDung lượng dự kiến tối đa "+amount(sum(e["maximum"] for e in entries))
+        if operation=="install":
+            note+="\nDung lượng model tối đa "+amount(sum(e["maximum"] for e in entries))
+            from worker_runtime import installed_launcher
+            if installed_launcher():
+                note+="\nThư viện còn thiếu sẽ được tải và xác minh riêng theo chức năng và phần cứng."
         if QMessageBox.question(self,title,title+"?\n"+note,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
             self.request(operation+" "+",".join(e["id"] for e in entries))
 

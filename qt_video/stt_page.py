@@ -1,13 +1,17 @@
 """Speech recognition and per-job translation settings."""
 from pathlib import Path
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, QPointF
+from PySide6.QtGui import QPainter, QColor, QPolygonF
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog,
-    QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QWidget)
-from tts_page import SpeechWorkbench, STYLE, combo, label, layout, panel, row
+    QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QSlider, QWidget, QComboBox, QSizePolicy)
+from tts_page import SpeechWorkbench, STYLE, label, layout, panel, row
 
 FILTER = "Âm thanh và video (*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov *.mkv *.webm *.avi *.wma *.opus *.rnv);;Tất cả tệp (*)"
 SKIN = """
+QComboBox, QLineEdit, QPlainTextEdit {border-color:#29364b}
+QComboBox::drop-down {width:17px;background:#0b111b;border:none}
+QComboBox::down-arrow {image:none;width:0;height:0}
 QFrame#tabs {background:#161b25;border:1px solid #343d50;border-radius:9px}
 QPushButton#choice {background:transparent;border:none;padding:0 3px;color:#c6cfe0}
 QPushButton#choice:checked:enabled {background:#2d3c56;color:#f3f4fc}
@@ -20,6 +24,23 @@ QSlider::sub-page:horizontal {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,sto
 QSlider::groove:horizontal {height:4px}
 QSlider::handle:horizontal {background:#f1f5ff;border:2px solid #868af3;width:12px;margin:-5px 0}
 """
+
+
+class LanguageChoice(QComboBox):
+    def __init__(self,box):
+        super().__init__()
+        self.setFixedHeight(38)
+        self.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        box.addWidget(self)
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        x,y=self.width()-9,self.height()/2
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#9da6b2" if self.isEnabled() else "#4b5263"))
+            painter.drawPolygon(QPolygonF([QPointF(x-4,y-2),QPointF(x+4,y-2),QPointF(x,y+2)]))
 
 
 def clock(ms):
@@ -36,7 +57,7 @@ class RecognitionPage(SpeechWorkbench):
         self.host,self.send=host,send
         self.setObjectName("speech")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setStyleSheet(STYLE+SKIN+'QComboBox::down-arrow {width:12px;height:12px;image:url("'+(host.icons/"chevron-down.svg").as_posix()+'")}')
+        self.setStyleSheet(STYLE+SKIN)
         self.data={}
         self.jobs={}
         self.queue_box=self.export_box=None
@@ -64,7 +85,9 @@ class RecognitionPage(SpeechWorkbench):
         self.path.setFixedHeight(38)
         line.addWidget(self.path,1)
         self.pick=self.button(line,"Chọn tệp",self.choose,"open",101)
-        self.shelf_pick=self.button(line,"Từ Kho",self.choose_library,"open",88)
+        self.pick.setToolTip("Chọn tệp trên máy · Nhấp chuột phải để chọn từ Kho")
+        self.pick.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.pick.customContextMenuRequested.connect(lambda _:self.choose_library())
         transport=row(opts,12)
         self.play=self.button(transport,"Phát âm thanh",self.toggle,"play",130)
         self.mute=self.button(transport,"Tắt tiếng",self.mute_audio,width=75,height=32)
@@ -87,11 +110,13 @@ class RecognitionPage(SpeechWorkbench):
                               [(m,"Whisper "+m.title()) for m in ("small","base","medium")],self.set_model)
         self.model_info=label(opts,"",muted=True,wrap=True)
         languages=row(opts,14)
-        self.language=combo(self.group(languages,"Ngôn ngữ gốc"))
-        self.target=combo(self.group(languages,"Ngôn ngữ dịch"))
+        self.language=LanguageChoice(self.group(languages,"Ngôn ngữ gốc"))
+        self.target=LanguageChoice(self.group(languages,"Ngôn ngữ dịch"))
         self.modes=self.tabs(opts,"Dịch văn bản sau khi nhận dạng",
                              [("online","Trực tuyến"),("local","Cục bộ")],self.set_mode)
-        self.provider=combo(self.group(opts,"Nguồn dịch"))
+        self.provider=LanguageChoice(self.group(opts,"Nguồn dịch"))
+        self.provider.setAccessibleName("Nguồn dịch riêng của STT")
+        self.badge.setAccessibleName("Mở hàng đợi STT")
         self.provider.activated.connect(self.remember)
         self.target.currentIndexChanged.connect(self.update_hint)
         self.hint=label(opts,"",muted=True,wrap=True)
@@ -101,12 +126,14 @@ class RecognitionPage(SpeechWorkbench):
         heading=label(title,"VĂN BẢN NHẬN DẠNG",10,True,True)
         heading.setStyleSheet("color:#798ba7;font-weight:700;letter-spacing:1px;font-size:10px")
         title.addStretch()
-        self.status=label(title,"Chọn audio hoặc video để bắt đầu.",muted=True,wrap=True)
+        self.status=label(title,"Chưa có kết quả",muted=True,wrap=True)
         self.status.setMaximumWidth(228)
-        self.status.setMinimumWidth(135)
+        self.status.setMinimumWidth(64)
+        self.status.setFixedWidth(64)
         self.status.setMaximumHeight(100)
         self.result=QPlainTextEdit()
         self.result.setAccessibleName("Văn bản nhận dạng")
+        self.result.setPlaceholderText("Bản chép lời sẽ xuất hiện ở đây. Bạn có thể chỉnh sửa trước khi lưu.")
         self.result.setReadOnly(True)
         right.addWidget(self.result,1)
         actions=row(right,12)
@@ -117,7 +144,7 @@ class RecognitionPage(SpeechWorkbench):
         self.result.textChanged.connect(self.enable)
         self.path.setContextMenuPolicy(Qt.CustomContextMenu)
         self.path.customContextMenuRequested.connect(self.source_menu)
-        self.path.setToolTip("Nhấp chuột phải để xuất mốc Silero TSV")
+        self.path.setToolTip("Nhấp chuột phải để chọn từ Kho hoặc xuất mốc Silero TSV")
         self.setAcceptDrops(True)
         self.enable()
         self.request("init")
@@ -148,7 +175,7 @@ class RecognitionPage(SpeechWorkbench):
         self.add.setEnabled(ready and not self.direct and self.jobs.get("count",0)<5)
         self.copy.setEnabled(bool(self.result.toPlainText()))
         self.pick.setEnabled(not self.direct)
-        self.shelf_pick.setEnabled(not self.direct)
+
         self.play.setEnabled(bool(self.source))
         self.mute.setEnabled(bool(self.source))
 
@@ -172,16 +199,20 @@ class RecognitionPage(SpeechWorkbench):
         for w in [self.provider,*self.modes.values()]:w.setEnabled(translate)
         info="Chỉ nhận dạng bằng Whisper trên máy, giữ nguyên ngôn ngữ gốc."
         if translate:
-            info=("Whisper nhận dạng trên máy. Văn bản sau đó được gửi đến nguồn dịch trực tuyến đã chọn."
+            info=("Whisper nhận dạng trên máy; văn bản sau đó được gửi đến nguồn dịch trực tuyến đã chọn."
                   if self.mode=="online" else "Nhận dạng và dịch văn bản bằng nguồn cục bộ đã chọn.")
         self.hint.setText(info+"\nLựa chọn chỉ dùng trong tab STT của phiên này, không lưu vào Thiết lập chung. Mỗi mục hàng đợi giữ riêng lựa chọn lúc thêm.")
 
     def source_menu(self,pos):
         menu=self.path.createStandardContextMenu()
         menu.addSeparator()
+        library=menu.addAction(self.host.icon("open"),"Từ Kho")
+        library.setEnabled(not self.direct)
         vad=menu.addAction("Xuất mốc Silero TSV")
         vad.setEnabled(bool(self.source) and not self.busy)
-        if menu.exec(self.path.mapToGlobal(pos))==vad:
+        chosen=menu.exec(self.path.mapToGlobal(pos))
+        if chosen==library:self.choose_library()
+        elif chosen==vad:
             path,_=QFileDialog.getSaveFileName(self,"Mốc Silero",str(self.folder/(Path(self.source).stem+"-vad.tsv")),"Mốc giọng nói (*.tsv)")
             if path:self.request("vad",source=self.source,output=path)
         menu.deleteLater()
@@ -214,7 +245,7 @@ class RecognitionPage(SpeechWorkbench):
         if not Path(path).is_file():return
         self.source=path
         self.path.setText(path)
-        self.path.setToolTip(path+"\nNhấp chuột phải để xuất mốc Silero TSV")
+        self.path.setToolTip(path+"\nNhấp chuột phải để chọn từ Kho hoặc xuất mốc Silero TSV")
         self.path.setCursorPosition(0)
         self.result.clear()
         self.status.setText("Sẵn sàng nhận dạng.")
@@ -358,6 +389,7 @@ class RecognitionPage(SpeechWorkbench):
             self.badge.set_count(d["count"])
             self.update_queue()
         if d.get("error"):
+            self.status.setFixedWidth(228)
             if self.export_box:
                 self.submit_button.setEnabled(True)
                 self.notice.setText(d["error"])
@@ -384,6 +416,7 @@ class RecognitionPage(SpeechWorkbench):
             if self.direct:self.player.pause()
             self.direct=False
         if "message" in d:
+            self.status.setFixedWidth(228)
             self.status.setText(d["message"])
             self.status.setToolTip(d["message"])
         if d.get("saved") and not d.get("queuedResult"):

@@ -1,5 +1,9 @@
 """Isolated Qt WebEngine guest for Gemini. Input is plain text, never a URL or script."""
+import threading
+import os
 import json
+from PySide6.QtCore import QObject, Signal, Slot
+from web_images import checked_images, confirmation_script
 import re
 import sys
 import time
@@ -22,6 +26,7 @@ STATE=r"""(()=>{
  const find=q=>[...document.querySelectorAll(q)].find(visible);
  const error=[...document.querySelectorAll('[role=alert],[role=dialog],.error-message,.response-error,.mat-mdc-snack-bar-label,.session-expired,.conversation-limit')]
    .filter(n=>visible(n)&&!n.closest('.user-query,model-response')&&!n.querySelector('.user-query,model-response')).map(n=>n.innerText).join(' ');
+ if(document.querySelector('a[href*="accounts.google.com/SignOutOptions"]'))return {state:'unexpected_login'};
  if(!navigator.onLine||/network error|connection lost|mất kết nối|lỗi mạng/i.test(error))return {state:'network'};
  if(/verify you are human|security check|xác minh bạn là người/i.test(error))return {state:'verify'};
  const busy=!!find('button.stop-button,button[aria-label="Stop response"],button[aria-label="Dừng câu trả lời"]');
@@ -68,13 +73,38 @@ SEND="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
 const b=document.querySelector('button.send-button,button[aria-label="Send message"],button[aria-label="Send"],button[aria-label="Gửi"]');
 if(!b||b.disabled||!b.getClientRects().length)return false;b.click();return true})()"""
 
+ATTACH="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
+ const buttons=[...document.querySelectorAll('button,[role=menuitem]')].filter(b=>b.getClientRects().length);
+ const files=buttons.find(b=>/^(files|upload files|tệp|tải tệp lên)$/i.test(b.innerText.trim()));
+ if(files){
+   if(files.disabled||files.getAttribute('aria-disabled')==='true')return 'login';
+   files.click();return true;
+ }
+ const open=buttons.find(b=>/^(upload & tools|tải lên và công cụ|add files|thêm tệp)/i.test(b.getAttribute('aria-label')||''));
+ if(open && open.getAttribute('aria-expanded')!=='true')open.click();
+ return false})()"""
+
 class Page(QWebEnginePage):
+    pending=()
+    attached=False
+
+    def chooseFiles(self,mode,old,types):
+        if self.url().host()!="gemini.google.com" or self.url().scheme()!="https" or not self.pending:
+            return []
+        if len(self.pending)>1 and mode!=self.FileSelectionMode.FileSelectOpenMultiple:
+            return []
+        paths,self.pending=self.pending,()
+        self.attached=True
+        return paths
+
     def javaScriptConsoleMessage(self,*args):
         pass
 
 class Task:
     def __init__(self,index,prompt):
         self.index=index
+        self.images=checked_images(prompt["image_paths"]) if isinstance(prompt,dict) else []
+        if self.images:prompt=prompt["prompt"]
         self.prompt=prompt
         marker=re.search(r"(?m)^Tracking marker: ([a-f0-9]{12})$",prompt)
         self.marker=marker[1] if marker else ""
@@ -93,6 +123,9 @@ class Task:
         self.poll()
 
     def poll(self):
+        if self.phase=="image_login":
+            self.finish("image_login")
+            return
         if time.monotonic()>self.deadline:
             self.finish("timeout")
             return
@@ -108,11 +141,22 @@ class Task:
                 self.view.deleteLater()
                 self.start(True)
             return
-        if state in ("verify","network","quota"):
+        if state in ("verify","network","quota","unexpected_login"):
             self.finish(state)
             return
         if state=="ready" and self.phase=="input":
-            self.view.page().runJavaScript(INSERT%json.dumps(self.prompt),self.inserted)
+            if self.images and not self.view.page().attached:
+                if time.monotonic()>self.deadline-15:
+                    self.finish("attachment")
+                    return
+                if not self.view.page().pending:
+                    self.view.page().pending=self.images
+                    self.view.page().runJavaScript(ATTACH,self.attach_started)
+                QTimer.singleShot(350,self.poll)
+                return
+            if self.images:
+                self.view.page().runJavaScript(confirmation_script(self.images,"https://gemini.google.com"),self.confirmed)
+            else:self.confirmed(True)
             return
         if state=="ready" and self.phase=="send":
             self.view.page().runJavaScript(SEND,self.sent)
@@ -135,6 +179,17 @@ class Task:
                 return
         QTimer.singleShot(300,self.poll)
 
+    def confirmed(self,ok):
+        if ok:self.view.page().runJavaScript(INSERT%json.dumps(self.prompt),self.inserted)
+        else:QTimer.singleShot(300,self.poll)
+
+    def attach_started(self,opened):
+        if opened=="login":
+            self.view.page().pending=()
+            self.phase="image_login"
+            return
+        if not opened:self.view.page().pending=()
+
     def inserted(self,ok):
         if ok:self.phase="send"
         QTimer.singleShot(300,self.poll)
@@ -150,18 +205,60 @@ class Task:
         results[self.index]=dict(status=status,text=text)
         if all(results):
             print(json.dumps(results,ensure_ascii=True),flush=True)
-            QTimer.singleShot(0,app.quit)
+            if serving:idle.start(600000)
+            else:QTimer.singleShot(0,app.quit)
+
+
+class Queue(QObject):
+    line=Signal(bytes)
+
+    @Slot(bytes)
+    def begin(self,data):
+        global results,tasks
+        idle.stop()
+        if not data:
+            app.quit()
+            return
+        try:
+            prompts=json.loads(data)
+            if not isinstance(prompts,list) or not 1<=len(prompts)<=4 or (results and not all(results)):
+                raise ValueError
+            for p in prompts:
+                if isinstance(p,dict):
+                    if not p["image_paths"]:raise ValueError
+                    p=p["prompt"]
+                if not isinstance(p,str) or not p.strip():raise ValueError
+            results=[None]*len(prompts)
+            tasks=[Task(i,prompt) for i,prompt in enumerate(prompts)]
+        except (ValueError,KeyError,TypeError,OSError):
+            app.exit(2)
+
+    def read(self):
+        buf=b""
+        while True:
+            block=os.read(0,65536)
+            if not block:break
+            buf+=block
+            while b"\n" in buf:
+                message,buf=buf.split(b"\n",1)
+                self.line.emit(message)
+                if not serving:return
+        self.line.emit(b"")
+
 
 if __name__=="__main__":
-    prompts=json.loads(sys.stdin.buffer.readline())
-    if not isinstance(prompts,list) or not 1<=len(prompts)<=4 or not all(isinstance(p,str) and p.strip() for p in prompts):
-        sys.exit(2)
+    serving="--serve" in sys.argv[2:]
     app=QApplication([sys.argv[0]])
     app.setQuitOnLastWindowClosed(False)
     folder=Path(sys.argv[1]).resolve()
     profile=QWebEngineProfile("SDGeminiGuest",app)
     profile.setPersistentStoragePath(str(folder/"data"))
     profile.setCachePath(str(folder/"cache"))
-    results=[None]*len(prompts)
-    tasks=[Task(i,prompt) for i,prompt in enumerate(prompts)]
-    app.exec()
+    results=[]
+    tasks=[]
+    idle=QTimer(app)
+    idle.timeout.connect(app.quit)
+    queue=Queue()
+    queue.line.connect(queue.begin)
+    threading.Thread(target=queue.read,daemon=True).start()
+    sys.exit(app.exec())

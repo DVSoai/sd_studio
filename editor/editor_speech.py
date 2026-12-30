@@ -34,12 +34,12 @@ def phrases(rows):
             s,t = last["text"].rstrip(),row["text"].lstrip()
             finished = re.search(r"""[.!?。！？…]["'”’）】\]]*$""",s) and not re.search(
                 r"(?:\b(?:mr|mrs|ms|dr|prof|ts|ths|pgs|tp|v\.v|v\.d))\.$",s,re.I)
-            if (s and t and not finished and not re.match(r"^(?:[-–—]\s|\[[^]]+\])",t)
+            if (s and t and (last.get("continues") or not finished) and not re.match(r"^(?:[-–—]\s|\[[^]]+\])",t)
                 and -20<=row["start"]-last["end"]<=1000 and row["end"]-last["start"]<=30000
                 and len(s)+len(t)<=700 and all(last.get(k)==row.get(k) for k in
                     ("source_clip","speaker","cast_character","cast_voice","cast_pitch","speaker_gender"))):
                 join = "" if all(re.match(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]",ch) for ch in (s[-1],t[0])) else " "
-                last.update(text=s+join+t,end=row["end"])
+                last.update(text=s+join+t,end=row["end"],continues=row.get("continues",False))
                 last["indices"].extend(row["indices"])
                 continue
         groups.append(dict(row,indices=list(row["indices"])))
@@ -58,13 +58,13 @@ def grouped_dialogue(cues, dialogue, roles, clips):
             role = role or ("male" if match[1]=="NAM" else "female")
             text = match[2]
         rows.append(dict(start=start,end=end,text=text,source_clip=source,speaker_gender=gender,
-                         speaker=role or gender,indices=[i]))
+                         speaker=role or gender,indices=[i],continues=getattr(origin,"subtitle_continues",False)))
     grouped = phrases(rows)
     return ([(r["start"],r["end"]," ".join(cues[i][2] for i in r["indices"])) for r in grouped],
             [(r["start"],r["end"],r["text"]) for r in grouped],[r["speaker"] for r in grouped])
 
 
-def speech_files(paths=(), title="", forget=()):
+def speech_files(paths=(), title="", forget=(), *, deleted=False):
     """Store only references. Never delete a project asset when removing a history item."""
     from PySide6.QtCore import QSettings
     import json
@@ -75,10 +75,13 @@ def speech_files(paths=(), title="", forget=()):
         return "files/"+sha256(str(path).casefold().encode("utf8")).hexdigest()
     for path in forget:
         prefs.remove(ident(path))
+        if deleted:
+            prefs.setValue("cleaned/"+ident(path),True)
     for path in paths:
         path=Path(path).resolve()
         if path.is_file():
             st=path.stat()
+            prefs.remove("cleaned/"+ident(path))
             prefs.setValue(ident(path),json.dumps([str(path),title,st.st_size,st.st_mtime_ns]))
     if paths:
         return
@@ -96,3 +99,23 @@ def speech_files(paths=(), title="", forget=()):
         except (OSError,ValueError,TypeError):
             continue
     return sorted(result,reverse=True)
+
+
+def discard_cleaned_speech(project):
+    """Ignore only paths explicitly deleted by the cleanup dialog, never offline media."""
+    from PySide6.QtCore import QSettings
+    from hashlib import sha256
+    from pathlib import Path
+    prefs=QSettings("SD Studio","EditorSpeech")
+    prefs.beginGroup("cleaned/files")
+    keys=set(prefs.childKeys())
+    if not keys:
+        return
+    def cleaned(path):
+        return path and sha256(path.casefold().encode("utf8")).hexdigest() in keys and not Path(path).exists()
+    removed={c.id for c in project.clips if (c.kind=="audio" and cleaned(c.path)) or
+             (c.kind=="text" and cleaned(c.editor_subtitle_path))}
+    if removed:
+        project.clips=[c for c in project.clips if c.id not in removed]
+        project.transitions=[t for t in project.transitions if not removed.intersection((t.outgoing,t.incoming))]
+        project.media={k:v for k,v in project.media.items() if not cleaned(k)}

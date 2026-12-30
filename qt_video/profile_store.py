@@ -52,7 +52,7 @@ def validate_url(value, capcut=False):
 
 def chat_model(source, value):
     name = value.lower().strip()
-    if not name or re.search(r"(?:^|[/_.-])(?:m2m100|nllb|embeddings?|embed|reranker|rerank|whisper|tts|stable-diffusion|flux|parakeet)(?:$|[/_.-])", name):
+    if not name or len(name)>512 or any(ord(c)<32 for c in value) or re.search(r"(?:^|[/_.-])(?:m2m100|nllb|embeddings?|embed|reranker|rerank|whisper|tts|stable-diffusion|flux|parakeet)(?:$|[/_.-])", name):
         return False
     if source == "openai":
         return not name.startswith(("babbage","davinci","curie","ada","text-")) and not any(
@@ -138,6 +138,8 @@ class Profile:
                 for key,limit in (("accounts",99),("lanes",4)):
                     if not isinstance(cfg,dict) or not isinstance(cfg.get(key),list) or not all(type(n)==int and 1<=n<=limit for n in cfg[key]):
                         raise ValueError("Kiểm tra lại hồ sơ Web.")
+            if k.startswith("assistant-key-") and ("\n" in v or "\r" in v):
+                raise ValueError("Khóa API không được chứa ký tự xuống dòng.")
             if k.startswith("assistant-") and k.endswith("-url") and v:
                 validate_url(v)
             if k in ("voice-rate","voiceover-rate") and v and not -10<=int(v)<=10:

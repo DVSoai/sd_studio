@@ -182,6 +182,13 @@ class EditSession(QObject):
                 self.ready=True
                 self.viewport()
                 if self.quitting:self.proc.write(b"close\n")
+            elif line.startswith(b"mcp "):
+                try:
+                    seq,reply=json.loads(line[4:])
+                    if type(seq) is int and isinstance(reply,dict):
+                        self.shell.agent.gateway.editor_result(seq,reply)
+                except (ValueError,TypeError):
+                    continue
             elif line==b"close-cancelled":
                 self.quitting=False
 

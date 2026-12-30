@@ -166,10 +166,14 @@ def cli(args):
             if args[0]=="--translate-batch":
                 from translation_engine import translate, comic, dubbing
                 run=dubbing if "available" in query else comic if query.get("glossary") is not None else translate
+                if query.pop("streamProgress",False) and query.get("delivery")=="stt":
+                    def progress(message):
+                        os.write(options["stdout"],("progress "+message+"\n").encode("utf8"))
+                    query["progress"]=progress
                 answer=json.dumps(run(profile,query,RELEASE),ensure_ascii=False)
             elif query["provider"] in ("gemini-web","chatgpt-web"):
                 from web_sessions import reply
-                answer=reply(profile,query["provider"],[query["prompt"]],RELEASE)[0]
+                answer=reply(profile,query["provider"],[query["prompt"]],RELEASE,image_paths=query.get("image_paths",()))[0]
             else:
                 source=Provider(profile,query["provider"])
                 if not source.ready:
@@ -303,11 +307,19 @@ class Desktop(Workspace):
         self.stack.addWidget(self.editor_panel)
 
         self.profile = Profile(RELEASE.parent.parent)
+        from studio_theme import install_theme
+        install_theme(self.profile.root)
         try:
             self.profile.migrate_translation()
         except (OSError,ValueError) as exc:
             QMessageBox.warning(self,"Cập nhật thiết lập dịch",str(exc))
         from web_sessions import WebChecks
+        import web_pool
+        try:
+            web_pool.start_desktop(RELEASE.parent.parent,RELEASE)
+            QApplication.instance().aboutToQuit.connect(web_pool.stop_desktop)
+        except OSError:
+            web_pool.shutdown()
         self.web_checks = WebChecks(self.profile,self.packet.emit)
         self.models = Models(RELEASE.parent.parent, self.profile, self.packet.emit)
         from speech_jobs import SpeechJobs
@@ -372,6 +384,26 @@ class Desktop(Workspace):
             self.outbox.put(command)
 
     def dispatch(self, command):
+        if command in ("Giao diện","Dọn rác"):
+            if command=="Giao diện":
+                from studio_theme import Appearance
+                dlg=Appearance(self)
+            else:
+                from studio_storage import StorageDialog
+                dlg=StorageDialog(self)
+            dlg.setAttribute(Qt.WA_DeleteOnClose)
+            dlg.open()
+            return
+        if command=="Cập nhật":
+            from worker_runtime import installed_launcher
+            launcher = installed_launcher(RELEASE.parents[1])
+            if launcher:
+                try:
+                    subprocess.Popen([str(launcher), "--check"], cwd=launcher.parent,
+                                     env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
+                except OSError as exc:
+                    QMessageBox.warning(self, "Cập nhật SD Studio", str(exc))
+                return
         if command=="refresh":
             self.edit_session.refresh()
             return
@@ -397,6 +429,8 @@ class Desktop(Workspace):
             self.agent.command(command[5:])
         elif command.startswith("settings-web "):
             self.web_checks.command(command)
+        elif command=="settings-cancel-probe":
+            self.agent.probe_cancel.set()
         elif command.startswith("settings-probe "):
             self.agent.test(command.split(" ",1)[1])
         elif command.startswith("settings-save "):
@@ -524,6 +558,7 @@ class Desktop(Workspace):
         if not self.ended:
             event.ignore()
             if not self.stopping:
+                self.agent.gateway.cancel_own()
                 self.agent.invalidate()
                 self.stopping = True
                 self.write("close")

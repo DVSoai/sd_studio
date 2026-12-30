@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QLockFile, QSettings
 import websocket
+import web_pool
+from web_images import checked_images, confirmation_script
 
 from ai_api import PROVIDERS
 
@@ -50,7 +52,7 @@ def launch(path, url, hidden):
                 if hidden:
                     args += ["--headless=new", "--window-size=1280,900", "--remote-debugging-port=0",
                              "--remote-debugging-address=127.0.0.1"]
-                return subprocess.Popen(args+[url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                return subprocess.Popen(args+[url], env=web_pool.browser_env(),stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
     raise ValueError("Không tìm thấy Chrome hoặc Edge.")
 
@@ -148,6 +150,10 @@ SESSION = r"""(()=>{
 
 
 def tab_request(host, control, key, prompt, guest):
+    images=[]
+    if isinstance(prompt,dict):
+        images=checked_images(prompt["image_paths"])
+        prompt=prompt["prompt"]
     url = PROVIDERS[key][2]
     gem = key == GEM
     origin = urlsplit(url).scheme + "://" + urlsplit(url).netloc
@@ -196,6 +202,19 @@ def tab_request(host, control, key, prompt, guest):
             return "unknown", ""
         if evaluate("document.activeElement.value ?? document.activeElement.innerText ?? ''").strip():
             return "draft", ""
+        if images:
+            doc=tab.call("DOM.getDocument")["root"]["nodeId"]
+            node=tab.call("DOM.querySelector",nodeId=doc,selector='input[type=file][accept*=image],input[type=file]')["nodeId"]
+            if not node or not evaluate(guard):return "attachment",""
+            tab.call("DOM.setFileInputFiles",nodeId=node,files=images)
+            confirm=confirmation_script(images,origin)
+            for _ in range(100):
+                time.sleep(.3)
+                state=evaluate(notice)
+                if state:return state,""
+                if evaluate(confirm):break
+            else:return "attachment",""
+            if not evaluate(focus):return "attachment",""
         tab.call("Input.insertText", text=prompt)
         for _ in range(50):
             time.sleep(.2)
@@ -285,15 +304,27 @@ def worker_profile(path,key,slot):
 
 def run_lane(path, key, slot, prompts, tabs, release):
     output = []
-    with exclusive(path.with_suffix(".lock"), 30000):
-        if key == GEM and not slot:
-            exe = release / "SDGeminiQt" / "SDGeminiQt.exe"
+    qt = key == GEM and not slot
+    def open_service(stack,keep):
+        stack.enter_context(exclusive(path.with_suffix(".lock"), 30000))
+        if not qt:
+            work=stack.enter_context(worker_profile(path,key,slot))
+            return stack.enter_context(browser(work))
+        exe = release / "SDGeminiQt" / "SDGeminiQt.exe"
+        if keep:
+            worker=web_pool.Gemini(exe,path)
+            stack.callback(worker.close)
+            return worker.send
+        def once(batch):
+            data=subprocess.run([str(exe),str(path)+"-qt"],input=json.dumps(batch).encode()+b"\n",
+                                capture_output=True,timeout=330,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+            return json.loads(data.stdout)
+        return once
+    with web_pool.lease(path,open_service) as service:
+        if qt:
             def request_group(batch):
-                data = subprocess.run([str(exe), str(path)+"-qt"], input=json.dumps(batch).encode()+b"\n",
-                                      capture_output=True, timeout=330, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-                items = json.loads(data.stdout)
-                if len(items) != len(batch):
-                    raise ValueError("Thiếu phản hồi Gemini.")
+                items=service(batch)
+                if len(items)!=len(batch):raise ValueError("Thiếu phản hồi Gemini.")
                 return items
             while len(output)<len(prompts):
                 batch=prompts[len(output):len(output)+tabs]
@@ -311,23 +342,24 @@ def run_lane(path, key, slot, prompts, tabs, release):
                 if any(item["status"] != "ok" for item in items):
                     break
         else:
-            with worker_profile(path,key,slot) as work, browser(work) as (host, control):
-                # One control connection per tab group, serialized target creation/closure.
-                mutex = threading.Lock()
-                class Control:
-                    def call(self, *args, **kwargs):
-                        with mutex:
-                            return control.call(*args, **kwargs)
-                def submit(prompt):
+            host,control=service
+            # One control connection per tab group, serialized target creation/closure.
+            mutex = threading.Lock()
+            class Control:
+                def call(self, *args, **kwargs):
+                    with mutex:
+                        return control.call(*args, **kwargs)
+            def submit(prompt):
+                result = tab_request(host, Control(), key, prompt, not slot)
+                if result[0] == "full" or (not slot and result[0] == "expired"):
                     result = tab_request(host, Control(), key, prompt, not slot)
-                    if result[0] == "full" or (not slot and result[0] == "expired"):
-                        result = tab_request(host, Control(), key, prompt, not slot)
-                    return result
-                with ThreadPoolExecutor(tabs) as pool:
-                    for i in range(0, len(prompts), tabs):
-                        output.extend(pool.map(submit, prompts[i:i+tabs]))
-                        if any(status != "ok" for status, _ in output):
-                            break
+                return result
+            with ThreadPoolExecutor(tabs) as pool:
+                for i in range(0, len(prompts), tabs):
+                    output.extend(pool.map(submit, prompts[i:i+tabs]))
+                    if any(status != "ok" for status, _ in output):
+                        break
+    if any(status!="ok" for status,_ in output):web_pool.release(path)
     return output
 
 
@@ -335,7 +367,43 @@ def state_file(profile, key):
     return QSettings(str(profile.ini.parent/(key+"-rotation.ini")), QSettings.IniFormat)
 
 
-def reply(profile, key, prompts, release):
+def _health(state,slot,status):
+    errors=int(state.value(f"errors/{slot}",0))+1
+    seconds=0
+    if status=="ok":errors=0
+    elif status in ("challenge","verify","verification"):seconds=300 if slot else 120
+    elif status in ("quota","expired","login"):seconds=300 if slot else 30
+    elif errors>=2:seconds=60 if slot else 15
+    state.setValue(f"errors/{slot}",errors)
+    state.setValue(f"reason/{slot}",status)
+    state.setValue(f"until/{slot}",time.time()+seconds if seconds else 0)
+    state.sync()
+
+
+def clear_session(profile,key,slot,delete=False):
+    import shutil
+    if slot<1 or delete and slot==1:raise ValueError("Không thể xóa tài khoản mặc định.")
+    path=folder(profile,key,slot)
+    root=path.parent
+    if root.is_symlink() or root.is_junction() or path.is_symlink() or path.is_junction() or path.resolve().parent!=root.resolve():
+        raise ValueError("Đường dẫn hồ sơ không hợp lệ.")
+    with exclusive(root/(key+".batch.lock")):
+        web_pool.release(path)
+        with exclusive(path.with_suffix(".lock")):
+            if path.exists():
+                trash=root/(".sd-signout-"+os.urandom(10).hex())
+                path.rename(trash)
+                shutil.rmtree(trash)
+            _health(state_file(profile,key),slot,"ok")
+
+
+def reply(profile, key, prompts, release, *, image_paths=()):
+    if image_paths:
+        if len(prompts)!=1:raise ValueError("Chỉ đính kèm ảnh cho một yêu cầu.")
+        prompts=[dict(prompt=prompts[0],image_paths=checked_images(image_paths))]
+    elif prompts:
+        forwarded=web_pool.forward(key,prompts)
+        if forwarded is not None:return forwarded
     root = folder(profile, key, 1).parent
     def limit(name):
         try:
@@ -356,37 +424,54 @@ def reply(profile, key, prompts, release):
                             and (folder(profile,key,n)/"Default").is_dir())
         cursor = int(state.value("last", 0))
         candidates.sort(key=lambda n: (n <= cursor, n))
-        candidates = [n for n in candidates+[0] if float(state.value(f"until/{n}",0)) <= time.time()]
+        blocked=candidates+[0]
+        candidates = [n for n in blocked if float(state.value(f"until/{n}",0)) <= time.time()]
+        if candidates==[0] and any(state.value(f"reason/{n}") in ("challenge","verification","verify") for n in blocked if n):
+            raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
         output = [None]*len(prompts)
         def work(job):
-            slot, indices = job
-            return run_lane(folder(profile,key,slot),key,slot,[prompts[i] for i in indices],min(tabs,8//size),release)
+            slot,indices,lane=job
+            path=folder(profile,key,slot) if slot else root/f"{key}-guest-{lane+1}"
+            capacity=min(tabs,8//size+int(lane<8%size))
+            return run_lane(path,key,slot,[prompts[i] for i in indices],capacity,release)
         while None in output:
             if not candidates:
-                raise ValueError("Hết hạn mức AI Web. Vui lòng thử lại sau.")
+                if any(state.value(f"reason/{n}") in ("challenge","verification","verify") for n in blocked):
+                    raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
+                if state.value("reason/0")=="quota":
+                    raise ValueError("Hết hạn mức AI Web. Vui lòng thử lại sau.")
+                raise ValueError("Phiên Web tạm nghỉ. Vui lòng thử lại sau.")
             pending = [i for i, value in enumerate(output) if value is None]
             size = min(len(pending),len(lanes),sum(bool(n) for n in candidates)) or 1
             wave, candidates = candidates[:size], candidates[size:]
-            jobs = [(n,pending[i::size]) for i,n in enumerate(wave)]
+            if wave==[0]:
+                size=min(count,(min(len(pending),8)+tabs-1)//tabs)
+                wave=[0]*size
+            jobs = [(n,pending[i::size],i) for i,n in enumerate(wave)]
             if wave[-1]:
                 state.setValue("last",wave[-1])
                 state.sync()
             with ThreadPoolExecutor(size) as pool:
-                for (slot, indices), results in zip(jobs, pool.map(work,jobs)):
+                batches=list(pool.map(work,jobs))
+                if wave[0]==0:
+                    statuses={s for batch in batches for s,_ in batch}
+                    reason=next((v for v in ("challenge","verify","verification","quota","expired","login") if v in statuses),None)
+                    _health(state,0,reason or next((v for v in statuses if v!="ok"),"ok"))
+                for (slot, indices,_), results in zip(jobs,batches):
                     if not results:
                         raise ValueError("Phản hồi Web trống.")
+                    failure=next((status for status,_ in results if status in ("challenge","verification","verify")),None)
+                    failure=failure or next((status for status,_ in results if status!="ok"),"ok")
+                    if slot:_health(state,slot,failure)
                     for index,(status,text) in zip(indices,results):
                         if status == "ok" and text.strip():
                             output[index] = text
-                        elif status == "quota":
-                            state.setValue(f"until/{slot}",time.time()+900)
-                            state.sync()
-                        elif status == "expired" and slot:
+                        elif status=="quota" or slot and status in ("expired","login","network","offline","unknown","timeout"):
                             continue
                         elif status in ("challenge","verification","verify"):
                             raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
                         else:
-                            reason = {"invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
+                            reason = {"image_login":"Cần đăng nhập để đính kèm ảnh.","attachment":"Phiên Web không nhận được ảnh đính kèm.","invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
                                       "timeout":"Quá thời gian chờ phản hồi.",
                                       "offline":"Mất kết nối.", "network":"Lỗi kết nối.",
                                       "expired":"Phiên đã hết hạn.", "full":"Hội thoại đã đầy.",
@@ -409,9 +494,11 @@ class WebChecks:
         def inspect():
             status = "unknown"
             try:
+                if action in ("login","open","check"):web_pool.release(path)
                 if action in ("login","open"):
                     with exclusive(path.with_suffix(".lock")):
                         launch(path, PROVIDERS[key][2], False).wait()
+                        if not slot:_health(state_file(self.profile,key),slot,"ok")
                 if not slot:
                     return
                 if not (path/"Default").is_dir():
@@ -419,6 +506,7 @@ class WebChecks:
                 else:
                     with self.gate, exclusive(path.with_suffix(".lock")), browser(path) as (host,control):
                         status,_ = tab_request(host,control,key,None,False)
+                        if status=="ready" and action=="login":_health(state_file(self.profile,key),slot,"ok")
                         if status == "ready" and float(state_file(self.profile,key).value(f"until/{slot}",0)) > time.time():
                             status = "quota"
             except Exception:

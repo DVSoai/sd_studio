@@ -19,7 +19,7 @@ PUBLISH = GROUPS["XUẤT BẢN"].split()
 FILES = dict(video="v",library="v",episodes="v",audio="a",srt="st",project="p",folder="v")
 FILES["current-project"]="p"
 PORTS = dict(zip("fvsaptc", ["Đầu vào","Video","Phụ đề","Âm thanh","Dự án","Văn bản","Điều kiện"]))
-PORTS.update(y="Đúng",n="Sai")
+PORTS.update(y="Đúng",n="Sai",e="Tập đã chọn")
 IO = {k:("f",v) for k,v in FILES.items()}
 IO.update(start=("","f"),schedule=("","f"),note=("",""),text=("f","t"),stt=("vac","s"),
           tts=("tsc","a"),translate=("stc","st"),dub=("vsc","vsapt"),edit=("vsac","p"),
@@ -29,6 +29,8 @@ IO.update({"download-urls":("f","v"),"download-episodes":("f","v"),"translate-lo
            "translate-srt":("sc","s"),"review-ai":("vsc","vsapt"),"open-edit":("vsapc","p"),
            "library-save":("vc","v"),"library-last":("v","v")})
 IO.update({k:("vc","fv") for k in PUBLISH})
+IO.update(episodes=("f","ev"))
+IO["download-episodes"]=("ef","v")
 CATEGORIES=["Lồng tiếng","Review AI","Phụ đề","Giọng đọc","Dựng và xuất","Tải và lưu","Xuất bản"]
 RECIPES=[]
 for k,title in zip(PUBLISH[:3],["YouTube","TikTok","Facebook"]):
@@ -129,8 +131,14 @@ def ordered(g,validate=True):
         if k=="youtube" and n["options"].get("PublishAt"):
             if n["options"].get("Privacy","private")!="private" or datetime.fromisoformat(n["options"]["PublishAt"]).astimezone()<=datetime.now().astimezone():
                 raise ValueError("Hẹn đăng YouTube cần thời điểm tương lai và quyền riêng tư.")
-        if k=="library-last" and not any(a["kind"]=="library-save" for a in result):
+        if k=="library-last" and not any(nodes[j]["kind"]=="library-save" for j in n["inputs"].values()):
             raise ValueError("Lưu video vào Kho trước khi lấy kết quả.")
+        if k=="episodes" and (n["options"].get("series") or not value or value.startswith("https://") or not Path(value.splitlines()[0]).is_file()):
+            o=n["options"]
+            if not value or not 1<=int(o.get("first",1))<=int(o.get("last",10))<=10000:
+                raise ValueError("Nhập mã hoặc link bộ phim và kiểm tra khoảng tập từ 1 đến 10.000.")
+            continue
+        if k=="download-episodes" and "e" in available:continue
         if k=="library":
             mode=n["options"].get("selection_mode","selected")
             if mode not in ("filter","selected"):raise ValueError("Cách chọn nguồn Kho không hợp lệ.")

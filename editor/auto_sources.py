@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 SITES={
-    "Hongguo":("hongguoduanju.com","novelquickapp.com","hainanyuyue.com"),
+    "Hongguo":("hongguoduanju.com","novelquickapp.com","hongguoshipin.com","hongguo.com","changdunovel.com","hongguoshiju.com"),
     "Huolong":("v.qq.com",),"WeTV":("wetv.vip",),"iQIYI":("iq.com",),
     "DramaBox":("dramaboxdb.com",),"MangoTV":("mgtv.com",),
     "Douyin":("douyin.com","iesdouyin.com"),"BiliBili":("bilibili.com","b23.tv"),
@@ -49,7 +49,7 @@ def series_id(source,url):
     return m[1]
 
 def scan(url,source=""):
-    source=site(url) or source
+    source=site(url) or {"hongguo":"Hongguo","huolong":"Huolong","Tự nhận diện":""}.get(source,source)
     with tempfile.TemporaryDirectory(prefix="sd-scan-") as tmp:
         folder=Path(tmp)
         if source in ("Hongguo","Huolong","MangoTV","DramaBox","WeTV","iQIYI"):

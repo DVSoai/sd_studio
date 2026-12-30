@@ -33,7 +33,7 @@ class Routing(unittest.TestCase):
             self.assertEqual(seen,[(1,["a","b"]),(3,["b"]),(0,["b"])])
             seen.clear()
             self.assertEqual(reply(ProfileWith(self.profile),CHAT,["b"],self.root),["B"])
-            self.assertEqual(seen,[(3,["b"]),(0,["b"])])
+            self.assertEqual(seen,[(0,["b"])])  # expired and exhausted accounts are cooling down
 
     def test_rotation(self):
         with patch("web_sessions.run_lane",return_value=[("ok","yes")]) as lane:

@@ -5,7 +5,7 @@ from auto_graph import PORTS, NAMES, IO
 
 COLORS=dict(zip("fvsaptc",("#42c989","#549ff6","#efa841","#34c7bb","#a3b5dc","#919ebb","#46bf86")))
 
-COLORS.update(y='#42c989',n='#f68492')
+COLORS.update(e='#9bbdff',y='#42c989',n='#f68492')
 
 class Block(QGraphicsItem):
     def __init__(self,view,n):

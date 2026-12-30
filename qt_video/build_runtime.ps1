@@ -6,6 +6,8 @@ $python=Get-Command python -ErrorAction Stop
 $output=Join-Path $project ("bin/"+$Configuration)
 $work=Join-Path $project 'bin/QtRuntimeBuild'
 if(!$DeployOnly){
+# Keep the --serve protocol and the main executable in the same build.
+& (Join-Path $PSScriptRoot 'build_guest.ps1') -Configuration 'QtRuntimeBuild/dist'
 & $python.Source -c "import websocket; assert hasattr(websocket,'create_connection')"
 if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
 & $python.Source -m PyInstaller --clean --noconfirm --onedir --windowed --name 'SD Studio' --contents-directory SDStudioRuntime `
@@ -61,12 +63,23 @@ $oldRuntime=Join-Path $backup 'SDStudioRuntime'
 $oldExe=Join-Path $backup 'SD Studio.exe'
 $stageRuntime=Join-Path $stage 'SDStudioRuntime'
 $stageExe=Join-Path $stage 'SD Studio.exe'
+$guest=Join-Path $output 'SDGeminiQt'
+$stageGuest=Join-Path $work 'dist/SDGeminiQt'
+$oldGuest=Join-Path $backup 'SDGeminiQt'
+if(!(Test-Path -LiteralPath (Join-Path $stageGuest 'SDGeminiQt.exe') -PathType Leaf)){throw 'Thiếu gói SDGeminiQt.'}
+if(Get-Process -Name 'SDGeminiQt' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $guest 'SDGeminiQt.exe') }){throw 'Gemini Qt đang chạy.'}
 try {
     if(Test-Path -LiteralPath $exe){[IO.File]::Move($exe,$oldExe)}
     if(Test-Path -LiteralPath $runtime){[IO.Directory]::Move($runtime,$oldRuntime)}
+    if(Test-Path -LiteralPath $guest){[IO.Directory]::Move($guest,$oldGuest)}
+    [IO.Directory]::Move($stageGuest,$guest)
     [IO.Directory]::Move($stageRuntime,$runtime)
     [IO.File]::Move($stageExe,$exe)
 } catch {
+    if(!(Test-Path -LiteralPath $stageGuest) -and (Test-Path -LiteralPath $guest)){
+        [IO.Directory]::Move($guest,$stageGuest)
+    }
+    if(Test-Path -LiteralPath $oldGuest){[IO.Directory]::Move($oldGuest,$guest)}
     if(!(Test-Path -LiteralPath $stageRuntime) -and (Test-Path -LiteralPath $runtime)){
         [IO.Directory]::Move($runtime,$stageRuntime)
     }
@@ -88,8 +101,8 @@ if ($Configuration -eq 'Release' -and (Test-Path -LiteralPath $oldExe) -and (Tes
                 $prior.Parent.FullName -ne $base -or ($prior.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
             if ((Resolve-Path -LiteralPath $prior.FullName).ProviderPath -ne $prior.FullName) { continue }
             $items = @(Get-ChildItem -LiteralPath $prior.FullName -Force)
-            if ($items | Where-Object { $_.Name -notin @('SD Studio.exe','SDStudioRuntime') }) { continue }
-            if ($items.Count -and ($items.Count -ne 2 -or !(Test-Path -LiteralPath (Join-Path $prior.FullName 'SD Studio.exe') -PathType Leaf))) { continue }
+            if ($items | Where-Object { $_.Name -notin @('SD Studio.exe','SDStudioRuntime','SDGeminiQt') }) { continue }
+            if ($items.Count -and ($items.Count -notin @(2,3) -or !(Test-Path -LiteralPath (Join-Path $prior.FullName 'SD Studio.exe') -PathType Leaf))) { continue }
             if (Get-ChildItem -LiteralPath $prior.FullName -Recurse -Force | Where-Object {
                 ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Extension -in @('.rnc','.rcomic','.sdproject','.sdfast','.mp4','.mov','.mkv','.srt','.wav','.db','.sqlite','.key','.hex')
             } | Select-Object -First 1) { continue }

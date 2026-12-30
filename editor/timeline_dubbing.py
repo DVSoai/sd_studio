@@ -97,7 +97,7 @@ def fast_speech_room(start, end, next_start, timeline_end, gap):
     return max(1, min(boundary, end + max(0, allowance)) - start)
 
 
-def create_dubbing(clips, options, manual, position, rate, keep_original, keep_dubbed, cover, progress, videos=(), stop=None):
+def create_dubbing(clips, options, manual, position, rate, keep_original, keep_dubbed, cover, progress, videos=(), stop=None, canvas_width=None, max_lines=1):
     options.directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".dubbing-", dir=options.directory) as temporary:
         work = Path(temporary)
@@ -172,9 +172,15 @@ def create_dubbing(clips, options, manual, position, rate, keep_original, keep_d
             dubbed.append((start, min(MAX_TIME, start + length), translated))
         if options.source != "manual":
             originals = original_cues
+        from auto_subtitles import format_subtitle_cues, dubbing_number
+        columns = dubbing_number("stt-line-width",20,80,54)
+        def display(rows):
+            return format_subtitle_cues(rows,columns,canvas_width,mark_continuations=True,max_lines=max_lines)
         if keep_original:
+            originals = display(originals)
             write_cues(stage / "Phu-de-goc.srt", originals)
         if keep_dubbed:
+            dubbed = display(dubbed)
             write_cues(stage / "Phu-de-long-tieng.srt", dubbed)
         from auto_subtitle_cover import detect
         covers = detect(videos, originals, work, progress) if cover else {}

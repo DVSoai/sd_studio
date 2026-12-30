@@ -165,7 +165,12 @@ class Tests(unittest.TestCase):
         agent.command("auto")
         agent.ask("Chuyển giúp tôi tới nơi tạo giọng")
         self.wait(lambda:events.count("TTS")==2)
+        history=list(agent.history)
+        self.assertTrue(history)
         agent.command("close")
+        agent.command("open")
+        self.assertEqual(agent.history,history)
+        agent.command("clear")
         self.assertFalse(agent.history)
 
     def test_continue(self):

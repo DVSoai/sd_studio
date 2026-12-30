@@ -34,12 +34,75 @@ def timestamp(ms):
     return f"{hours:02}:{minutes:02}:{seconds:02},{remainder:03}"
 
 
-def export_srt(path, clips):
-    text_clips = sorted((clip for clip in clips if clip.kind == "text" and clip.watermark is None and getattr(clip, "logo", None) is None),
-                        key=lambda clip: clip.start)
-    if not text_clips:
+def subtitle_clip(clip):
+    return (clip.kind == "text" and not any(getattr(clip, k, None) is not None
+            for k in ("watermark", "logo", "waveform")) and bool(clip.text.strip()))
+
+
+def target_path(path, suffix):
+    from pathlib import Path
+    path = Path(path)
+    if suffix not in (".srt", ".ass"):
+        raise ValueError("Định dạng xuất phụ đề được hỗ trợ là SRT hoặc ASS.")
+    return path if path.suffix.lower() == suffix else path.with_suffix(suffix)
+
+
+def file_state(path):
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    if not path.is_file():
+        raise ValueError(f"Đích xuất không phải là một tệp: {path}")
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def confirm_target(parent, path, reference=None):
+    from PySide6.QtWidgets import QMessageBox
+    state = file_state(path)
+    if reference and (path.resolve() == reference.resolve() or
+                      (state and reference.exists() and path.samefile(reference))):
+        raise ValueError("Hãy chọn tên hoặc thư mục khác để giữ tệp media tham chiếu.")
+    if state:
+        title = "Thay tệp giọng đọc" if path.suffix.lower() == ".wav" else "Thay tệp phụ đề"
+        if QMessageBox.question(parent, title, f"Thay thế {path.name}?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return False
+    return True
+
+
+def export_srt(path, clips, *, replace=False):
+    rows = sorted(((c.start, c.end, c.text) for c in clips if subtitle_clip(c) and c.end > c.start),
+                  key=lambda row: row[0])
+    if not rows:
         raise ValueError("Timeline chưa có lớp chữ để xuất SRT.")
-    write_cues(path, [(clip.start, clip.end, clip.text) for clip in text_clips])
+    if replace:
+        publish_srt(path, rows)
+    else:
+        write_cues(path, rows)
+
+
+def publish_srt(path, cues, *, expected=...):
+    """Write user exports beside the destination. Internal jobs still use exclusive write_cues."""
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    rows = [(a,b,"\n".join(line for line in t.strip().splitlines() if line.strip()))
+            for a,b,t in cues if t.strip() and 0 <= a < b]
+    if not rows:
+        raise ValueError("Chưa có phụ đề thật để xuất.")
+    rows.sort(key=lambda row:row[0])
+    with TemporaryDirectory(dir=path.parent, prefix=".sd-srt-") as temp:
+        stage = Path(temp)/"captions.srt"
+        stage.write_text("\n\n".join(f"{i}\n{timestamp(a)} --> {timestamp(b)}\n{text}"
+                           for i,(a,b,text) in enumerate(rows,1))+"\n", encoding="utf-8-sig")
+        if expected is not ... and file_state(path) != expected:
+            raise ValueError("Tệp phụ đề đã thay đổi trong lúc xử lý. Hãy chọn lại nơi lưu.")
+        stage.replace(path)
+    try:
+        from media_picker import remember
+        remember(3,[path])
+    except (ImportError, OSError):
+        pass
 
 
 def write_cues(path, cues):

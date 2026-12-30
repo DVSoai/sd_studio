@@ -1,12 +1,12 @@
-# SD Studio · Backlog 219 và đối chiếu Rinachi 221–223
+# SD Studio · Backlog 219 và đối chiếu Rinachi 221–224
 
 ## Quy tắc đối chiếu cho mọi hạng mục
 
-- [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (hiện là 223). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
+- [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (giao diện hiện là 224, đối chiếu mã 224 khi có và ghi rõ nếu dùng mã 223). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
 - [ ] Mở bản gốc đối chiếu bố cục, icon, menu và hành vi từng nguồn với SD Studio. Giữ ứng dụng Python Qt hoạt động độc lập.
 - [ ] Ghi lại module và hàm đã đối chiếu, kết quả build, dữ liệu thử thật trên Release, phần chỉ kiểm tra qua mã và sai khác còn lại. Đề xuất cải tiến thêm đưa vào hàng chờ theo thứ tự.
 
-## Bảng kiểm SD Studio theo Rinachi 221–223
+## Bảng kiểm SD Studio theo Rinachi 221–224
 
 **Cập nhật 30/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
 
@@ -14,9 +14,83 @@
 
 | Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
 |---:|---:|---:|---:|---:|---:|
-| 63 | 34 | 9 | 10 | 6 | 4 |
+| 63 | 36 | 8 | 11 | 5 | 3 |
 
-[Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223)
+[Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223) · [Hàng chờ 224](#thay-doi-224)
+
+<a id="ai04-224"></a>
+### AI04 · AI MCP · 30/12/2026
+
+| Phạm vi | Đối chiếu và kết quả |
+|---|---|
+| ✅ Rinachi 224 | Tạm bật và lưu AI MCP, giữ nguyên Tự thực hiện. Gõ bằng Enter khi chưa có khóa. “Mở Kho video” mở Kho trực tiếp, “Mở Kho” hiện yêu cầu thiết lập API. Đã tắt lại AI MCP, lưu và kiểm tra nút trên thanh công cụ về trạng thái ban đầu. |
+| ✅ Mã 223 | Đọc mã lệnh Python trong `Desktop\dichnguoc\studio_223\features\ai_mcp`. Đối chiếu `dialog.AiMcpDialog.send/open_video_library_command/sync_shared_connection/update_busy_feedback/set_input_task`, `shared_sources.shared_source_order/load_shared_connection/request_shared`, `tools.McpGateway.handle/GuiTools._execute/safe_widget/inspect_ui`, `context_budget.initial_tools`, `agent.AgentWorker.execute_single/wait_for_input`, `privacy.public_data/scrub_text`, `reply_recovery.cacheable/saved_result_reply`. |
+| ✅ Python Qt | Cửa sổ chat, biểu tượng, trạng thái API, nút Thiết lập AI, thời gian chờ, Nhật ký, hỏi bổ sung, xác nhận, Dừng. Giữ thêm lệnh tắt “Mở Kho” của SD. Chọn API chỉ định hoặc lần lượt nguồn API đang bật. Không tự đổi sang Gemini Web hoặc ChatGPT Web. |
+| ✅ Công cụ | 54 công cụ đăng ký trong `mcp_gateway.py`, 47 lệnh nhanh trong `ai_agent.py`. JSON-RPC nội bộ, kiểm tham số và nhóm theo trang, yêu cầu thêm công cụ, thăm dò 30 ms, chặn phản hồi đến sau khi hủy, ghi nhận thao tác đã thực hiện để tránh lặp khi mất phản hồi. Che khóa, cookie, token và chữ ký trong dữ liệu có cấu trúc. Không mở cổng mạng điều khiển. |
+| ✅ Release | Đối chiếu 56 module đóng gói với mã nguồn. 173 kiểm thử đạt, gồm 23 bài AI04. API mô phỏng qua localhost có lượt hỏi bổ sung và điền nháp TTS, kiểm thử gọi công cụ và quay về JSON. Không tính là gọi nhà cung cấp thật. |
+| ✅ Thử tại máy | Chạy Qt từ mã đóng gói của Release bằng hồ sơ tạm, kiểm tra hai lệnh Kho qua Enter. MCP chọn WAV, bài thử bấm xác nhận STT, Whisper base nhận dạng WAV 6,06 giây thành SRT. Xuất nháp TTS bằng Piper được WAV 2,728 giây ở 22.050 Hz. Đổi nội dung phụ đề giữ mốc 100–960 ms. Mở mẫu Auto, thêm và sửa ghi chú. Fast Edit thêm MP4, chặn trùng và chọn Review tóm tắt. |
+| ✅ Edit Video | Sửa lỗi chuyển đường dẫn chuỗi thành `Path` khi chèn MP4 từ Kho. Kiểm tra tiến trình Edit Video của EXE, nhập MP4 3 giây, thêm chữ, tua, cắt, di chuyển, chỉnh kiểu chữ, tắt tiếng, hoàn tác và làm lại, thêm lớp, lưu rồi đọc lại cả MP4 và chữ (bắt đầu 900 ms, dài 4.200 ms, màu #FFBB00). |
+| ✅ Hội thoại và icon | So sánh 27/27 tệp .pyc AI MCP của 223 và 224 đều khớp. Đọc thêm `AiMcpDialog.disable/open_chat/clear_chat/stop/bubble/shutdown` và `ChatLauncher.set_unread/reposition`. Đã mở, đóng bằng Yes rồi mở lại trên 224. Bản Qt giữ cửa sổ, tin nhắn, giờ gửi, nút Thiết lập AI và trạng thái Nhật ký trong cùng phiên. Đóng dừng tác vụ của trợ lý. Thu nhỏ giữ tác vụ và hiện nút AI 62 px cùng số chưa đọc. Clear xóa hội thoại, nhật ký và kết quả tạm. Không ghi hội thoại ra đĩa. |
+| ✅ Tác vụ theo mã | Đối chiếu `GuiTools.start_job/_execute/cancel_jobs`. Trả job_id, chờ tối đa 120 giây, kiểm tra kết quả, dừng và giới hạn 30 lượt. Nhận dạng trực tiếp bằng model đã cài, dịch nhiều câu, khớp số câu và nguồn khi áp dụng. Trên Edit Video dùng `format_subtitle_cues` theo chiều rộng dự án với 1–3 dòng, mặc định 1. Mã 223 dùng kết quả STT có mốc ở luồng này, không có công cụ OCR riêng trong danh sách AI MCP. |
+| ✅ Auto và Fast Edit | Đối chiếu `validate_workflow` và `_execute`. Kiểm tra ID, kiểu dữ liệu, cổng, chu trình và giới hạn 200 khối/1.000 cạnh. Nạp đồ thị thử, nối TTS sau văn bản, sửa/xóa khối. Fast Edit đọc hàng đợi, sửa theo lô, chọn mẫu, mở ngăn, đặt lại và gọi luồng xử lý, xuất SRT/MP3 qua giao diện. Đã thử Review tóm tắt, 48 FPS, tốc độ 1,25 và ngăn Xuất với MP4 3 giây. |
+| ✅ Timeline nâng cao | Hỗ trợ đặt mốc clip, thuộc tính hình, chữ, âm thanh, cắt, tách nền, đổi tên và âm lượng lớp, tách/xóa clip, gỡ lớp trống và gọi hộp chức năng. Đã thử đổi tên, gain 1,4, cắt trái 15%, opacity, căn phải, giãn dòng, chia chữ, chèn kết quả STT và đọc lại dự án. |
+| 🧪 Còn kiểm chứng | Bản dịch thử tại localhost trả dữ liệu cố định, chia thành hai đoạn từ 500 đến 6.500 ms không chồng thời gian, cần khóa để kiểm chứng nhà cung cấp thật. Chưa thử xuất bản, hủy lượt tải thật, giá/hạn mức hoặc tất cả tùy chọn theo từng nhà cung cấp. SD giới hạn điều khiển Qt, tham số Auto và đường dẫn khả dụng theo danh sách cho phép, không cho AI truy cập tùy ý. Không tuyên bố đồng nhất mọi tham số hoặc từng pixel. |
+| Minh chứng cục bộ | [Chat](bin/ai04/setup.png) · [Nhật ký](bin/ai04/events.png) · [Kiểm thử](bin/ai04/release-tests.log) · [Luồng Qt](bin/ai04/advanced.log) · [Sau khi mở lại](bin/ai04/reopen.png) · [Biểu tượng thu nhỏ](bin/ai04/launcher.png) · [Piper](bin/ai04/voice.log). Tệp trong bin chỉ có trên máy thử. |
+
+<a id="ai03-224"></a>
+### AI03 · API đám mây · 30/12/2026
+
+| Phạm vi | Đối chiếu và kết quả |
+|---|---|
+| Giao diện | Đã mở Cấu hình AI trên Rinachi 224 và kiểm tra hộp Anthropic · Claude, các nút, URL, trạng thái đỏ khi tải model thiếu khóa. Không lưu thay đổi trên Rinachi. [Claude](bin/ai03/claude.png) · [Thiếu khóa](bin/ai03/missing.png) · [Gemini](bin/ai03/gemini.png) · [API tương thích](bin/ai03/compatible.png) |
+| Mã 223 | `translation_api_dialog` (dán, hiện/ẩn, tải model, xác minh, hủy), `speech_to_text/llm_translation` (endpoint, _request_translation, _validated_translations), `ai_mcp/providers.routes`, `connection.validate_connection`, `catalog.fetch_models`, `http_client.headers/error_category`, `inference.normalize_reply` và `shared_sources.load_shared_connection`. |
+| Nguồn | Claude dùng Messages. Gemini dùng danh mục riêng và Chat Completions cho dịch. DeepSeek tắt thinking. Groq và xAI Grok là hai dịch vụ riêng. Như danh sách thẻ 224, dùng thẻ API tương thích OpenAI cho Grok với `https://api.x.ai/v1/chat/completions`. Biến tùy chọn của SD là `SD_STUDIO_AI_API_KEY`, riêng địa chỉ Grok trên dùng `XAI_API_KEY`. Giữ khóa cũ đã lưu trong hồ sơ SD. |
+| Kiểm tra | Lọc model không phù hợp, phân trang, chống lặp, hủy tải, kiểm tra câu dịch theo ID và loại phản hồi bị cắt. Lỗi HTTP không hiển thị nội dung thô của máy chủ. Không dùng khóa người dùng hoặc dữ liệu dự án. |
+| Máy chủ thật | GET danh mục không khóa trên Anthropic và xAI đều trả HTTP 401. Qua thẻ API tương thích OpenAI, hộp Qt từ Release tải được [491 model công khai OpenRouter](bin/ai03/catalog.png) sau lọc. |
+| Release | Đã đối chiếu 50 module đóng gói với mã nguồn, [148 bài hồi quy đạt](bin/ai03/release-tests.log). Hộp Qt 620 × 566 tải model và dịch thử qua HTTP localhost, lưu khóa giả bằng DPAPI, mở lại đúng cấu hình trong hồ sơ tạm. Chạy EXE trực tiếp với `--ai-inference` và `--translate-batch` qua localhost. Trả đúng “Xin chào”, “Cảm ơn” theo ID khi máy chủ đảo thứ tự. |
+| Cần kiểm thử | Chưa có khóa Claude hoặc xAI. Chưa kiểm chứng sinh nội dung có xác thực trên đám mây. Phản hồi thành công của hai giao thức này mới được mô phỏng. Khi có khóa, kiểm tra danh mục theo quyền, dịch thử, dịch nhiều câu, Chat/MCP và xử lý hết hạn mức. Không ghi khóa vào backlog hay log. |
+
+<a id="ai02-224"></a>
+### AI02 · Phiên Web · 30/12/2026
+
+| Phạm vi | Đối chiếu và kết quả |
+|---|---|
+| Chuẩn đối chiếu | Đã mở Thiết lập chung trên Rinachi 224, xem Cấu hình AI, hai tab tài khoản, biểu tượng và Cài đặt luồng. Dùng mã 223 theo chỉ định. Chưa kết luận thay đổi nội bộ 224. [Gemini](bin/ai02/gemini.png) · [ChatGPT](bin/ai02/chatgpt.png) · [Cài đặt luồng](bin/ai02/flow.png) |
+| Mã đã đọc | `system_tools/account_dialog.WebProfilesDialog._refresh`, `WebConcurrencyDialog._update_summary`, `speech_to_text/online_profiles` (tạo, đổi tên, xóa, chọn và sao chép), `web_health.WebHealth`, `web_translation_browser` (phục hồi, tải ảnh), `web_attachments`, `persistent_web_process.BrowserLane`, `multi_web_service.MultiService`, `multi_web_process.BrowserGroup` và `chatgpt_chromium`. |
+| Hồ sơ | SD dùng dữ liệu riêng. Chuyển hồ sơ, đăng xuất, xóa sau xác nhận, giữ tài khoản mặc định, đọc lại danh sách cũ. Kiểm tra đăng nhập bằng giao diện Web. Có thêm nút Mở phiên khách ChatGPT để người dùng tự xác minh. |
+| Điều phối | Trình duyệt riêng theo nguồn, hồ sơ và làn khách. Mỗi yêu cầu mở tab mới. Giới hạn 8 tab đồng thời mỗi nguồn, mặc định 2 × 4. Tiến trình con dùng chung dịch vụ cho văn bản qua pipe cục bộ. Đóng khi ứng dụng thoát hoặc nhàn rỗi khoảng 10 phút. Hội thoại đầy hoặc phiên khách hết hạn thử lại một lần. Giữ kết quả thành công khi chuyển tài khoản. Dừng nếu cần xác minh. |
+| Ảnh | Hỗ trợ tham số `image_paths` cho một yêu cầu Web chỉ định nguồn, kiểm tra dữ liệu tối đa 4 PNG/JPEG/WebP, mỗi ảnh tối đa 8 MiB. Ảnh xử lý tại tiến trình gọi, không chuyển đường dẫn qua pipe, không chuyển sang nhà cung cấp khác. |
+| Thử Release | Đối chiếu 47 module trong EXE với mã nguồn. 54 bài chạy từ mã nguồn và 133 bài hồi quy nạp module từ Release đều đạt, có phần trùng nhau. Đã mở hai tab 730 × 650 và bảng luồng 520 × 534 trong bộ kiểm thử Qt. Không tràn ngang, không thay đổi khi chỉ xem. |
+| Thử Web thật | Hai lần gọi `SD Studio.exe --ai-inference` qua dịch vụ dùng mã Release trong bộ kiểm thử. Gemini khách trả đúng 42 (9,1 giây) và 19 (8,2 giây), cùng PID 25432. ChatGPT khách yêu cầu xác minh (2,8 giây). Gemini khách khóa Files, yêu cầu đăng nhập (4,5 giây), không gửi câu hỏi thiếu ảnh. Dùng hồ sơ tạm. |
+| Còn kiểm thử | Chưa kiểm chứng ChatGPT trả lời sau xác minh, gửi ảnh thành công hay chuyển tài khoản đã đăng nhập thật. Hết hạn mức, phục hồi và hội thoại đầy chỉ thử bằng mô phỏng. Chưa so câu trả lời trực tiếp trên Rinachi. |
+
+<a id="su02-224"></a>
+### SU02 · Xuất phụ đề · 30/12/2026
+
+| Phạm vi | Đối chiếu và kết quả |
+|---|---|
+| Giao diện | Đã mở Phụ đề ở 223 và sau khi người dùng cập nhật lên 224. Bản mới giữ nguyên bốn đoạn của sd-guest-sample.wav và hiển thị Đã kết nối. Kiểm tra nút xuất, hộp chọn giọng 223, kiểu chữ, biểu tượng âm thanh và hộp lưu. [SD Studio](bin/su02test/page.png) · [Kiểu chữ](bin/su02test/style.png) |
+| Mã gốc | Đọc bytecode trong `Desktop\dichnguoc\studio_223`, gồm `subtitle_editor/page.export`, `_is_reference_file`, `voice_dialog`, `document.write_subtitles/_publish/export_outputs/_render_audio`, `subtitles.export_srt`, `video_editor/subtitle_cues`, `auto_subtitles/dialog`, `voiceover/dialog`, hai `settings_ui`, `editor_v2` và `fast_edit/page`. Chưa có mã 224 tại thời điểm thử. |
+| Tệp đích | Xác nhận trên tên đích sau đổi đuôi, mặc định Không, kiểm tra WAV riêng, bảo vệ cả liên kết cứng của media. Tệp cũ giữ nguyên nếu hủy hoặc tạo giọng thất bại. Kiểm thử khôi phục khi thay WAV lỗi và từ chối nếu tệp thay đổi trong lúc tạo giọng. Cập nhật Kho khi xuất. |
+| Chia dòng | Tạo phụ đề và lồng tiếng cho chọn 1–3 dòng, mặc định 1. Đo theo 80% chiều rộng khung và giới hạn cột, chia mốc theo số ký tự không phải khoảng trắng. Cờ nối lưu trên clip phụ đề lồng tiếng. Loại logo, watermark, đồ họa sóng âm và chữ trống. SD chủ động bảo vệ định dạng đích và lọc thêm các lớp trang trí. |
+| Bản đối chứng | [SRT gốc](bin/su02test/Rinachi224.srt) và [SRT SD](bin/su02test/sample.srt) giống từng byte, 241 byte. [ASS gốc](bin/su02test/Rinachi224.ass) và [ASS SD](bin/su02test/sample.ass) giống từng byte, 873 byte. Cùng 4 câu và kiểu chữ mặc định. FFmpeg đọc thành công cả SRT và ASS của SD. |
+| Release | `bin/Release/SD Studio.exe` SHA-256 `593831B6BF3B47A710F56BB14A7B28C571FAA04421BAD39C50B55F7CEEB37520`. Kiểm 43 module trước triển khai. [123 kiểm thử đạt](bin/su02test/release-tests.log). Chạy EXE với --test-subtitle-editor để trích khung MP4 và xuất SRT mẫu. Nạp module từ EXE để chạy Qt, xuất thực [Fast Edit](bin/su02test/FastEdit.srt) 6 đoạn, [Edit Video](bin/su02test/EditVideo.srt) 12 đoạn với 6 cờ nối. Giả lập lựa chọn tệp và câu trả lời xác nhận khi thử ghi đè ở hai màn hình này. |
+| Giọng đọc | Từ 6 câu ST04, xuất [SRT](bin/su02test/SU02.srt), [ASS](bin/su02test/SU02.ass) và [WAV Piper](bin/su02test/SU02.wav) PCM 16 bit mono 24 kHz, đúng 36 s, có tiếng đủ 6 câu, RMS bằng 0 giữa 5 khoảng nghỉ. [Số đo](bin/su02test/checked.json). Chưa so âm thanh với Rinachi cùng giọng. Chưa chạy lại từng nguồn trực tuyến ở bước này. |
+
+<a id="st04-223"></a>
+### ST04 · Dịch hội thoại dài · Rinachi 223
+
+| Phạm vi | Thực hiện và đối chiếu |
+|---|---|
+| ✅ Màn STT | Đã mở Rinachi, kiểm tra bố cục, nguồn dịch riêng, icon mở tệp, phát, thêm và hộp hàng đợi 0/5. SD giữ chọn từ Kho qua chuột phải trên nút Chọn tệp hoặc ô đường dẫn. [Ảnh Qt SD](bin/st04test/page-release.png) |
+| ✅ Mã tham chiếu | Đọc bytecode 223 trong `Desktop\dichnguoc\studio_223\features\speech_to_text`. Đã theo `page.build`, `session_options.task_translation_profile`, `jobs.transcribe.translate_pending`, `translate_texts`, `llm_translation.translate_with_online`, `DialogueReview.prepare/revise/_revise_part`, `direct_voiceover.translate_direct`, `translation_bounds`, `online_repairs.prefetch`, `dialogue_quality` và `long_jobs.cached_result`. |
+| ✅ Dịch và kiểm tra | Giữ lựa chọn và ngữ cảnh của từng mục khi thêm. STT chia 50 câu, Web/API mặc định 20/50, giới hạn 3.000/4.500 ký tự và 1.200 ký tự mỗi mảnh. Dùng tối đa ba câu lân cận mỗi phía, tham chiếu tên, xưng hô và phong cách. Dịch STT bằng LLM có bước ghi chú, rà soát bản nháp, hoàn thiện lời thoại. Dịch lồng tiếng trực tiếp không dựng cốt truyện. |
+| ✅ Xử lý gián đoạn | Chỉ chấp nhận câu gắn đúng mã, ghép mảnh về đúng vị trí, thử lại câu thiếu. Đổi nguồn chỉ khi tác vụ cho phép. Dữ liệu tạm lưu ở `Profile/.recovery` và dọn sau khi hoàn tất. Khi chạy lại cùng tệp thường, model, ngôn ngữ và đường dẫn đầu ra, dùng lại kết quả nhận dạng nếu tệp chưa đổi. Không lưu lại nhận dạng cho ghép ảo .rnv. |
+| ✅ Lỗi phát hiện từ Gemini | Một lượt trả dạng cặp gốc và bản dịch ở dòng 21–40. Đã tách bản nháp khỏi dòng yêu cầu, kiểm tra nội dung thay vì chỉ đếm câu, số và tên. Chạy lại dữ liệu có lỗi thu được 20/20 câu đích. |
+| ✅ Release | `bin/Release/SD Studio.exe` SHA-256 `D53BD56CB23C1F8DD1E2A2D1FE45D17749773B59553CD94878B82D2E8EBC55AE`. 66 bài trên các module trích từ EXE đạt. Trước lần sửa xử lý cặp Anh–Việt cuối cùng, 70 bài hồi quy Fast Edit và chọn Kho cũng đã qua. |
+| ✅ Whisper và M2M100 | `bin/stt-test/repeated212.wav` nhận dạng Base, [SRT gốc](bin/st04test/ST04-base.srt) và [SRT tiếng Việt](bin/st04test/ST04-vi.srt) đều có 6 đoạn, 0 ms lệch đầu và cuối mỗi đoạn. Mẫu dài 102 câu chia 50 + 50 + 2. Khác lượt Whisper có thể ra 3 hoặc 6 đoạn trên mẫu lặp này. So mốc dịch phải lấy cùng lượt. |
+| ✅ Gemini Web | Mẫu tự tạo 51 câu Anh → Việt qua EXE cuối. Hết 132 giây, tự thử lại lô 1–20. [Kết quả](bin/st04test/gem-checked.json) đủ 51 dòng, đúng tên Lan, Minh và số ở cả 51 vị trí, không lẫn cặp gốc và dịch. Ba mẫu thoại lặp lại 17 lần mỗi mẫu. |
+| 🧪 Giới hạn kiểm tra | Đã mô phỏng lỗi mạng, câu thiếu, khóa tên thay đổi, chuyển nguồn và tiếp tục khi chạy lại. Chưa ngắt mạng máy thật, chưa chạy cùng 51 câu trong Rinachi. Rà soát từng nguồn và đánh giá chất lượng ngữ nghĩa trên phim dài thuộc ST03 đang hoãn. SD xử lý từng lô tuần tự để dùng câu trước, chưa đo tốc độ so với xử lý song song trong bản gốc. |
 
 <a id="st02-223"></a>
 ### ST02 · Chọn phần cứng nhận dạng · Rinachi 223
@@ -41,7 +115,7 @@
 
 | Trạng thái | Phạm vi | Đối chiếu và kết quả |
 |---|---|---|
-| ✅ | Đóng gói | Đọc chỉ dẫn bytecode 223 của `app_paths`, `model_storage`, `launch_environment`, `features.tts.jobs`, `offline_models`, `speech_to_text.gpu_runtime`, `story_translation.manga_resources`, `processor`, `manga_download.runtime_client`, Auto và Fast Edit. SD dùng các bộ chạy riêng, mang theo cả model đã cài để chuyển máy. |
+| ✅ | Đóng gói | Đọc chỉ dẫn bytecode 223 của `app_paths`, `model_storage`, `launch_environment`, `features.tts.jobs`, `offline_models`, `speech_to_text.gpu_runtime`, `story_translation.manga_resources`, `processor`, `manga_download.runtime_client`, Auto và Fast Edit. SD dùng các bộ chạy riêng. Bản Portable đã kết thúc thử nghiệm và đã xóa. |
 | ✅ | Hồ sơ độc lập | Dùng `%LOCALAPPDATA%\SD Studio\Profile`. Đã chuyển 1.081 tệp trên máy thử và sửa 3 tham chiếu Fast Edit. Không dò thư mục Rinachi, không tự chuyển tiếp EXE ngoài SD. Tên định dạng cũ để tương thích khi người dùng nhập dự án. |
 | ✅ | Fast Edit, Auto và Kho | Python nhúng, FFmpeg, FFprobe. EXE di động xuất H.264 + AAC 8,023 s và 8,000 s, tạo và đọc lại .rnv hai nguồn. |
 | ✅ | Giọng, dịch, OCR | Đã tạo tệp WAV bằng Piper và VieNeu, dịch Anh → Việt bằng M2M100 CT2, thử RapidOCR, kiểm tra Manga CPU. Whisper Base nhận được lời nhưng sai một số từ và OCR nhầm chữ O với số 0 trên mẫu. |
@@ -49,7 +123,16 @@
 | 🟨 | WinForms | Bỏ giao diện trùng trong dịch vụ, tám tệp nguồn nghỉ dùng được loại trong build.ps1. Bản di động không kèm trình nhúng SDVideoQt và WebLive cũ. Vẫn cần SDStudio.Services.exe cho một số tiện ích hệ thống và trao đổi trạng thái. |
 | 🧪 | Chưa kiểm trên máy thứ hai | Windows x64 khác, driver NVIDIA/AMD/Intel, lịch Auto cũ, tài khoản thật, cơ chế đăng nhập lại, thiết bị ghi âm và bộ giọng Windows. Không mang theo tài khoản, khóa, driver hay dữ liệu dự án. |
 
-Bản mang đi là toàn bộ `bin/Portable/SD Studio` (14,17 GiB), chạy `Mo SD Studio.cmd`. Dùng đường dẫn ngắn có quyền ghi. Máy build cần chuẩn bị Python, Qt, runtime TTS, OCR và công cụ media trước khi dùng `tools/setup_workers.ps1`, `build.ps1`, `tools/pack_portable.py`. Kiểm tra bằng `python -B -X utf8 tools/test_portable.py "bin/Portable/SD Studio"`. Giữ thư mục đích cũ ở nơi riêng khi đóng gói bản tiếp theo. Không đưa runtime hoặc model lên Git.
+**Hướng phát hành đã chốt** — Chỉ gửi một `SD Studio Setup.exe` khi ứng dụng hoàn thiện. Chưa cài trên máy khác. Không dựng lại bản Portable 14,17 GiB mặc định. Không đưa model, tài khoản, khóa hay các gói cài lên Git.
+
+| Trạng thái | Hạng mục | Bằng chứng và việc còn lại |
+|---|---|---|
+| ✅ | Dọn bản thử | Đã xóa `bin/Portable/SD Studio` và các gói nén dở. Giữ Release cùng 13 thư mục model gốc. |
+| 🧪 | Một EXE, cài theo nhu cầu | Đối chiếu mã 223 của `bootstrap_installer`, `bootstrap_release_manifest`, `features.collections.resources`. Mã thử ở `tools/setup`. Đóng gói từ Release, loại AI/models. Bốn tài nguyên đề xuất trong Trung tâm là Whisper Small, M2M100, VieNeu, RapidOCR. Tách riêng thư viện VieNeu, Python 3.12 cho giọng cục bộ, llama và CUDA. Cần đo lại dung lượng lõi, kiểm thử từng tính năng trên máy sạch. |
+| 🧪 | Cập nhật độc lập | Thử bằng gói nhỏ trên HTTP loopback, ký Ed25519 và kiểm từng tệp bằng SHA-256. Có kiểm phiên bản, tải tiếp, chờ đóng ứng dụng khi cập nhật qua menu, lưu model, phát hiện bản hỏng và phục hồi chuyển phiên bản bị gián đoạn. Chạy `python -B tools/setup/test_release.py`. Chưa kiểm thử bộ phát hành thật. |
+| ⬜ | Khi sẵn sàng phát hành | Chốt máy chủ HTTPS riêng, khóa ký chính thức, sao lưu khóa, ký EXE Windows và thử máy thứ hai. Dùng `tools/setup/build_setup.ps1 -Feed <URL HTTPS> -Version <x.x.x.x>` sau khi build Release. Chỉ đưa nội dung thư mục `bin/Setup223/feed` lên máy chủ, giữ gói cũ cho máy chưa cập nhật, đưa `release.signed` lên cuối cùng. Gửi mỗi EXE cho người dùng. Chưa phát hành. |
+
+Khóa ký thử nằm trong `%LOCALAPPDATA%\SD Studio\BuildKeys` được Windows DPAPI bảo vệ. Khóa này tách biệt với khóa dự án. Chỉ nhúng khóa công khai vào trình cài.
 
 <a id="tt03-223"></a>
 ### TT03 · Hồ sơ giọng clone · Rinachi 223
@@ -182,6 +265,20 @@ Vị trí đọc SD dùng QSettings theo thư mục chương và tỷ lệ trong
 - `qt_video/test_ma04_release_live.py` gọi tiến trình EXE cho cả 5 nguồn. Đã giải mã đủ 102 trang và kiểm tra 5 CBZ. Dừng DESIRES, giữ nguyên 2 ảnh và tải tiếp đủ 24 trang. MangaKatana lần đầu hết thời gian chờ đọc, lần hai chạy riêng thành công. Đã sửa và thử ảnh bìa lazy-src.
 - Kiểm thử Qt với mã từ EXE và Kho tạm đã tìm, chọn, tải DESIRES, mở từ Kho, đọc tiếp và xuất CBZ. Thử nhiều thư mục và đổi zoom trên dữ liệu mô phỏng. Kho SD mặc định trên máy đang trống. Không nhập lịch sử hoặc ảnh từ Kho Rinachi. Không tải lại 5 chương bằng Rinachi để so từng tệp.
 
+<a id="thay-doi-224"></a>
+### Thay đổi 224 · Chờ đến lượt sau các mục đã xếp trước
+
+Đối chiếu ngày 30/12/2026 với `Desktop\dichnguoc\analysis\224_vs_223_diff.txt`, `studio_224` và `decompiled_224\features\speech_to_text`. Tổng 634 module, 6 thay đổi, không thêm hoặc xóa. 27 tệp mã AI MCP giống hệt bản 223. Bảng này là hàng chờ bổ sung, chưa cộng vào 63 mục chính. Chưa triển khai các thay đổi STT dưới đây trong lượt AI04.
+
+| Thứ tự | Trạng thái | Module | Phần cần làm và kiểm tra |
+|---|---|---|---|
+| 224-01 | ✅ Đã ghi nhận | `studio_hub` | Chỉ tăng phiên bản tham chiếu từ 1.0.0.223 lên 1.0.0.224. SD Studio dùng phiên bản riêng. |
+| 224-02 | ⬜ | `web_health.WebHealth.failed` | Chờ 90 giây cho lỗi thứ nhất và thứ hai, 180 giây cho lỗi thứ ba, 300 giây từ lỗi thứ tư. Kiểm tra việc đặt lại bộ đếm sau khi thành công. |
+| 224-03 | ⬜ | `direct_voiceover.translate_direct` | Bỏ adaptive_limit tại lời gọi này, truyền validate và validate_item. Giữ câu đúng, chỉ gửi lại câu sai ngôn ngữ. Câu vẫn lỗi chuyển sang tự sửa từng câu, ghi số lượng và tránh chặn lô khác. |
+| 224-04 | ⬜ | `llm_translation` | Truyền validation_partial xuyên suốt stage_requester, ask, ask_cached và request. Thử lô đúng một phần, thứ tự ID và bộ nhớ đệm với 224-03. |
+| 224-05 | ⬜ | `online_profiles` | Kiểm tra available_sources trước khi lấy hồ sơ, loại nguồn đã thử và nguồn vừa bị tạm ngưng. Xử lý _StaleWebSource bằng cách chọn lại. Ghi challenged_sessions khi bị chặn, thử nguồn khác khi WebProviderSkipped, phiên khách cuối cùng nếu được phép. Giữ nguyên tài khoản. Ghi nhận OSError và shutil.Error theo thư mục hồ sơ. |
+| 224-06 | ⬜ | `online_parallel` | AdaptiveWindow khởi tạo web bằng min(4, ceiling), giữ nguyên API và TTS. ProviderGate.failed bỏ qua lỗi cô lập nguồn để không làm giảm đồng thời hoặc tăng thời gian chờ toàn bộ. Kiểm thử đồng thời khi một nguồn hết hạn mức. |
+
 <a id="thay-doi-223"></a>
 ### Rinachi 223 · Ghi nhận để xử lý sau KH03
 
@@ -263,13 +360,13 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | ST01 | ✅ | Nhận dạng | Đồng bộ 16 kHz, chọn CUDA theo VRAM, dự phòng CPU, lọc lời hát theo thiết lập |
 | ST02 | ✅ | [Phần cứng STT](#st02-223) | CUDA thật với Base, CPU với Small và Medium. Đã thử thiếu VRAM và chạy từ thư mục mới |
 | ST03 | ⏸ | Dịch sau nhận dạng | Theo yêu cầu tạm hoãn. So nội dung và thời gian từng câu cho tất cả nguồn |
-| ST04 | 🟨 | Dịch hội thoại dài | Rà phong cách, nhất quán tên, chia lô, sửa riêng câu lỗi và tiếp tục sau mất mạng |
+| ST04 | ✅ | [Dịch hội thoại dài](#st04-223) | Gemini Web 51/51, M2M100 102/102. Đã kiểm mốc SRT, sửa theo mã câu và thử tiếp tục sau lỗi mô phỏng |
 | SU01 | ✅ | Phụ đề Qt | Đọc và chỉnh SRT, chuẩn hóa mốc thời gian, kiểm thử trang phụ đề |
-| SU02 | 🧪 | Xuất phụ đề | Rà ghi đè, thay đuôi tệp, loại chữ logo, dòng nối và giới hạn dòng |
+| SU02 | ✅ | [Xuất phụ đề](#su02-224) | Đã thử ghi đè và thay đuôi, lọc logo, nối câu, 1–3 dòng. SRT và ASS mẫu trùng Rinachi 224 từng byte. Đã xuất WAV Piper |
 | AI01 | ✅ | Cấu hình AI | Ưu tiên nguồn, giới hạn 2 × 4, lô Web/API 20/50, điều chỉnh khi lỗi và chuyển cấu hình cũ |
-| AI02 | 🟨 | Phiên Web | Kiểm lại xác minh ChatGPT khách, hồ sơ, đính kèm ảnh, phục hồi phiên và dùng chung trình duyệt |
-| AI03 | ⏸ | API đám mây thật | Đợi khóa thử được cấp, gồm Claude và Grok. Không lưu khóa trong tài liệu |
-| AI04 | 🟨 | AI MCP | Đã có cửa sổ Qt, nhóm công cụ theo trang và xử lý tác vụ chờ. Rà gateway, quyền dữ liệu, công cụ và khôi phục phản hồi |
+| AI02 | 🧪 | [Phiên Web](#ai02-224) | Gemini khách dùng chung trình duyệt đạt. ChatGPT cần xác minh, gửi ảnh cần đăng nhập. Chuyển tài khoản và phục hồi mới thử mô phỏng |
+| AI03 | 🧪 | [API đám mây thật](#ai03-224) | Đã thử danh mục công khai, lỗi 401 và EXE qua localhost. Cần khóa Claude và xAI Grok để xác nhận sinh nội dung thật |
+| AI04 | 🟨 | [AI MCP](#ai04-224) | Đã giữ hội thoại trong phiên, thêm tác vụ theo ID, áp phụ đề, sửa lớp, đồ thị Auto và Fast Edit. 173 bài đạt. Còn API thật và các thao tác ngoài phạm vi cho phép |
 
 ### Auto, công cụ và hệ thống
 

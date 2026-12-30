@@ -58,6 +58,9 @@ def save_merges(root,rows):
     atomic(root/"shelf-merged.json",json.dumps(rows,ensure_ascii=False).encode())
 
 def prune(root,removed,jobs):
+    if (root/"auto-library.json").exists():
+        from auto_library import change
+        change(root,forget=removed)
     for name,rows in jobs.items():
         kept=[r for r in rows if Path(r["Path"]) not in removed]
         if len(kept)!=len(rows):atomic(root/name,json.dumps(kept,ensure_ascii=False).encode())
@@ -68,7 +71,7 @@ def prune(root,removed,jobs):
             atomic(path,("\n".join(lines)+"\n").encode())
     save_merges(root,[[r[0]]+[p for p in r[1:] if Path(p) not in removed] for r in merge_rows(root) if r and Path(r[0]) not in removed])
 
-def scan(root,kind):
+def scan(root,kind,*,stop=None):
     default=home(root) if not kind else root/["","TTS","StoryTranslation","Subtitles"][kind]/"Output"
     export=Path(pref(root,"video-export-folder"))
     files={}
@@ -83,6 +86,7 @@ def scan(root,kind):
     labels={s.casefold():s for s in PLATFORMS}
     labels.update({"kylin":"Hongguo","manju":"Mạn kịch","hồng quả":"Hongguo","tv":"Phim truyền hình","mango":"MangoTV"})
     def add(p,section):
+        if stop is not None and stop.is_set():raise InterruptedError()
         if len(files)>=20000:return
         if p.suffix.lower()[1:] not in TYPES[kind].split() or p in files or re.search(r"\.(part|partial|temp|f\d+)\.",p.name):
             return
@@ -128,6 +132,7 @@ def scan(root,kind):
         if not folder.is_absolute():
             continue
         for base,dirs,names in os.walk(folder):
+            if stop is not None and stop.is_set():raise InterruptedError()
             dirs[:]=[d for d in dirs if not d.startswith(".") and not getattr(os.path,"isjunction",lambda _:False)(Path(base)/d)]
             if len(files)>=20000:break
             for name in names:
@@ -160,6 +165,22 @@ def scan(root,kind):
             for p in sources:
                 if p in files:
                     files[p]["done"]=True
+    if not kind:
+        from auto_library import read_index
+        try:
+            records=read_index(root)
+        except (OSError,ValueError):
+            records={}
+        for entry in records.values():
+            if not isinstance(entry.get("path"),str):continue
+            p=Path(entry["path"])
+            if not p.is_absolute():continue
+            section=0 if entry.get("kind")=="download" else 2
+            add(p,section)
+            row=files.get(p)
+            if row and entry.get("stamp")==[row["size"],row["time"]]:
+                row.update(section=section,done=section==2)
+                if entry.get("source") in PLATFORMS:row["source"]=entry["source"]
     return list(files.values())
 
 

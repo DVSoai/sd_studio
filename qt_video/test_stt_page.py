@@ -49,6 +49,20 @@ class RecognitionTests(unittest.TestCase):
         w.receive(dict(models=dict(base=True,medium=True)))
         self.assertEqual(w.model,"base")
 
+    def test_stt223_controls(self):
+        w=self.w
+        self.assertEqual(w.provider.accessibleName(),"Nguồn dịch riêng của STT")
+        self.assertEqual(w.badge.accessibleName(),"Mở hàng đợi STT")
+        self.assertTrue(w.result.placeholderText().startswith("Bản chép lời"))
+        self.assertIn("Kho",w.pick.toolTip())
+        self.assertFalse(w.pick.icon().isNull())
+        self.assertFalse(w.add.icon().isNull())
+        self.assertFalse(w.start.icon().isNull())
+        w.receive(dict(message="Đang rà soát toàn bộ bản dịch · 51–100/140"))
+        self.assertEqual(w.status.width(),228)
+        w.receive(dict(message="Đang dịch · 101–140/140"))
+        self.assertIn("101–140",w.status.text())
+
     def test_manual_extension(self):
         w=self.w
         w.source=__file__

@@ -359,7 +359,12 @@ class Audio:
                 if not job.get("workbench"):args+=["-ar","24000","-ac","1"]
             else:
                 timeline = stage/"timeline.f32"
-                total = round(max(c.end for c in cues)*44100/1000)
+                end_ms = max(c.end for c in cues)
+                if "caption_end" in job:
+                    end_ms = max(end_ms,job["caption_end"])
+                    if end_ms > 7200000:
+                        raise ValueError("Mốc kết thúc WAV vượt quá 2 giờ.")
+                total = round(end_ms*44100/1000)
                 with timeline.open("w+b") as mix:
                     mix.truncate(total*8)
                     takes=self.ordered_takes(job,[cue.text for cue in cues],stage) if online else None
@@ -372,6 +377,10 @@ class Audio:
                     finally:
                         if takes:takes.close()
                 args = ["-f","f32le","-ar","44100","-ac","2","-i",timeline,"-af","alimiter=limit=0.98:level=0:latency=1"]
+            if cues and "caption_end" in job:
+                self.report("Đang căn âm thanh theo timeline…")
+                args[-1] += f",aresample=24000,apad,atrim=end_sample={24*end_ms}"
+                args += ["-ac","1"]
             mp3 = path.suffix.lower()==".mp3"
             args += ["-c:a","libmp3lame" if mp3 else "pcm_s16le"]
             if cues and mp3:

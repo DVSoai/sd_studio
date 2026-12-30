@@ -941,7 +941,7 @@ class Editor(QWidget, TimelineActions):
         track = self.project.add_track()
         track.name = label
         new_tracks = [track]
-        for start, end, text in cues:
+        for index, (start, end, text) in enumerate(cues):
             length = end - start
             start += offset
             lane = next((lane for lane in new_tracks if self.project.fits(lane.id, start, length)), None)
@@ -951,6 +951,7 @@ class Editor(QWidget, TimelineActions):
                 new_tracks.append(lane)
             clip = self.project.add_text(text, "Segoe UI", "#ffffff", length, lane, start)
             clip.style = "plain"
+            clip.subtitle_continues = index in getattr(cues, "continuations", ())
         self.track_id = track.id
         self.changed()
 
@@ -977,7 +978,8 @@ class Editor(QWidget, TimelineActions):
         self.subtitle_job = self.executor.submit(generate_subtitles, clips, audio,
                                                  dialog.source_language.currentData(),
                                                  dialog.target.currentData(), dialog.destination,
-                                                 dialog.mode.currentData(), self.project.width)
+                                                 dialog.mode.currentData(), self.project.width,
+                                                 dialog.subtitle_lines.currentData(), dialog.expected)
         self.poll_subtitles.start()
         self.status.setText("Đang tạo phụ đề…")
         self.refresh()
@@ -997,12 +999,18 @@ class Editor(QWidget, TimelineActions):
         self.refresh()
 
     def save_subtitles(self):
-        filename, _ = QFileDialog.getSaveFileName(self, "Xuất lớp chữ ra SRT", str(self.path.with_suffix(".srt")),
+        from subtitle_tracks import target_path, confirm_target, subtitle_clip
+        if not any(subtitle_clip(c) for c in self.project.clips):
+            return QMessageBox.information(self,"Không có văn bản","Dự án chưa có văn bản để xuất.")
+        filename, _ = QFileDialog.getSaveFileName(self, "Xuất SRT", str(self.path.with_suffix(".srt")),
                                                  "Phụ đề SRT (*.srt)",
                                                  options=QFileDialog.Option.DontConfirmOverwrite)
         if filename:
             try:
-                export_srt(Path(filename).with_suffix(".srt"), self.project.clips)
+                path = target_path(filename, ".srt")
+                if not confirm_target(self,path):
+                    return
+                export_srt(path, self.project.clips, replace=True)
                 self.status.setText("Đã xuất lớp chữ ra SRT.")
             except (OSError, ValueError) as error:
                 self.status.setText(str(error))
@@ -3197,7 +3205,8 @@ class Editor(QWidget, TimelineActions):
             dialog.rate.value() if dialog.rate.isEnabled() else 0,
             dialog.original_captions.isChecked(), dialog.dubbed_captions.isChecked(),
             dialog.cover_original.isChecked(), self.speech_progress,
-            deepcopy([c for c in self.project.clips if c.kind == "video" and not c.cover]), self.voice_stop)
+            deepcopy([c for c in self.project.clips if c.kind == "video" and not c.cover]), self.voice_stop,
+            self.project.width, dialog.subtitle_lines.currentData())
         self.voice_layer_name = "Lồng tiếng"
         self.poll_voice.start()
 
@@ -3799,6 +3808,9 @@ def main():
     os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",")
     app = QApplication(["SD Studio", "-platform", "windows:dpiawareness=0"] if embedded else [])
     app.setStyleSheet(STYLE)
+    if embedded or getattr(sys,"frozen",False):
+        from studio_theme import install_theme
+        install_theme(watch=True)
     if getattr(sys,"frozen",False):
         app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent/"app-icon.ico")))
     else:

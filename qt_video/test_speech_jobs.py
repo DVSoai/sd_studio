@@ -120,8 +120,13 @@ class SpeechTests(unittest.TestCase):
         def recognize(_, target, *args, **kwargs):
             target.write_text(f"1\n{interval}\nHello\n", encoding="utf8")
         audio.recognize = recognize
-        audio.run = lambda *_: json.dumps(dict(lines=["Chào"], messages=[]))
-        transcript(audio, dict(language="en",target="vi",model="base",source="demo.wav",
+        source=self.folder/"demo.wav"
+        source.write_bytes(b"test")
+        def run(args,data,stream):
+            self.assertTrue(json.loads(data)["streamProgress"])
+            stream(json.dumps(dict(lines=["Chào"],messages=[])))
+        audio.run=run
+        transcript(audio, dict(language="en",target="vi",model="base",source=str(source),
                                routes=[{"id":"google"}]), path, lambda **kw: None, False)
         self.assertIn(interval+"\nChào", path.read_text(encoding="utf-8-sig"))
 

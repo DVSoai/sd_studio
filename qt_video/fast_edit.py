@@ -94,7 +94,7 @@ def slider(maximum=100):
 
 from fast_canvas import Preview,Timeline
 from fast_style import DEFAULT_CAPTION_FONT, load_caption_fonts, template, TITLE_TEMPLATES, text_rows, new_title, validate_titles
-from subtitle_tracks import write_cues,parse_srt
+from subtitle_tracks import parse_srt, target_path, confirm_target, publish_srt
 from PySide6.QtWidgets import QFontComboBox
 
 
@@ -1053,16 +1053,15 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.batch_change(dict(srt=path,subtitles=True,autoOnly=False),2)
 
     def save_srt(self):
-        if not self.strip.cues:return self.warn("Chưa có lời thoại. Chọn SRT hoặc xử lý video trước.")
-        f=QFileDialog.getSaveFileName(self,"Xuất phụ đề ra SRT","Fast Edit.srt","SRT (*.srt)")[0]
+        if not self.strip.cues:return self.warn("Chưa có phụ đề thật để xuất.")
+        f=QFileDialog.getSaveFileName(self,"Xuất phụ đề",str(Path(self.output.text())/"Fast Edit.srt"),
+                                      "Phụ đề (*.srt)",options=QFileDialog.Option.DontConfirmOverwrite)[0]
         if f:
             try:
-                from tempfile import TemporaryDirectory
-                with TemporaryDirectory(dir=Path(f).parent) as folder:
-                    tmp=Path(folder)/"captions.srt"
-                    write_cues(tmp,self.strip.cues)
-                    tmp.replace(f)
-            except OSError as exc:self.warn(exc)
+                path=target_path(f,".srt")
+                if confirm_target(self,path):
+                    publish_srt(path,self.strip.cues)
+            except (OSError,ValueError) as exc:self.warn(exc)
 
     def media_status(self,status):
         if not self.virtual and status==QMediaPlayer.LoadedMedia and self.pending_seek is None and self.player.duration()>0:

@@ -269,6 +269,23 @@ class Models:
         try:
             packages=[catalog[key] for key in dict.fromkeys(ids.split(","))]
             if action=="install":
+                from worker_runtime import ensure_component, installed_launcher
+                if installed_launcher(self.project):
+                    needs = {"0-2": "vieneu", "3-0": "local-tts312", "6-0": "vision"}
+                    # Older Piper/Kokoro packs use workers, Sherpa packs use Python 3.12.
+                    for entry in packages:
+                        if entry["id"] in ("3-1", "3-2") and any(f in entry["required"] for f in ("tokens.txt","model.int8.onnx")):
+                            needs[entry["id"]] = "local-tts312"
+                    for name in dict.fromkeys(needs[e["id"]] for e in packages if e["id"] in needs):
+                        self.check()
+                        ensure_component(self.project,name,self.progress)
+                    if any(e["pkgFolder"].startswith("whisper-") for e in packages):
+                        import ctypes
+                        try:
+                            if ctypes.WinDLL("nvcuda.dll", winmode=0x800).cuInit(0)==0:
+                                ensure_component(self.project,"cuda",self.progress)
+                        except OSError:
+                            self.progress("Chưa có CUDA. Whisper vẫn chạy được bằng CPU.")
                 if local_only:
                     packages=[e for e in packages if not all(present(root/e["pkgFolder"]/f) for f in e["required"])]
                 else:

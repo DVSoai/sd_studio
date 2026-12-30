@@ -312,8 +312,12 @@ class ReviewDialog(QDialog):
                 self.cast.toggled.connect(picker.setEnabled)
                 picker.activated.connect(lambda _, role=gender, control=picker: self.cast_choices.__setitem__(
                     self.cast_key(role), control.currentData()))
-            for checkbox in (self.original_captions, self.cover_original):
-                voice_column.addWidget(checkbox)
+            voice_column.addWidget(self.original_captions)
+            self.subtitle_lines = QComboBox()
+            for count in (1,2,3):
+                self.subtitle_lines.addItem(f"{count} dòng", count)
+            voice_form.addRow("Số dòng phụ đề", self.subtitle_lines)
+            voice_column.addWidget(self.cover_original)
         voice_column.addStretch(1)
         columns.addWidget(voice_box, 1)
         layout.addLayout(columns, 1)

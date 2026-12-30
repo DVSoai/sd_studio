@@ -57,12 +57,12 @@ def caption_text(rows, style=None):
         blocks = []
         for n,c in enumerate(cues,1):
             timing = f"{stamp(c.start)} --> {stamp(c.end)}".replace('.',',')
-            lines = '\n'.join(line for line in c.text.splitlines() if line.strip())
+            lines = '\n'.join(line for line in c.text.strip().splitlines() if line.strip())
             blocks.append(f"{n}\n{timing}\n{lines}")
         return '\n\n'.join(blocks)+'\n'
     def color(rgb):
-        return '&H00'+rgb[5:7]+rgb[3:5]+rgb[1:3]
-    font = re.sub('[,\r\n]',' ',style['font'])
+        return '&H00'+(rgb[5:7]+rgb[3:5]+rgb[1:3]).upper()
+    font = re.sub('[,\r\n]',' ',style['font']).strip() or 'Arial'
     preset = (f"Default,{font},{style['size']},{color(style['fill'])},&H00FFFFFF,{color(style['stroke'])},"
               f"&H80000000,{-int(style['bold'])},0,0,0,100,100,0,0,1,{style['outline']},0,"
               f"{style['alignment']},54,54,{style['margin']},1")
@@ -71,6 +71,6 @@ def caption_text(rows, style=None):
              'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
              'Style: '+preset,'','[Events]','Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text']
     for c in cues:
-        text = c.text.translate(str.maketrans('\\{}','＼｛｝')).replace('\n',r'\N')
+        text = r'\N'.join(c.text.strip().translate(str.maketrans('\\{}','＼｛｝')).splitlines())
         lines.append(f"Dialogue: 0,{stamp(c.start,True)},{stamp(c.end,True)},Default,,0,0,0,,{text}")
     return '\n'.join(lines)+'\n'

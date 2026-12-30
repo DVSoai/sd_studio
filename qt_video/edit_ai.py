@@ -12,6 +12,10 @@ def review(profile, job, release):
     preferred=job.get("provider")
     if preferred in PROVIDERS and (preferred in ("lmstudio","ollama"))==local:
         keys=list(dict.fromkeys([preferred,*keys]))
+    if job.get("image_paths"):
+        if preferred not in ("gemini-web","chatgpt-web") or local:
+            raise ValueError("Chọn nguồn Web để đính kèm ảnh.")
+        return reply(profile,preferred,[job["prompt"]],release,image_paths=job["image_paths"])[0]
     failed=[]
     for key in keys:
         if key not in PROVIDERS:continue

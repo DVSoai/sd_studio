@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from studio_preferences import dubbing_number, preference
-from subtitle_tracks import write_cues
+from subtitle_tracks import subtitle_clip, target_path, file_state, confirm_target, publish_srt
 from timeline_review import recognize
 from timeline_voice import invoke_with_timeout
 
@@ -66,6 +66,10 @@ class SubtitleDialog(QDialog):
         self.timeline = QCheckBox("Đưa phụ đề vào timeline", checked=True)
         self.srt = QCheckBox("Lưu kèm tệp SRT", checked=True)
         output_form.addRow("Ngôn ngữ phụ đề", self.target)
+        self.subtitle_lines = QComboBox()
+        for count in (1,2,3):
+            self.subtitle_lines.addItem(f"{count} dòng", count)
+        output_form.addRow("Số dòng phụ đề", self.subtitle_lines)
         output_form.addRow("Nguồn dịch phụ đề", self.mode)
         output_form.addRow(self.timeline)
         output_form.addRow(self.srt)
@@ -96,7 +100,7 @@ class SubtitleDialog(QDialog):
     def clips(self, track_id):
         audio = self.kind.currentData() == "audio"
         return sorted((clip for clip in self.project.clips if clip.track == track_id and
-                       (clip.has_audio if audio else clip.kind == "text" and clip.watermark is None and getattr(clip, "logo", None) is None)),
+                       (clip.has_audio if audio else subtitle_clip(clip))),
                       key=lambda clip: clip.start)
 
     def refresh_source(self):
@@ -114,41 +118,47 @@ class SubtitleDialog(QDialog):
         self.run.setEnabled(self.layer.count() > 0)
 
     def browse(self):
-        filename, _ = QFileDialog.getSaveFileName(self, "Lưu phụ đề", self.path.text(), "Phụ đề SRT (*.srt)")
+        filename, _ = QFileDialog.getSaveFileName(self, "Lưu phụ đề", self.path.text(), "Phụ đề SRT (*.srt)", options=QFileDialog.Option.DontConfirmOverwrite)
         if filename:
             self.path.setText(filename)
 
     def validate(self):
         self.destination = None
+        self.expected = None
         if not self.srt.isChecked() and not self.timeline.isChecked():
             self.status.setText("Chọn ít nhất một đầu ra.")
             return
         if self.srt.isChecked():
             filename = self.path.text().strip()
-            if not filename or Path(filename).suffix.lower() != ".srt":
-                self.status.setText("Chọn tên tệp có đuôi .srt.")
+            if not filename:
+                self.status.setText("Hãy chọn nơi lưu tệp SRT.")
                 return
-            self.destination = Path(filename)
-            if self.destination.exists():
-                self.status.setText("Tệp đã tồn tại. Chọn tên khác.")
+            try:
+                self.destination = target_path(Path(filename).expanduser(), ".srt")
+                self.path.setText(str(self.destination))
+                self.expected = file_state(self.destination)
+                if not confirm_target(self,self.destination):
+                    return
+            except (OSError,ValueError) as exc:
+                self.status.setText(str(exc))
                 return
         self.accept()
 
 
-def generate_subtitles(clips, audio, language, target, destination, mode=None, canvas_width=None):
+def generate_subtitles(clips, audio, language, target, destination, mode=None, canvas_width=None, max_lines=1, expected=None):
     if audio:
         with TemporaryDirectory(prefix="rinachi-subtitles-") as workspace:
             rows = recognize(clips, language, Path(workspace), timestamps=True)
     else:
-        rows = [(clip.start, clip.end, clip.text) for clip in clips]
+        rows = [(clip.start, clip.end, clip.text) for clip in clips if subtitle_clip(clip)]
     cues = sorted((start, end, text.strip()) for start, end, text in rows if end > start >= 0 and text.strip())
     if not cues:
         raise ValueError("Không tìm thấy lời thoại hoặc nội dung phụ đề trong layer đã chọn.")
     if target and target != language:
         cues = translate_cues(cues, language, target, mode or subtitle_mode())
-    cues = format_subtitle_cues(cues, dubbing_number("stt-line-width", 20, 80, 54), canvas_width)
+    cues = format_subtitle_cues(cues, dubbing_number("stt-line-width", 20, 80, 54), canvas_width, max_lines=max_lines)
     if destination is not None:
-        write_cues(destination, cues)
+        publish_srt(destination, cues, expected=expected)
     return cues
 
 
@@ -186,12 +196,23 @@ def visual_lines(paragraph, width, font, options):
     return result
 
 
-def format_subtitle_cues(cues, columns, canvas_width=None):
+class SubtitleRows(list):
+    """Tuple rows keep the existing SRT API. Only timeline clips carry continuation flags."""
+    def __init__(self):
+        super().__init__()
+        self.continuations = set()
+
+
+def format_subtitle_cues(cues, columns, canvas_width=None, *, mark_continuations=False, max_lines=1):
+    limit = max(1,min(3,int(max_lines or 1)))
     font = QFont("Segoe UI", max(12, round(30 * canvas_width / 1280)), QFont.Weight.Bold) if canvas_width else None
     options = QTextOption()
     options.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
     windows = []
-    for start, end, text in sorted(cues, key=lambda cue: cue[0]):
+    for start, end, text in sorted(cues, key=lambda cue: cue[:2]):
+        text = (text or "").strip()
+        if end <= start or not text:
+            continue
         if windows:
             before, until, previous = windows[-1]
             if start == before:
@@ -200,26 +221,28 @@ def format_subtitle_cues(cues, columns, canvas_width=None):
             if start < until:
                 windows[-1] = (before, start, previous)
         windows.append((start, end, text))
-    result = []
+    result = SubtitleRows()
     for start, end, text in windows:
         lines = [line for row in text.splitlines() if row.strip()
                  for segment in visual_lines(row.strip(), canvas_width, font, options)
                  for line in wrap(segment, width=columns, break_on_hyphens=False)]
         if not lines:
             continue
-        pages = ["\n".join(lines[index:index + 2]) for index in range(0, len(lines), 2)]
+        pages = ["\n".join(lines[index:index + limit]) for index in range(0, len(lines), limit)]
         count = min(len(pages), end - start)
         if count < len(pages):
             # Keep the complete text when there are fewer milliseconds than pages.
             result.append((start, end, "\n".join(lines)))
             continue
-        weights = [max(1, len(page.replace("\n", "").replace(" ", ""))) for page in pages]
+        weights = [sum(not ch.isspace() for ch in page) for page in pages]
         total = sum(weights)
         elapsed = 0
         left = start
         for index, (page, weight) in enumerate(zip(pages, weights)):
             elapsed += weight
             right = min(end - (len(pages) - index - 1), max(left + 1, start + round((end - start) * elapsed / total)))
+            if mark_continuations and index+1 < len(pages):
+                result.continuations.add(len(result))
             result.append((left, right, page))
             left = right
     return result

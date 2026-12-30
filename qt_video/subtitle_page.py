@@ -14,10 +14,12 @@ from PySide6.QtWidgets import (QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayou
     QPlainTextEdit,QComboBox,QSplitter,QFormLayout,QSpinBox,QFontComboBox,QColorDialog,
     QHeaderView,QMessageBox,QFileDialog,QInputDialog,QDialog,QScrollArea,QSizePolicy,QApplication)
 from subtitle_document import Cue, stamp, parse_time, read_srt, caption_text, MAX_MS
+from subtitle_tracks import target_path, file_state, confirm_target
 from subtitle_canvas import Timeline, Preview
 
 STYLE = """
 QWidget {font:12px 'Segoe UI'; color:#e3edff}
+QWidget#subtitlesPage {background:#0e131d}
 QFrame#card {background:#151c2b;border:1px solid #25324a;border-radius:13px}
 QFrame#reference {background:#1b2535;border:1px solid #324058;border-radius:9px}
 QLabel {background:transparent;border:none}
@@ -89,7 +91,10 @@ def badge(layout,text,size=12):
 class SubtitlePage(QWidget):
     def __init__(self,host,send,draft=None):
         super().__init__()
+        self.setObjectName("subtitlesPage")
+        self.setAttribute(Qt.WA_StyledBackground)
         self.host,self.send = host,send
+        self.use_library = draft is None
         self.draft = draft or Path(os.environ.get("LOCALAPPDATA",Path.home()))/"SD Studio"/"Subtitles"/"draft.json"
         self.setStyleSheet(STYLE)
         self.rows,self.back,self.forward = [],[],[]
@@ -190,9 +195,9 @@ class SubtitlePage(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        self.line.setMaximumHeight(max(105,min(192,self.height()-670)))
+        self.line.setMaximumHeight(max(105,min(198,self.height()-670)))
         self.text.setMaximumHeight(48 if self.height()<700 else 66)
-        self.timeline_panel.setMaximumHeight(self.line.maximumHeight()+66)
+        self.timeline_panel.setMaximumHeight(self.line.maximumHeight()+60)
 
     def build_player(self):
         left = card(self.splitter)
@@ -236,7 +241,8 @@ class SubtitlePage(QWidget):
         right.addWidget(self.tabs,1)
         edit = QWidget(objectName='inspector')
         self.tabs.addTab(edit,"Đoạn phụ đề")
-        v = box(edit,pad=8,gap=6)
+        v = box(edit,pad=8,gap=7)
+        v.setContentsMargins(8,10,8,6)
         self.table = QTableWidget(0,3)
         self.table.setHorizontalHeaderLabels(["Bắt đầu","Kết thúc","Nội dung"])
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -244,6 +250,8 @@ class SubtitlePage(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setFixedHeight(20)
+        self.table.horizontalHeader().setMinimumSectionSize(80)
+        self.table.horizontalHeader().setStyleSheet("QHeaderView::section{font-weight:600}")
         self.table.setMinimumHeight(48)
         self.table.setShowGrid(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -528,8 +536,8 @@ class SubtitlePage(QWidget):
         audio = self.media and self.player.hasAudio() and not self.player.hasVideo()
         kind = 'Âm thanh' if audio else 'Video'
         image = self.host.icon(('audio' if audio else 'film') if self.media else 'open','#c9c3dc')
-        self.source_icon.setPixmap(image.pixmap(25,25))
-        self.view.audio_icon = image.pixmap(42,42) if audio else None
+        self.source_icon.setPixmap(image.pixmap(26,26))
+        self.view.audio_icon = image.pixmap(48,48) if audio else None
         self.view.update()
         if self.media:
             name = Path(self.media).name
@@ -693,7 +701,11 @@ class SubtitlePage(QWidget):
             for key,name in self.voices[engine]:
                 self.voice.addItem(name,key)
         self.choose.setEnabled(self.voice.count()>0)
-        self.voice_note.setText('' if self.voice.count() else 'Đang chờ danh sách giọng…')
+        if engine == 'configured':
+            self.voice.setItemText(0,(self.voices or {}).get("configured") or "Theo Thiết lập chung")
+            self.voice_note.setText("Giọng được lấy từ Thiết lập chung → Giọng đọc.")
+        else:
+            self.voice_note.setText('' if self.voice.count() else 'Đang chờ danh sách giọng…')
 
     def voice_dialog(self):
         if not any(c.text.strip() for c in self.rows):
@@ -716,6 +728,9 @@ class SubtitlePage(QWidget):
         self.reload = button(voices,'Tải giọng',self.reload_voices)
         form.addRow('Giọng đọc',voices)
         self.speed = QSpinBox()
+        self.engine.setAccessibleName("Nguồn giọng")
+        self.voice.setAccessibleName("Giọng đọc")
+        self.speed.setAccessibleName("Tốc độ")
         self.speed.setRange(50,200)
         self.speed.setValue(100)
         self.speed.setSuffix(" %")
@@ -746,25 +761,39 @@ class SubtitlePage(QWidget):
     def export(self,voice=None):
         if not any(c.text.strip() for c in self.rows):
             return self.note('Hãy thêm ít nhất một đoạn có nội dung trước khi xuất.')
-        default = self.file or str(self.draft.parent/((Path(self.media).stem or 'Phu de')+'.srt'))
-        filters = 'Phụ đề SRT (*.srt);;Phụ đề ASS (*.ass)'
-        path,kind = QFileDialog.getSaveFileName(self,'Lưu phụ đề',default,filters,filters.split(';;')[int(default.lower().endswith('.ass'))])
-        if not path:
-            return
-        dest = Path(path).with_suffix('.ass' if '*.ass' in kind else '.srt')
-        if dest.exists() and str(dest)!=path and QMessageBox.question(self,'Lưu phụ đề','Ghi đè '+str(dest)+'?')!=QMessageBox.Yes:
-            return
-        if voice and dest.with_suffix('.wav').exists() and QMessageBox.question(self,'Xuất giọng','Ghi đè tệp WAV cùng tên?')!=QMessageBox.Yes:
-            return
+        self.commit_text()
+        filters = 'Phụ đề SubRip (*.srt);;Phụ đề có kiểu chữ ASS (*.ass)'
         try:
-            self.stage_export(dest,voice)
+            if self.file:
+                default = Path(self.file)
+            else:
+                folder = self.draft.parent
+                if self.use_library:
+                    from video_library import home, state_folder
+                    folder = home(state_folder())/"Subtitles"
+                folder.mkdir(parents=True,exist_ok=True)
+                default = folder/((Path(self.media).stem or 'Phu de')+'.srt')
+            path,kind = QFileDialog.getSaveFileName(
+                self,'Lưu phụ đề',str(default),filters,filters.split(';;')[int(default.suffix.lower()=='.ass')],
+                options=QFileDialog.Option.DontConfirmOverwrite)
+            if not path:
+                return
+            dest = target_path(path,'.ass' if '(*.ass)' in kind else '.srt')
+            reference = Path(self.media) if self.media else None
+            if confirm_target(self,dest,reference) and (not voice or confirm_target(self,dest.with_suffix('.wav'),reference)):
+                self.stage_export(dest,voice)
         except (OSError,ValueError) as e:
             self.note(str(e))
             self.finish()
+            QMessageBox.warning(self,"Không xuất được phụ đề",str(e))
 
     def stage_export(self,dest,voice=None):
         targets = [dest,dest.with_suffix('.wav')] if voice else [dest]
-        if self.media and any(p.exists() and p.samefile(self.media) for p in targets):
+        if dest.suffix.lower() not in (".srt",".ass"):
+            raise ValueError("Định dạng xuất phụ đề được hỗ trợ là SRT hoặc ASS.")
+        self.expected = {p:file_state(p) for p in targets}
+        if self.media and any(p.resolve()==Path(self.media).resolve() or
+                              (p.exists() and Path(self.media).exists() and p.samefile(self.media)) for p in targets):
             raise ValueError("Không thể ghi đè media tham chiếu.")
         self.destination = dest
         root = self.begin('voice' if voice else 'export',dest.parent)
@@ -773,7 +802,7 @@ class SubtitlePage(QWidget):
         if dest.suffix.lower()=='.ass':
             (root/'source.ass').write_text(caption_text(self.rows,self.styling()),encoding='utf-8-sig')
         if voice:
-            self.note("Đang tạo giọng đọc…")
+            self.note("Đang tạo giọng đọc theo timeline…")
             self.request('voice',path=str(srt),output=str(root/'source.wav'),**voice)
         else:
             self.publish(False)
@@ -784,10 +813,13 @@ class SubtitlePage(QWidget):
         targets = [self.destination]
         if voice:
             targets.append(self.destination.with_suffix('.wav'))
+        for p in targets:
+            if file_state(p) != self.expected[p]:
+                raise ValueError(f"{p.name} đã thay đổi trong lúc xử lý. Hãy chọn lại nơi lưu.")
         backups,done = [],[]
         try:
             for p in targets:
-                f = root/('source'+p.suffix)
+                f = root/('source'+p.suffix.lower())
                 if not f.stat().st_size:
                     raise ValueError('Tệp kết quả trống.')
                 if p.exists():
@@ -805,6 +837,15 @@ class SubtitlePage(QWidget):
                 backup.replace(p)
             raise
         self.file = str(self.destination)
-        self.note('Đã lưu '+' và '.join(str(p) for p in targets))
+        self.note('Đã lưu '+' và '.join(p.name for p in targets))
+        self.status.setToolTip(str(self.destination.parent))
+        if self.use_library:
+            try:
+                from media_picker import remember
+                remember(3,[self.destination])
+                if voice:
+                    remember(1,[targets[1]])
+            except OSError as exc:
+                self.note(f"Đã lưu tệp, chưa cập nhật Kho. {exc}")
         self.folder.show()
         self.save_timer.start()

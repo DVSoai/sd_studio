@@ -7,6 +7,34 @@ from PySide6.QtWidgets import (QDialog,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QF
     QPushButton,QScrollArea,QStackedWidget,QComboBox,QLineEdit,QPlainTextEdit,QCheckBox,QSpinBox,
     QFileDialog,QMessageBox,QListWidget,QListWidgetItem,QAbstractItemView,QTabWidget,QInputDialog,QSizePolicy,QGroupBox)
 
+def connection_icon(kind):
+    from PySide6.QtGui import QColor,QIcon,QPainter,QPixmap,QPen
+    from PySide6.QtCore import QRectF
+    image=QPixmap(40,40)
+    image.fill(Qt.transparent)
+    p=QPainter(image)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(2,2)
+    p.setPen(QPen(QColor("#b5c6e1"),1.5,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+    if kind=="paste":
+        p.drawRoundedRect(QRectF(4,5,12,13),2,2)
+        p.fillRect(7,4,6,3,QColor("#222f45"))
+        p.drawRoundedRect(QRectF(7,2,6,5),1,1)
+        p.drawLine(7,10,13,10)
+        p.drawLine(7,14,12,14)
+    else:
+        from PySide6.QtGui import QPainterPath
+        path=QPainterPath()
+        path.moveTo(1,10)
+        path.quadTo(10,-2,19,10)
+        path.quadTo(10,22,1,10)
+        p.drawPath(path)
+        p.drawEllipse(QRectF(7.5,7.5,5,5))
+        if kind=="hide":p.drawLine(3,2,17,18)
+    p.end()
+    return QIcon(image)
+
+
 class ModelComboBox(QComboBox):
     def paintEvent(self,event):
         from PySide6.QtWidgets import QStylePainter,QStyleOptionComboBox,QStyle
@@ -16,6 +44,13 @@ class ModelComboBox(QComboBox):
         painter.drawComplexControl(QStyle.CC_ComboBox,opt)
         if not self.isEditable():
             painter.drawControl(QStyle.CE_ComboBoxLabel,opt)
+        else:
+            from PySide6.QtGui import QColor,QPen
+            painter.setRenderHint(QStylePainter.Antialiasing)
+            painter.setPen(QPen(QColor("#b6c7e5"),1.4))
+            x,y=self.width()-16,self.height()//2
+            painter.drawLine(x-5,y-2,x,y+3)
+            painter.drawLine(x,y+3,x+5,y-2)
         painter.end()
 
     def showPopup(self):
@@ -609,6 +644,19 @@ class Settings(QDialog):
         model,url,secret=p["model"],"assistant-"+i+"-url",p["secret"]
         d=QDialog(self)
         d.setWindowTitle("Kết nối AI · "+p["name"])
+        d.setObjectName("apiConnection")
+        d.setStyleSheet("""
+          QDialog#apiConnection {background:#131720}
+          QDialog#apiConnection QPushButton {padding:3px 8px;font-size:12px;font-weight:600}
+          QDialog#apiConnection QPushButton#primary {font-size:13px}
+          QDialog#apiConnection QLabel#navname {font-size:12px}
+          QDialog#apiConnection QLineEdit:read-only {color:#9bb1d0}
+          QDialog#apiConnection QComboBox::drop-down {width:32px;border-left:1px solid #2c384e;background:#1a2334}
+          QDialog#apiConnection QComboBox::down-arrow {image:none}
+          QDialog#apiConnection QComboBox QLineEdit {border:0;padding:0;background:transparent}
+          QDialog#apiConnection QProgressBar {background:#252f43;border:0}
+          QDialog#apiConnection QProgressBar::chunk {background:#7774f8}
+        """)
         d.resize(620,566)
         layout=QVBoxLayout(d)
         layout.setContentsMargins(20,18,20,18)
@@ -619,7 +667,11 @@ class Settings(QDialog):
         top.setSpacing(14)
         top.addWidget(self.mark(i,48))
         heading=QVBoxLayout()
-        heading.addWidget(row(label(p["name"],"subhead"),label("AI cục bộ" if p["local"] else "API trực tuyến","tag"),None))
+        kind=label("AI cục bộ" if p["local"] else "API trực tuyến","tag")
+        kind.setFixedHeight(26)
+        kind.setStyleSheet("QLabel#tag{font-weight:600;padding:1px 11px;border-color:#536699;color:white}")
+        heading.setSpacing(3)
+        heading.addWidget(row(label(p["name"],"subhead"),kind,None))
         hint=label("Kết nối tới máy chủ AI cục bộ đang chạy trên máy, sau đó chọn model để kích hoạt." if p["local"] else "Nhập khóa API và chọn model. SD Studio sẽ kiểm tra kết nối thành công trước khi bật nguồn.","body")
         hint.setWordWrap(True)
         heading.addWidget(hint)
@@ -628,13 +680,21 @@ class Settings(QDialog):
         box=surface("panel",301)
         fields=QVBoxLayout(box)
         fields.setContentsMargins(18,14,18,14)
-        fields.setSpacing(6)
+        fields.setSpacing(5)
         def field(title,helptext,widget):
-            fields.addWidget(row(label(title,"navname"),None,label(helptext,"smalltag")))
+            badge=label(helptext,"smalltag")
+            badge.setFixedHeight(19)
+            badge.setStyleSheet("QLabel#smalltag{padding:0 10px;font-size:11px}")
+            caption=row(label(title,"navname"),None,badge)
+            caption.setFixedHeight(19)
+            fields.addWidget(caption)
             fields.addWidget(widget)
-            fields.addSpacing(6)
-        addr=QLineEdit(self.drafts.get(url,p["endpoint"]))
+            fields.addSpacing(5)
+        original=self.drafts.get(url,p["endpoint"]) or p["endpoint"]
+        addr=QLineEdit(original)
+        if i=="compatible":addr.setPlaceholderText("https://api.x.ai/v1/chat/completions")
         addr.setReadOnly(not p["editable"])
+        addr.setCursorPosition(0)
         addr.setFixedHeight(38)
         field("URL dịch vụ","Có thể chỉnh sửa" if p["editable"] else "Mặc định của nhà cung cấp",addr)
         api=QLineEdit()
@@ -644,18 +704,28 @@ class Settings(QDialog):
         show=button("",lambda:api.setEchoMode(QLineEdit.Normal if show.isChecked() else QLineEdit.Password))
         show.setCheckable(True)
         show.setFixedSize(40,38)
-        show.setIcon(self.shell.icon("editor-layer-visible"))
+        show.setIcon(connection_icon("eye"))
+        show.toggled.connect(lambda visible:show.setIcon(connection_icon("hide" if visible else "eye")))
         show.setToolTip("Hiện hoặc ẩn khóa API")
-        paste=button("Dán",api.paste)
+        def paste_key():
+            from PySide6.QtWidgets import QApplication
+            value=QApplication.clipboard().text().strip()
+            if not value:
+                status("Bộ nhớ tạm đang trống.",True)
+                return
+            api.setText(value.splitlines()[0].strip())
+            api.setFocus()
+            status('Đã dán khóa API. Bấm "Tải danh sách model" hoặc "Kiểm tra và dùng nguồn".')
+        paste=button("Dán",paste_key)
         paste.setFixedSize(71,38)
-        paste.setIcon(self.shell.icon("review"))
+        paste.setIcon(connection_icon("paste"))
         field("Khóa API","Mã hóa và lưu cục bộ" if p["required"] else "Tùy chọn",row(api,show,paste))
         m=ModelComboBox()
         m.setEditable(True)
         m.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         m.setMinimumWidth(325)
         m.setFixedHeight(38)
-        m.setCurrentText(self.drafts[model] or ("gemini-3.8-flash" if i=="gemini" else ""))
+        m.setCurrentText(self.drafts[model] or {"gemini":"gemini-3.8-flash","deepseek":"deepseek-flash"}.get(i,""))
         m.lineEdit().setPlaceholderText("Ví dụ: gpt-4o-mini, gemini-2.5-flash…")
         load=button("Tải danh sách model",lambda:probe("models"))
         load.setIcon(self.shell.icon("refresh"))
@@ -670,8 +740,20 @@ class Settings(QDialog):
         msg=label("Thông tin chỉ được áp dụng sau khi kiểm tra kết nối thành công.","message")
         msg.setMinimumHeight(38)
         msg.setWordWrap(True)
+        msg.setTextFormat(Qt.PlainText)
         layout.addWidget(msg)
-        layout.addWidget(surface("rule",1))
+        def status(text,error=False):
+            msg.setStyleSheet("QLabel#message{background:#321e27;border:1px solid #893e50;color:#ffbbc7}" if error else "")
+            msg.setText(text)
+        from PySide6.QtWidgets import QProgressBar
+        progress=QProgressBar()
+        progress.setRange(0,0)
+        progress.setTextVisible(False)
+        progress.setFixedHeight(3)
+        progress.hide()
+        line=surface("rule",1)
+        layout.addWidget(line)
+        layout.addWidget(progress)
         test=button("Kiểm tra và dùng nguồn",lambda:probe("check"),True)
         test.setIcon(self.shell.icon("check"))
         test.setFixedSize(213,42)
@@ -680,19 +762,33 @@ class Settings(QDialog):
         layout.addWidget(row(cancel,None,test))
 
         def probe(mode):
-            data=dict(id=i,mode=mode,model=m.currentText().strip(),url=addr.text().strip(),key=api.text().strip() or self.secrets.get(secret,""),serial=uuid4().hex)
+            fresh=api.text().strip()
+            if not fresh and addr.text().strip()!=original and self.secrets.get(secret):
+                status("Địa chỉ đã thay đổi. Nhập lại khóa cho máy chủ mới.",True)
+                return
+            data=dict(id=i,mode=mode,model=m.currentText().strip(),url=addr.text().strip(),key=fresh or self.secrets.get(secret,""),serial=uuid4().hex)
+            if p["required"] and not data["key"] and not p["hasKey"]:
+                status("Nhập khóa API của nhà cung cấp này.",True)
+                return
+            if mode=="check" and not data["model"]:
+                status("Tải danh sách rồi chọn model, hoặc nhập mã model.",True)
+                return
             def finish(result):
                 if data["serial"]!=result["probe"]:return
                 self.probe=None
-                for w in (addr,api,m,load,test,paste):w.setEnabled(True)
+                line.show()
+                progress.hide()
+                for w in (addr,api,m,load,test,paste,show):w.setEnabled(True)
                 if "failed" in result:
-                    msg.setText(result["failed"])
+                    status(result["failed"],True)
                     return
                 if mode=="models":
                     m.clear()
-                    m.addItems(result["models"])
+                    for key in result["models"]:
+                        m.addItem(key)
+                        m.setItemData(m.count()-1,result.get("labels",{}).get(key,key),Qt.ToolTipRole)
                     m.setCurrentIndex(-1)
-                    m.setEditText(data["model"])
+                    m.setEditText(data["model"] if data["model"] in result["models"] else "")
                     msg.setText(f"Đã lấy {m.count()} model. Chọn model rồi kiểm tra kết nối.")
                     return
                 p["ready"]=True
@@ -706,20 +802,29 @@ class Settings(QDialog):
                 self.changed()
                 d.accept()
             self.probe=finish
-            for w in (addr,api,m,load,test,paste):w.setEnabled(False)
-            msg.setText("Đang kiểm tra kết nối…")
+            for w in (addr,api,m,load,test,paste,show):w.setEnabled(False)
+            line.hide()
+            progress.show()
+            status("Đang tải danh sách model…" if mode=="models" else "Đang kiểm tra kết nối và dịch thử…")
             self.send("settings-probe "+base64.b64encode(json.dumps(data).encode()).decode())
-        d.exec()
         self.probe=None
+        d.exec()
+        if self.probe is not None:self.send("settings-cancel-probe")
+        self.probe=None
+        api.clear()
         d.deleteLater()
 
 
     def profile_data(self,i):
-        raw=self.web.get(i,"")
-        if raw:
-            try:return json.loads(raw)
-            except ValueError:pass
-        return {"accounts":[],"lanes":[1,2,3,4],"names":{"1":"Tài khoản #1"}}
+        try:data=json.loads(self.web.get(i) or "{}")
+        except ValueError:data={}
+        if not isinstance(data,dict):data={}
+        data.setdefault("accounts",[])
+        data.setdefault("lanes",[1,2,3,4])
+        names=data.setdefault("names",{})
+        for n in [1,*data["accounts"]]:
+            if isinstance(n,int) and 1<=n<=99:names.setdefault(str(n),f"Tài khoản #{n}")
+        return data
 
     def glyph(self,key,size=16):
         w=label("")
@@ -758,7 +863,9 @@ class Settings(QDialog):
         heading=QVBoxLayout()
         heading.setSpacing(4)
         heading.addWidget(label("Cài đặt luồng trình duyệt AI Web","subhead"))
-        heading.addWidget(label("Dùng chung cho Lồng tiếng và Review. Kéo thanh trượt hoặc nhập trực tiếp.","hint"))
+        detail=label("Dùng chung cho cả Lồng tiếng và Review (Edit Video & Fast Edit). Kéo thanh trượt hoặc nhập trực tiếp.","body")
+        detail.setWordWrap(True)
+        heading.addWidget(detail)
         form.addLayout(heading)
         info=surface("online",78)
         summary=QHBoxLayout(info)
@@ -777,9 +884,9 @@ class Settings(QDialog):
         counts=[]
         def changed():
             x,y=[w.value() for w in edits]
-            title.setText(f"{min(8,x*y)} luồng song song")
+            title.setText(f"{x*y} luồng song song")
             line.setText(f"{x} trình duyệt ẩn × {y} tab mỗi trình duyệt")
-            speed.setText("Tốc độ cao" if x*y>=8 else "Cân bằng" if x*y>4 else "Tiết kiệm RAM")
+            speed.setText("Tốc độ cao" if x*y>10 else "Cân bằng · Ổn định" if x*y>4 else "Nhẹ · Tiết kiệm RAM")
             counts[0].setText(f"{x} trình duyệt")
             counts[1].setText(f"{y} tab")
         for n,(text,note) in enumerate([("Trình duyệt ẩn song song","Số cửa sổ trình duyệt chạy cùng lúc. Danh sách trình duyệt trong Quản lý hồ sơ web sẽ tự động cập nhật theo số này."),("Tab trên mỗi trình duyệt","Số yêu cầu gửi song song trên từng trình duyệt ẩn. Giảm số này nếu muốn tiết kiệm RAM.")]):
@@ -813,6 +920,22 @@ class Settings(QDialog):
 
     def web_icon(self,id):
         from PySide6.QtGui import QIcon,QPainter,QPixmap,QColor
+        if id=="gemini-web":
+            from PySide6.QtGui import QPainterPath,QLinearGradient
+            pix=QPixmap(48,48)
+            pix.fill(Qt.transparent)
+            p=QPainter(pix)
+            p.setRenderHint(QPainter.Antialiasing)
+            g=QLinearGradient(0,0,48,48)
+            g.setColorAt(0,QColor("#4a9fff"))
+            g.setColorAt(1,QColor("#dd669d"))
+            star=QPainterPath()
+            star.moveTo(24,0)
+            for a,b,c,e in ((24,20,48,24),(28,24,24,48),(24,28,0,24),(20,24,24,0)):
+                star.quadTo(a,b,c,e)
+            p.fillPath(star,g)
+            p.end()
+            return QIcon(pix)
         if id!="chatgpt-web":return self.logo(id)
         icon=QPixmap(48,48)
         icon.fill(Qt.transparent)
@@ -839,7 +962,7 @@ class Settings(QDialog):
         head=QVBoxLayout()
         head.setSpacing(3)
         head.addWidget(label("Quản lý hồ sơ AI Web","subhead"))
-        intro=label("Đăng nhập nhiều tài khoản Gemini Web hoặc ChatGPT Web. Đóng cửa sổ đăng nhập để SD Studio tự kiểm tra phiên.","body")
+        intro=label("Đăng nhập nhiều tài khoản Gemini Web hoặc ChatGPT Web. Các trình duyệt tự xoay tài khoản, chỉ dùng phiên khách làm ưu tiên cuối.","body")
         intro.setWordWrap(True)
         head.addWidget(intro)
         layout.addLayout(head)
@@ -885,13 +1008,14 @@ class Settings(QDialog):
             a=QVBoxLayout()
             status=label("","smalltag")
             a.addWidget(row(label("Tài khoản "+self.online[id],"section"),status,None))
-            intro=label("Tự xoay tài khoản đã đăng nhập khi chạy hoặc khi một tài khoản hết hạn mức.","body")
+            who="ChatGPT" if green else "Google"
+            intro=label(f"Tự xoay vòng tất cả tài khoản {who} đã đăng nhập khi chạy hoặc khi 1 tài khoản hết hạn mức. Phiên khách là ưu tiên cuối.","body")
             intro.setWordWrap(True)
             a.addWidget(intro)
             h.addLayout(a,1)
             new=button("+ Thêm tài khoản",lambda:create(),True)
-            new.setFixedSize(137,36)
-            if green:new.setStyleSheet("QPushButton#primary {background:#0b997c;border-color:#30c5a4}")
+            new.setFixedSize(129,36)
+            new.setStyleSheet("QPushButton#primary{padding:2px 6px;font-size:12px;"+("background:#0b997c;border-color:#30c5a4" if green else "")+"}")
             h.addWidget(new)
             layer.addWidget(header)
             area=QScrollArea()
@@ -913,7 +1037,7 @@ class Settings(QDialog):
                 accounts=[k for k,v in states.items() if v=="ready" and int(k) not in paused]
                 count=f"{len(accounts)}/{len(names)}"
                 tab.setText(f" {self.online[id]} ({count} TK)")
-                status.setText(f"{len(accounts)} sẵn sàng" if accounts else ("Đang kiểm tra" if "checking" in states.values() else "0 sẵn sàng"))
+                status.setText(f"● {len(accounts)} đã đăng nhập" if accounts else ("Đang kiểm tra" if "checking" in states.values() else "○ Chưa đăng nhập"))
                 title.setText("Tài khoản đăng nhập · ưu tiên xoay vòng ("+count+")")
                 captions={"ready":"● Đã đăng nhập","guest":"○ Chưa đăng nhập","checking":"Đang kiểm tra…","opening":"Đóng trình duyệt để kiểm tra","quota":"Tạm hết hạn mức"}
                 for k,t in tags.items():
@@ -924,8 +1048,10 @@ class Settings(QDialog):
                 for j,(box,check,tag) in enumerate(checks,1):
                     box.setVisible(j<=limit[0])
                     check.setChecked(j in data["lanes"])
-                    active=j in enabled and accounts
-                    tag.setText("• Tự xoay khi đăng nhập (hiện: "+("Hồ sơ" if active else "Khách")+")" if j in enabled else "• Phiên khách")
+                    tag.setText("○ Chỉ chạy phiên khách" if j not in enabled else
+                                "● Tự xoay khi đăng nhập (hiện: Khách)" if not accounts else
+                                "● Dùng tài khoản → Khách (cuối)" if len(accounts)==1 else
+                                f"● Tự xoay {len(accounts)} tài khoản → Khách (cuối)")
                     box.setStyleSheet(f"QFrame#lane {{background:{fill};border:1px solid {accent if j in enabled else '#36445b'};border-left:3px solid {accent};border-radius:11px}}")
                 if data!=self.profile_data(id):
                     self.web[id]=json.dumps(data,ensure_ascii=False)
@@ -935,6 +1061,9 @@ class Settings(QDialog):
             def add(key):
                 num=int(key)
                 name=label(names[key],"section")
+                name.setMinimumWidth(0)
+                name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+                name.setToolTip(names[key])
                 tags[key]=label("","body")
                 info=QVBoxLayout()
                 info.addWidget(name)
@@ -945,6 +1074,10 @@ class Settings(QDialog):
                     open_action=menu.addAction("Mở trình duyệt kiểm tra phiên")
                     probe=menu.addAction("Kiểm tra lại phiên")
                     rename=menu.addAction("Đổi tên tài khoản…")
+                    again=menu.addAction("Đăng nhập lại tài khoản khác")
+                    logout=menu.addAction("Đăng xuất / Xóa phiên")
+                    remove=menu.addAction("Xóa tài khoản này") if num!=1 else None
+                    menu.addSeparator()
                     use=menu.addAction("Tiếp tục sử dụng" if num in paused else "Tạm ngưng hồ sơ")
                     choice=menu.exec(more.mapToGlobal(more.rect().bottomLeft()))
                     if choice==open_action:login()
@@ -952,8 +1085,28 @@ class Settings(QDialog):
                     elif choice==rename:
                         value,ok=QInputDialog.getText(d,"Đổi tên tài khoản","Tên hồ sơ",text=names[key])
                         if ok and value.strip():
-                            names[key]=value.strip()[:40]
+                            names[key]=value.strip()[:60]
                             name.setText(names[key])
+                            name.setToolTip(names[key])
+                    elif choice is not None and choice in (again,logout,remove):
+                        if QMessageBox.question(d,choice.text(),f"Xóa phiên cục bộ của {names[key]} ngay bây giờ? Bạn sẽ phải đăng nhập lại.",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+                        from web_sessions import clear_session
+                        from profile_store import Profile
+                        from pathlib import Path
+                        try:clear_session(Profile(Path(__file__).resolve().parent.parent),id,num,choice==remove)
+                        except (OSError,ValueError) as exc:
+                            QMessageBox.warning(d,"Hồ sơ Web",str(exc))
+                            return
+                        self.sessions[id,key]="guest"
+                        if choice==remove:
+                            names.pop(key)
+                            tags.pop(key)
+                            if num in paused:paused.remove(num)
+                            data["accounts"]=[v for v in data["accounts"] if v!=num]
+                            rows.removeWidget(card)
+                            card.hide()
+                            card.deleteLater()
+                        elif choice==again:login()
                     elif choice==use:
                         if num in paused:paused.remove(num)
                         else:paused.append(num)
@@ -966,28 +1119,34 @@ class Settings(QDialog):
                 card.setStyleSheet(f"QFrame#account{{background:{fill};border:1px solid #344256;border-left:3px solid {accent};border-radius:11px}}")
                 line=QHBoxLayout(card)
                 line.setContentsMargins(13,7,13,7)
-                line.addWidget(label("#"+key,"smalltag"))
+                badge=label("#"+key,"smalltag")
+                badge.setFixedSize(36,21)
+                badge.setAlignment(Qt.AlignCenter)
+                line.addWidget(badge)
                 line.addLayout(info,1)
                 line.addWidget(start)
                 line.addWidget(more)
                 rows.addWidget(card)
             def create():
-                k=max(map(int,names))+1
-                if k>99:return
+                k=next((v for v in range(2,100) if str(v) not in names),None)
+                if k is None:return
                 names[str(k)]=f"Tài khoản #{k}"
                 add(str(k))
                 refresh()
             for k in names:add(k)
-            guest=surface("guest",92 if green else 54)
-            a=QVBoxLayout(guest)
-            a.setContentsMargins(14,6,14,6)
+            guest=surface("guest",54)
+            guest.setStyleSheet("QFrame#guest{background:#161c28;border:1px dashed #324561;border-radius:11px}")
+            guestrow=QHBoxLayout(guest)
+            guestrow.setContentsMargins(13,5,10,5)
+            a=QVBoxLayout()
             a.setSpacing(1)
             a.addWidget(label("Ưu tiên cuối · Phiên khách","navname"))
-            a.addWidget(label("Chỉ dùng phiên khách riêng khi không còn tài khoản khả dụng. Giữ nguyên hồ sơ đăng nhập.","hint"))
+            a.addWidget(label("Chỉ tự kích hoạt khi toàn bộ tài khoản đăng nhập tạm hết hạn mức (giữ nguyên đăng nhập gốc).","hint"))
+            guestrow.addLayout(a,1)
             if green:
-                def open_guest():
-                    self.send("settings-web chatgpt-web guest open")
-                a.addWidget(row(button("Mở phiên khách",open_guest),label("Hoàn tất xác minh nếu được hỏi, rồi đóng cửa sổ và thử lại.","hint"),None))
+                open_button=button("Mở phiên khách",lambda:self.send("settings-web chatgpt-web guest open"))
+                open_button.setToolTip("Hoàn tất xác minh nếu được hỏi, rồi đóng cửa sổ và thử lại.")
+                guestrow.addWidget(open_button)
             col.addWidget(guest)
             col.addSpacing(2)
             checks=[]
@@ -1006,6 +1165,7 @@ class Settings(QDialog):
                 check.clicked.connect(lambda on,num=j:toggle(num,on))
                 note=label("","smalltag")
                 mark=label("")
+                note.setFixedHeight(26)
                 mark.setPixmap(self.web_icon(id).pixmap(16,16))
                 r=QHBoxLayout(box)
                 r.setContentsMargins(15,6,13,6)
