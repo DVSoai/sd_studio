@@ -200,7 +200,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result.returncode,0)
         out=subprocess.run([ROOT/"bin/Release/SD Studio.exe","--ai-inference"],
             input=json.dumps(dict(provider="compatible",prompt="Kiểm tra tiếng Việt")).encode(),
-            capture_output=True,env=dict(os.environ,LOCALAPPDATA=str(self.profile.root.parent),RINACHI_AI_API_KEY=""),timeout=40)
+            capture_output=True,env=dict(os.environ,LOCALAPPDATA=str(self.profile.ini.parent.parent),RINACHI_AI_API_KEY=""),timeout=40)
         self.assertEqual(out.returncode,0,out.stderr)
         self.assertEqual(json.loads(out.stdout)["action"],"open-tts")
 

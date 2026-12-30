@@ -26,7 +26,7 @@ def manga_folder(part):
     if main.name=="Release" and main.parent.name=="bin":main=main.parent.parent
     models=Path(custom) if custom and Path(custom).is_dir() else main/"AI/models"
     folders=[models/("manga-"+part)]
-    folders.extend(Path(os.environ["LOCALAPPDATA"])/app/"StoryTranslation/Manga"/relative for app in ("SD Studio","Rinachi Studio"))
+    folders.extend(Path(os.environ["LOCALAPPDATA"])/app/"StoryTranslation/Manga"/relative for app in ("SD Studio",))
     for folder in folders:
         if all((folder/f).is_file() and (folder/f).stat().st_size for f in files):return folder
     raise RuntimeError("Thiếu tài nguyên "+part+". Kiểm tra Trung tâm tài nguyên → Tài nguyên dịch truyện.")
@@ -51,7 +51,8 @@ def recognize(path,language,engine="RapidOCR"):
                 else Path(__file__).parents[1]/"bin"/"Release"/"ComicOCR")
         with tempfile.TemporaryDirectory() as tmp:
             result=Path(tmp)/"ocr.json"
-            proc=subprocess.run(["python.exe","-I",str(folder/"comic_rapid.py"),str(path),str(result),str(setting("detection-size",1536,512,2560))],
+            from worker_runtime import worker_python
+            proc=subprocess.run([worker_python(),"-I",str(folder/"comic_rapid.py"),str(path),str(result),str(setting("detection-size",1536,512,2560))],
                 capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=120)
             if proc.returncode or not result.exists():
                 raise RuntimeError("RapidOCR không chạy được. Chọn Windows OCR hoặc kiểm tra ComicOCR. "+proc.stderr.decode(errors="replace")[-240:])
@@ -202,7 +203,8 @@ def restore(path,regions,method):
     key=hashlib.sha256((method+"-v1-"+request).encode()).hexdigest()
     dest=path.parent/("clean-"+key+".png")
     if not dest.is_file():
-        python="python.exe"
+        from worker_runtime import worker_python
+        python=worker_python()
         extra=[]
         if method=="lama":
             runtime=manga_folder("runtime")

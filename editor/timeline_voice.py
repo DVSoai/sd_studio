@@ -10,9 +10,8 @@ from studio_preferences import voiceover_rate
 
 
 def voice_helper():
-    path = Path(os.environ.get("RINACHI_CLONE_EXE") or
-                Path(__file__).resolve().parent.parent / "bin" / "Release" / "SD Studio.exe")
-    if path.name.lower()=="sdstudio.services.exe":path=path.with_name("SD Studio.exe")
+    from worker_runtime import studio_exe
+    path = studio_exe()
     if not path.is_file():
         raise FileNotFoundError("Hãy mở dự án bằng EXE SD Studio để sử dụng giọng Windows.")
     return path

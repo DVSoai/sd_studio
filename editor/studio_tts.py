@@ -80,6 +80,35 @@ def google_translate_speech(body, target, language):
             output.write(audio)
 
 
+class WavPreview:
+    """Publish closed, cumulative PCM snapshots to the requesting job only."""
+    def __init__(self, folder, rate):
+        self.folder=Path(folder) if folder else None
+        self.rate=rate
+        self.pcm=bytearray()
+        self.threshold=int(rate*1.5)
+        self.last=self.serial=0
+
+    def add(self, samples):
+        if self.folder is None:return
+        import numpy as np
+        self.pcm.extend((np.clip(np.asarray(samples,dtype=np.float32),-1,1)*32767).astype("<i2").tobytes())
+        if len(self.pcm)//2>=self.threshold:self.publish()
+
+    def publish(self):
+        if not self.pcm or self.last==len(self.pcm):return
+        import wave
+        self.serial+=1
+        dest=self.folder/f"preview-{self.serial:04d}.wav"
+        with wave.open(str(dest),"wb") as w:
+            w.setparams((1,2,self.rate,0,"NONE","not compressed"))
+            w.writeframes(self.pcm)
+        print("__TTS_PREVIEW__|"+dest.name,flush=True)
+        self.last=len(self.pcm)
+        n=self.last//2
+        self.threshold=n+int(self.rate*min(30,max(5,n/self.rate/4)))
+
+
 def sherpa_speech(folder, engine, text, target, voice, config):
     import wave
     import numpy as np
@@ -116,6 +145,7 @@ def sherpa_speech(folder, engine, text, target, voice, config):
     gen.speed = max(.5,min(2.,config.get("rate",100)/100))
     gen.silence_scale = .45
     gain = max(0.,min(2.,config.get("volume",100)/100))
+    preview=WavPreview(config.get("previewDir"),tts.sample_rate)
     with wave.open(str(target),"wb") as out:
         out.setparams((1,2,tts.sample_rate,0,"NONE","not compressed"))
         for part in re.split(r"(?<=[.!?。！？])\s+",text.strip()):
@@ -123,6 +153,8 @@ def sherpa_speech(folder, engine, text, target, voice, config):
             if not samples.size:
                 raise ValueError("Sherpa không tạo được âm thanh.")
             out.writeframesraw((np.clip(samples*gain,-1.,1.)*32767).astype("<i2").tobytes())
+            preview.add(samples*gain)
+    preview.publish()
 
 
 def load_chatterbox(directory, language):
@@ -170,6 +202,30 @@ def load_chatterbox(directory, language):
     return mtl.ChatterboxMultilingualTTS(model.to(device).eval(), generator, voice, tokenizer, device, conds=conds)
 
 
+def preview_endpoint(samples, rate, alignment):
+    """End the fixed profile greeting only in silence after the last text tokens."""
+    import numpy as np
+    frames = getattr(alignment, "curr_frame_pos", 0)
+    done = getattr(alignment, "completed_at", None)
+    size = samples.shape[-1]
+    # In multilingual Chatterbox each speech token represents 40 ms. Some
+    # releases expose no alignment, or a different time base. Leave those intact.
+    if not done or not frames or abs(size / rate - frames * .04) > .10:
+        return size
+    block = max(1, round(rate * .01))
+    start = round((done * .04 + .10) * rate)
+    if size - start < 40 * block:
+        return size
+    signal = samples[..., start:start + ((size-start)//block)*block]
+    rms = np.sqrt(np.mean(signal.reshape(-1, signal.shape[-1]//block, block)**2, axis=-1))
+    quiet = (rms < .003).all(axis=0)
+    runs = np.flatnonzero(np.convolve(quiet.astype(int), np.ones(18, dtype=int), 'valid') == 18)
+    if not runs.size:
+        return size
+    end = start + (int(runs[0]) + 14) * block
+    return end if size-end >= 24*block else size
+
+
 def local_speech(engine, body, target, voice, config):
     directory = Path(config["service"]).resolve()
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -197,7 +253,7 @@ def local_speech(engine, body, target, voice, config):
             state = np.random.get_state()
             try:
                 np.random.seed(int.from_bytes(seed[:4], "little"))
-                synthesize_vieneu_voice(tts, body, target, voice, reference)
+                synthesize_vieneu_voice(tts, body, target, voice, reference,config)
             finally:
                 np.random.set_state(state)
         elif engine == "chatterbox":
@@ -210,8 +266,53 @@ def local_speech(engine, body, target, voice, config):
             if not config.get("randomVoice"):
                 seed = hashlib.sha256(f"{lang}\0{body}".encode()).digest()
                 torch.manual_seed(int.from_bytes(seed[:4],"little"))
-            wave = tts.generate(body, language_id=lang, audio_prompt_path=ref, temperature=.5 if ref else .65)
-            torchaudio.save(str(target), wave, tts.sr)
+            if ref and not Path(ref).is_file():
+                raise ValueError("Hồ sơ đã bị xóa hoặc thiếu mẫu. Chọn lại trong tab Giọng clone.")
+            if config.get("randomVoice") and getattr(tts,"conds",None) is None:
+                raise ValueError("Chatterbox thiếu giọng mặc định. Chọn hồ sơ từ tệp âm thanh.")
+            def generate(part):
+                audio=tts.generate(part,language_id=lang,audio_prompt_path=ref).detach().cpu()
+                return audio.unsqueeze(0) if audio.ndim==1 else audio
+            if config.get("previewDir"):
+                chunks=[]
+                for sentence in re.split(r"(?<=[.!?。！？])\s+",body.strip()):
+                    while len(sentence)>240:
+                        cut=sentence.rfind(" ",0,241)
+                        cut=cut if cut>120 else 240
+                        chunks.append(sentence[:cut].strip())
+                        sentence=sentence[cut:].strip()
+                    if sentence:chunks.append(sentence)
+                publisher=WavPreview(config["previewDir"],tts.sr)
+                blocks=[]
+                for i,part in enumerate(chunks):
+                    piece=generate(part)
+                    if i:
+                        pause=piece.new_zeros((1,int(tts.sr*.15)))
+                        blocks.append(pause)
+                        publisher.add(pause[0].numpy())
+                    blocks.append(piece)
+                    publisher.add(piece[0].numpy())
+                if not blocks:raise RuntimeError("Model không tạo được âm thanh để nghe thử.")
+                publisher.publish()
+                audio=torch.cat(blocks,dim=-1)
+            else:
+                audio=generate(body)
+                if config.get("profilePreview") and ref:
+                    model = getattr(getattr(tts, "t3", None), "patched_model", None)
+                    alignment = getattr(model, "alignment_stream_analyzer", None)
+                    end = preview_endpoint(audio.numpy(), tts.sr, alignment)
+                    if end < audio.shape[-1]:
+                        audio = audio[..., :end].clone()
+                        fade = round(tts.sr * .015)
+                        audio[..., -fade:] *= torch.linspace(1., 0., fade)
+            if not audio.numel() or not torch.isfinite(audio).all() or not audio.abs().max():
+                raise RuntimeError("Chatterbox không tạo được tín hiệu giọng hợp lệ.")
+            # Chatterbox returns floating samples that can exceed full scale.
+            # Apply a single gain before conversion, preserving relative dynamics.
+            peak=float(audio.abs().max())
+            if peak>0.89:
+                audio=audio*(0.89/peak)
+            torchaudio.save(str(target),audio,tts.sr,encoding="PCM_S",bits_per_sample=16)
         elif engine == "piper" or (directory / "model.int8.onnx").is_file():
             sherpa_speech(directory, engine, body, target, voice, config)
         else:
@@ -230,7 +331,22 @@ def local_speech(engine, body, target, voice, config):
         raise RuntimeError(f"Chưa có bộ chạy Python của model {engine}.") from None
 
 
-def synthesize_vieneu_voice(tts, body, target, voice, reference=None):
+def synthesize_vieneu_voice(tts, body, target, voice, reference=None,config=None):
+    config=config or {}
+    def infer(**kw):
+        if not config.get("previewDir") or not hasattr(tts,"infer_stream"):
+            return tts.infer(body,**kw)
+        import numpy as np
+        publisher=WavPreview(config["previewDir"],tts.sample_rate)
+        blocks=[]
+        for piece in tts.infer_stream(body,**kw):
+            block=np.asarray(piece,dtype=np.float32).reshape(-1)
+            if block.size:
+                blocks.append(block)
+                publisher.add(block)
+        publisher.publish()
+        if not blocks:raise RuntimeError("Model không tạo được âm thanh để nghe thử.")
+        return np.concatenate(blocks)
     preset_prefix, style_prefix = "__vieneu_preset__:", "__vieneu_style__:"
     if voice=="__vieneu_random__":
         choices=[voice_id for _,voice_id in tts.list_preset_voices()]
@@ -238,7 +354,7 @@ def synthesize_vieneu_voice(tts, body, target, voice, reference=None):
             raise ValueError("Không có giọng preset VieNeu trong model cục bộ.")
         voice=preset_prefix+random.choice(choices)
     if not voice.startswith((preset_prefix, style_prefix)):
-        tts.save(tts.infer(body, ref_audio=reference, denoise=True) if reference else tts.infer(body, voice=voice or None), str(target))
+        tts.save(infer(ref_audio=reference, denoise=True) if reference else infer(voice=voice or None), str(target))
         return
     voice_type, identifier = voice.split(":", 1)
     filters = []
@@ -250,8 +366,8 @@ def synthesize_vieneu_voice(tts, body, target, voice, reference=None):
         identifier, filters = style["base_voice"], style["filters"]
     if not any(voice_id == identifier for _, voice_id in tts.list_preset_voices()):
         raise ValueError(f"Giọng {identifier} không có trong runtime VieNeu cục bộ.")
-    audio = tts.infer(body, voice=identifier)
-    if not filters:
+    audio = infer(voice=identifier)
+    if not filters or config.get("deferStyle"):
         tts.save(audio, str(target))
         return
     ffmpeg = shutil.which("ffmpeg.exe")
@@ -299,8 +415,24 @@ def synthesize(config):
         volume = int(config.get("volume", 100)) - 100
         for attempt in range(2):
             try:
-                edge_tts.Communicate(body, voice, rate=f"{rate:+d}%", volume=f"{volume:+d}%",
-                                     connect_timeout=15, receive_timeout=30).save_sync(str(target))
+                client=edge_tts.Communicate(body, voice, rate=f"{rate:+d}%", volume=f"{volume:+d}%",
+                                             connect_timeout=15, receive_timeout=30)
+                if config.get("previewDir"):
+                    async def receive():
+                        threshold=8192
+                        with target.open("wb") as stream:
+                            async for message in client.stream():
+                                if message["type"]!="audio":continue
+                                stream.write(message["data"])
+                                if stream.tell()>=threshold:
+                                    stream.flush()
+                                    dest=Path(config["previewDir"])/f"preview-{stream.tell():08d}.mp3"
+                                    shutil.copyfile(target,dest)
+                                    print("__TTS_PREVIEW__|"+dest.name,flush=True)
+                                    threshold=stream.tell()+32768
+                    asyncio.run(receive())
+                else:
+                    client.save_sync(str(target))
                 if not target.is_file() or target.stat().st_size == 0:
                     raise edge_tts.exceptions.NoAudioReceived("No audio was received")
                 break

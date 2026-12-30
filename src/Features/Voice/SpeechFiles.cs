@@ -53,8 +53,7 @@ internal static class SpeechProcess {
     internal static string ProjectRoot {get{return Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"..\.."));}}
     internal static string StudioPython {
         get {
-            var path=Path.Combine(ProjectRoot,@".venv\Scripts\python.exe");
-            return File.Exists(path)?path:"python.exe";
+            return Path.Combine(ProjectRoot,@"AI\runtime\workers\python.exe");
         }
     }
     internal static string StageDirectory(string parent) {

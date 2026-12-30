@@ -23,8 +23,8 @@ def vieneu_catalog():
 
 
 def project_root():
-    exe = os.environ.get("RINACHI_CLONE_EXE")
-    return Path(exe).resolve().parents[2] if exe else Path(__file__).resolve().parents[1]
+    from worker_runtime import installation_root
+    return installation_root()
 
 
 def model_directory(engine):
@@ -64,11 +64,12 @@ def use_sherpa(engine, models):
 
 def local_runtime(root, engine, fallback, models=None):
     if engine in ("piper", "chatterbox") or (engine == "kokoro" and use_sherpa(engine, models or model_directory(engine))):
-        exe = root/"AI/runtime/local-tts312/python.exe"
-        if exe.is_file():
-            return str(exe)
-    exe = root/"AI/voice-runtime/Scripts/python.exe"
-    return str(exe) if engine=="vieneu" and exe.is_file() else fallback
+        from worker_runtime import worker_python
+        return worker_python(root, "local-tts312")
+    if engine=="vieneu":
+        from worker_runtime import worker_python
+        return worker_python(root, "vieneu")
+    return fallback
 
 
 def synthesize_local(words, options, directory, *, rate=100):
@@ -81,7 +82,8 @@ def synthesize_local(words, options, directory, *, rate=100):
         model = models / "vi_VN-vais1000-medium.onnx"
         if not model.is_file() or not model.with_suffix(".onnx.json").is_file():
             raise FileNotFoundError("Thiếu giọng Piper VAIS1000 trong Tài nguyên của clone.")
-        args = ["piper.exe", "--model", str(model), "--output_file", str(target)]
+        from worker_runtime import worker_python
+        args = [worker_python(project_root()), "-B", "-X", "utf8", "-m", "piper", "-m", str(model), "-f", str(target)]
         payload = words + "\n"
     else:
         reference = ""

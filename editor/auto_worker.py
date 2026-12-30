@@ -32,12 +32,14 @@ def caption(media,folder,options):
     alongside=Path(media).with_suffix(".srt")
     if options.get("reuse") and alongside.is_file():return str(alongside)
     target=folder/"speech.srt"
-    runtime=AI/"runtime/python/python.exe"
+    from stt_runtime import whisper_runtime
+    runtime,worker,packages=whisper_runtime(ROOT)
     model=options.get("model") or preference("stt-model","base")
     if model not in ("base","small","medium"):model="base"
     os.environ["RINACHI_WHISPER_VARIANT"]=model
     lang=options.get("language") or preference("stt-language")
-    args=[runtime,"-X","utf8",ROOT/"editor/review_transcribe.py","--stt",AI,media,target,
+    os.environ["RINACHI_WHISPER_MODELS"]=str(preference("models-directory") or AI/"models")
+    args=[runtime,"-I","-B","-X","utf8",worker,"--stt",packages,media,target,
           "" if lang=="auto" else lang]
     if not options.get("fast"):
         command(*args)
@@ -60,7 +62,7 @@ def caption(media,folder,options):
                         cpus=os.cpu_count() or 2
                         event(message=f"Speech recognition | {device} | {compute} | CPU threads {threads}/{cpus} | reserved {max(0,cpus-int(threads))}")
                     else:event(message=detail)
-                elif detail.startswith(("Extracting audio","Recognizing speech","CUDA không","VAD unavailable","language ")):
+                elif detail.startswith(("Extracting audio","Recognizing speech","CUDA ","VAD unavailable","language ")):
                     event(message=detail)
                 match=re.match(r"^\[.*? (\d+):(\d+):(\d+)[.,](\d{3})\]",line)
                 if not match:continue

@@ -2115,12 +2115,12 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.buf=b""
         self.tail=""
         env=QProcessEnvironment.systemEnvironment()
-        env.insert("RINACHI_CLONE_EXE",str(self.exe))
         for k in ("PYTHONHOME","PYTHONPATH"):env.remove(k)
         self.proc.setProcessEnvironment(env)
         root=self.exe.parents[2]
         self.proc.setWorkingDirectory(str(root))
-        self.proc.start(shutil.which("python.exe") or "python.exe",["-B","-X","utf8",str(root/"editor/fast_worker.py")])
+        from worker_runtime import worker_python
+        self.proc.start(worker_python(root),["-B","-X","utf8",str(root/"editor/fast_worker.py")])
         self.proc.write(json.dumps(dict(cached=cached,exportOnly=self.reuse,artifact=r.get("artifact"),source=r["source"],options=r["options"],output=self.output.text())).encode())
         self.proc.closeWriteChannel()
 

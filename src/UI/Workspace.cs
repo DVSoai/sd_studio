@@ -7,10 +7,7 @@ partial class StudioClone {
     static readonly Color Canvas=Color.FromArgb(22,26,34), PanelColor=Color.FromArgb(29,35,45),
         Toolbar=Color.FromArgb(37,46,61), Ink=Color.FromArgb(225,232,248), Muted=Color.FromArgb(153,170,199),
         Accent=Color.FromArgb(159,179,225);
-    Panel body;
-    Control currentPage;
     string selectedPage="Edit Video";
-    int sidebarWidth=190;
     QtVideoSession workspace;
     readonly System.Collections.Generic.Dictionary<string,Action> commands=new System.Collections.Generic.Dictionary<string,Action>();
     static Label Caption(string text,int size,bool bold) {
@@ -37,47 +34,17 @@ partial class StudioClone {
         }
         return button;
     }
-    static Panel Unwrap(TabPage page){
-        var panel=new Panel{Dock=DockStyle.Fill,BackColor=PanelColor,ForeColor=Ink};
-        while(page.Controls.Count>0)panel.Controls.Add(page.Controls[0]);
-        foreach(Control c in panel.Controls) PaintControl(c);
-        return panel;
-    }
-    static void PaintControl(Control c){
-        if(c is Button)Style((Button)c);
-        else {c.ForeColor=Ink;c.BackColor=c is TextBox?Canvas:PanelColor;}
-        foreach(Control child in c.Controls)PaintControl(child);
-    }
     void BuildWorkspace(){
         BackColor=Canvas;ForeColor=Ink;
         string icon=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app-icon.ico");
         if(File.Exists(icon)) Icon=new Icon(icon);
-        workspace=new QtVideoSession(true);
+        workspace=new QtVideoSession();
         Controls.Add(workspace.Surface);
-        body=new Panel{BackColor=Canvas,Visible=false};
-        Controls.Add(body);
-        body.BringToFront();
-        commands["Phụ đề"]=()=>ShowPage(null,"Phụ đề");
-        commands["STT"]=()=>ShowPage(null,"STT");
-        commands["TTS"]=()=>ShowPage(null,"TTS");
-        commands["Auto"]=()=>ShowPage(null,"Auto");
-        commands["Edit Video"]=ShowVideoPage;
-        commands["Tải video"]=()=>ShowPage(null,"Tải video");
-        commands["Kho"]=()=>ShowMediaStudio(commands["Tải video"]);
-        for(int i=0;i<LibraryLabels.Length;i++){
-            int kind=i;
-            commands["Kho "+LibraryLabels[i].ToLowerInvariant()]=()=>ShowMediaStudio(commands["Tải video"],kind);
-        }
-        commands["Dịch truyện"]=()=>ShowPage(null,"Dịch truyện");
-        commands["Giọng clone"]=()=>ShowPage(null,"Giọng clone");
-        commands["Tải manga"]=()=>ShowPage(null,"Tải manga");
-        commands["Kho manga"]=()=>ShowPage(null,"Kho manga");
         // Retain the existing command handlers for the tools outside the Qt workspace.
         var title=new FlowLayoutPanel();
         var tools=new FlowLayoutPanel();
         var system=new FlowLayoutPanel();
 
-        Disposed+=delegate{if(shelfRequest!=null)shelfRequest.Cancel();};
         AddSystemControls(tools,system);
         commands["Thiết lập chung"]=()=>ShowSettingsStudio();
         AddPreferences(title,tools);
@@ -105,7 +72,6 @@ partial class StudioClone {
     }
     IWin32Window desktopOwner;
     IWin32Window DesktopOwner {get{return desktopOwner??this;}}
-    bool syncingPage;
     internal void RunService(IntPtr target){
         SetCurrentProcessExplicitAppUserModelID("SDStudio.Desktop.Services");
         var root=GetAncestor(target,2);
@@ -120,12 +86,7 @@ partial class StudioClone {
             Application.Run(context);
         }
     }
-    void LayoutContent() {
-        int top=selectedPage=="Edit Video"?89:127;
-        body.SetBounds(sidebarWidth,top,Math.Max(1,ClientSize.Width-sidebarWidth),Math.Max(1,ClientSize.Height-top));
-    }
     void PublishView(){
-        if(syncingPage)return;
         workspace.Publish(new{page=selectedPage,mangaRoot=DownloadPreferences.MangaFolder,editor=false,maximized=WindowState==FormWindowState.Maximized,
             assistant=AssistantSource.Enabled});
     }
@@ -139,28 +100,20 @@ partial class StudioClone {
         }
         if(command=="disconnected"){Application.ExitThread();return;}
         if(command.StartsWith("nav ")){
-            string page=command.Substring(4);
-            syncingPage=true;
-            try{
-                if(page=="Edit Video")ShowVideoPage();
-                else ShowPage(null,page);
-            } finally {syncingPage=false;}
+            selectedPage=command.Substring(4);
             return;
         }
-        if(command.StartsWith("assistant-task ")){AssistantTask(command);return;}
-
+        if(command.StartsWith("assistant-task ")){
+            var args=command.Split(' ');
+            int serial;
+            if(args.Length==3 && args[2]!="stop" && int.TryParse(args[1],out serial))
+                workspace.Publish(new{assistantResult=new{serial,label="AI MCP",message="Thao tác không khả dụng."}});
+            return;
+        }
         if(command=="settings-get" || command.StartsWith("settings-applied ")){
             QtPreferencesCommand(command);return;
         }
         try{
-            if(command.StartsWith("manga-edit ")||command.StartsWith("manga-resume ")){
-                var path=System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(command.Substring(command.IndexOf(' ')+1)));
-                var chapter=Array.Find(OfflineChapter.Scan(DownloadPreferences.MangaFolder),c=>String.Equals(c.DirectoryPath,path,StringComparison.OrdinalIgnoreCase));
-                if(chapter==null)throw new IOException("Không tìm thấy chương trong thư viện.");
-                if(command.StartsWith("manga-edit "))ImportChapter(chapter);
-                else ResumeChapter(chapter);
-                return;
-            }
             Action action;
             if(commands.TryGetValue(command,out action)){action();PublishView();return;}
             switch(command){
@@ -174,31 +127,7 @@ partial class StudioClone {
                     if(WindowState==FormWindowState.Maximized)WindowState=FormWindowState.Normal;
                     else {MaximizedBounds=MaxArea(Screen.FromControl(this));WindowState=FormWindowState.Maximized;}
                     return;
-                case "fold":sidebarWidth=sidebarWidth==190?57:190;LayoutContent();return;
             }
         }catch(Exception e){MessageBox.Show(this,e.Message,"SD Studio");}
-    }
-    void ShowPage(Control view,string name) {
-        selectedPage=name;
-        if(currentPage!=null && currentPage!=view) {
-            currentPage.Hide();
-            body.Controls.Remove(currentPage);
-        }
-        currentPage=view;
-        LayoutContent();
-        if(view==null){body.Hide();PublishView();return;}
-        body.SuspendLayout();
-        try {
-            body.Padding=new Padding(13);
-            if(view.Parent!=body)body.Controls.Add(view);
-            view.Dock=DockStyle.Fill;
-            body.Show();body.BringToFront();
-            view.Show();view.BringToFront();
-            if(ReadPreference("appearance")=="contrast")ApplyContrast(view,true);
-            ApplyStudioPalette(view);
-        } finally {body.ResumeLayout(true);PublishView();}
-    }
-    void ShowVideoPage(){
-        ShowPage(null,"Edit Video");
     }
 }

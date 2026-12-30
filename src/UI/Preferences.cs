@@ -9,8 +9,8 @@ partial class StudioClone {
         var local=Environment.GetEnvironmentVariable("LOCALAPPDATA");
         if(string.IsNullOrWhiteSpace(local)||!Path.IsPathRooted(local))
             local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Path.Combine(local,
-            "Rinachi Studio-clone", name + ".txt");
+        string profile=Path.Combine(local,"SD Studio","Profile");
+        return Path.Combine(profile,name+".txt");
     }
 
     internal static string DownloadStateFolder {get{return Path.GetDirectoryName(Preference(DownloadPreferences.VideoKey));}}
@@ -28,27 +28,6 @@ partial class StudioClone {
         title.Controls.SetChildIndex(appearance,0);
         if (ReadPreference("appearance") == "contrast") ApplyContrast(this, true);
         ApplyStudioPalette(this);
-    }
-
-    void ShowAppearance() {
-        using (var dialog = new Form { Text = "Giao diện", Width = 400, Height = 155,
-            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog }) {
-            var row = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14) };
-            var contrast = new CheckBox { Text = "Tương phản cao", AutoSize = true,
-                Checked = ReadPreference("appearance") == "contrast" };
-            var save = new WorkspaceButton { Text = "Áp dụng", AutoSize = true };
-            save.Click += delegate {
-                try {
-                    LibraryPage.SaveFolder(Preference("appearance"), contrast.Checked ? "contrast" : "dark");
-                    ApplyContrast(this, contrast.Checked);
-                    dialog.Close();
-                } catch (Exception err) { MessageBox.Show(dialog, err.Message); }
-            };
-            row.Controls.Add(contrast);
-            row.Controls.Add(save);
-            dialog.Controls.Add(row);
-            dialog.ShowDialog(DesktopOwner);
-        }
     }
 
     static void ApplyContrast(Control control, bool enabled) {

@@ -66,7 +66,8 @@ def measure(clip, spans, folder):
     image, output = folder/"band.png", folder/"band.json"
     if not sheet.save(str(image)):
         raise OSError("Không lưu được ảnh mẫu dò phụ đề.")
-    subprocess.run(["python.exe","-I",str(worker),str(image),str(output),str(min(3584,sheet.height()))],
+    from worker_runtime import worker_python
+    subprocess.run([worker_python(),"-I",str(worker),str(image),str(output),str(min(3584,sheet.height()))],
                    timeout=90,check=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
     hits = []
     for row in json.loads(output.read_text("utf8")):

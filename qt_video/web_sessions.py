@@ -244,7 +244,8 @@ def worker_profile(path,key,slot):
     if not slot:
         yield path
         return
-    root=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"/"AI-Web"
+    from studio_preferences import profile_home
+    root=profile_home()/"AI-Web"
     if key not in (GEM,CHAT) or not 1<=slot<=99:raise ValueError("Hồ sơ không hợp lệ.")
     expected=root/(key if slot==1 else f"{key}-{slot}")
     if (path!=expected or not path.is_dir() or path.is_symlink() or path.is_junction()

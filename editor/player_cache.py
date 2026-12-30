@@ -20,7 +20,8 @@ _pins = {}
 def cache_dir():
     root = Path(os.getenv("SD_STUDIO_QT_VIDEO_TEST_STATE",""))
     if not root.is_absolute():
-        root = Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"
+        from studio_preferences import profile_home
+        root = profile_home()
     return root/"Cache"/"native-audio"
 
 

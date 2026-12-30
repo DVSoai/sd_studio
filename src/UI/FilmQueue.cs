@@ -7,6 +7,12 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 partial class StudioClone {
+    static string CatalogFilename(string title,string fallback) {
+        string result=new string((title??"").Select(ch=>Path.GetInvalidFileNameChars().Contains(ch)?'_':ch).Take(100).ToArray()).Trim().TrimEnd('.');
+        return result.Length==0?fallback:result;
+    }
+
+
     internal sealed class HongguoSeriesRequest {
         public string SeriesId, Title, Cover, Address, Source;
         public int[] Numbers;

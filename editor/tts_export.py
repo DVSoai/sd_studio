@@ -8,7 +8,7 @@ def export(text, target, voice, rate):
     try:
         import edge_tts
     except ImportError:
-        raise RuntimeError("Cần cài edge-tts trong Python dùng để chạy Rinachi.") from None
+        raise RuntimeError("Thiếu edge-tts trong bộ chạy của SD Studio.") from None
     try:
         with TemporaryDirectory(prefix=".tts-", dir=target.parent) as folder:
             mp3 = Path(folder) / "speech.mp3"

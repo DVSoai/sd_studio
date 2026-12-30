@@ -26,8 +26,7 @@ internal static class Program {
     static void ShowError(Exception error) {
         string info = "";
         try {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Rinachi Studio-clone", "Logs");
+            string folder = Path.Combine(StudioClone.DownloadStateFolder,"Logs");
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, "errors.log");
             File.AppendAllText(path, DateTimeOffset.Now.ToString("o") + Environment.NewLine + error + Environment.NewLine);
@@ -42,18 +41,6 @@ internal static class Program {
         if(args.Length==3 && args[0]=="--comic-translate") {
             Console.SetError(new StreamWriter(Console.OpenStandardError(),new System.Text.UTF8Encoding(false)){AutoFlush=true});
             ComicSettings.TranslateFile(args[1],args[2]);
-            return 0;
-        }
-        if(args.Length==1 && args[0]=="--qt-video-embed-test") {
-            Application.EnableVisualStyles();
-            using(var session=new QtVideoSession())
-            using(var form=new Form{Text="SD Studio · Kiểm thử vùng Tải video Qt",
-                StartPosition=FormStartPosition.CenterScreen,Width=1390,Height=800,
-                MinimumSize=new Size(1060,690)}) {
-                form.Controls.Add(session.Surface);
-                form.Shown+=(sender,e)=>{session.SetActive(true);session.Start();};
-                Application.Run(form);
-            }
             return 0;
         }
         if(args.Length==3 && args[0]=="--qt-video-query") {

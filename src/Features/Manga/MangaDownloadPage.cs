@@ -9,7 +9,6 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 internal static class MangaDownloadPage {
     static readonly JavaScriptSerializer codec=new JavaScriptSerializer{MaxJsonLength=2097152};
@@ -131,53 +130,4 @@ internal static class MangaDownloadPage {
             catch(Exception){persist("Lỗi · có thể tải tiếp");throw;}
         }finally{bool ignored;active.TryRemove(folder,out ignored);}
     }
-
-    internal static TabPage Create() {
-        var page = new TabPage("Tải manga");
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 5, ColumnCount = 1, Padding = new Padding(18) };
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var name = new TextBox { Width = 360, Text = "Chương 01", AccessibleName = "Tên chương" };
-        var urls = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
-            AccessibleName = "Liên kết ảnh theo thứ tự trang" };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        var download = new Button { Text = "Tải vào Kho manga", AutoSize = true };
-        var open = new Button { Text = "Đọc chương vừa tải", AutoSize = true, Enabled = false };
-        var status = new Label { AutoSize = true };
-        string chapter = null;
-        open.Click += delegate {
-            try { LibraryPage.ReadChapter(panel.FindForm(), chapter); }
-            catch (Exception error) { status.Text = error.Message; }
-        };
-        var stop=new Button{Text="Dừng tải",AutoSize=true,Visible=false};
-        CancellationTokenSource current=null;
-        stop.Click+=delegate{if(current!=null){current.Cancel();stop.Enabled=false;status.Text="Dừng sau trang đang tải…";}};
-        download.Click += async delegate {
-            current=new CancellationTokenSource();stop.Visible=stop.Enabled=true;
-            IProgress<string> update=new Progress<string>(text=>status.Text=text);
-            string root = DownloadPreferences.MangaFolder;
-            string title = name.Text;
-            string[] links = urls.Lines.Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
-            open.Enabled = download.Enabled = false;
-            status.Text = "Đang tải chương…";
-            try {
-                chapter = await Task.Run(() => DownloadChapter(root,title,links,null,current.Token,(n,total)=>update.Report(n+" / "+total+" trang")));
-                open.Enabled = true;
-                LibraryPage.SaveFolder(LibraryPage.Config(true), root);
-                status.Text = "Đã lưu " + chapter;
-            } catch(OperationCanceledException){status.Text="Đã dừng. Mở Kho manga để tải tiếp.";} catch (Exception error) {
-                status.Text = chapter != null && open.Enabled ? "Đã lưu " + chapter + ". " + error.Message : error.Message;
-            } finally { current.Dispose();current=null;stop.Visible=false;download.Enabled=true; }
-        };
-        actions.Controls.Add(download);actions.Controls.Add(stop); actions.Controls.Add(open);
-        panel.Controls.Add(name);
-        panel.Controls.Add(new Label { Text = "Liên kết ảnh trực tiếp · mỗi dòng một trang", AutoSize = true });
-        panel.Controls.Add(urls); panel.Controls.Add(actions); panel.Controls.Add(status); page.Controls.Add(panel);
-        return page;
-    }
 }
-
-

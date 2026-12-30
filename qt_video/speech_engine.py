@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Event, Thread
 
@@ -32,12 +35,25 @@ def voice_rows(text):
 
 
 def python_for(root):
-    exe = root/".venv/Scripts/python.exe"
-    return str(exe) if exe.is_file() else "python.exe"
+    from worker_runtime import worker_python
+    return worker_python(root)
 
 
 def present(path):
     return all((path/f).is_file() and (path/f).stat().st_size for f in ("model.bin","config.json","tokenizer.json","vocabulary.txt"))
+
+
+def speech_chunks(text, limit=240):
+    """Match the online workbench's sentence-first chunking for long prose."""
+    for sentence in re.split(r"(?<=[.!?。！？])\s+",text.strip()):
+        sentence=sentence.strip()
+        while len(sentence)>limit:
+            at=sentence.rfind(" ",0,limit+1)
+            at=at if at>limit//2 else limit
+            yield sentence[:at].strip()
+            sentence=sentence[at:].strip()
+        if sentence:
+            yield sentence
 
 
 class Audio:
@@ -47,6 +63,8 @@ class Audio:
         self.report = report or (lambda s: None)
 
     def check(self):
+        if getattr(self,"abort_batch",None) and self.abort_batch.is_set():
+            raise RuntimeError("Đã dừng lô vì một đoạn tạo giọng bị lỗi.")
         if self.stop.is_set():
             raise Stopped("Tác vụ đã được dừng.")
 
@@ -112,11 +130,29 @@ class Audio:
                 except (TypeError,ValueError):hint=0
                 delay=max(min(60,10*2**min(attempt,3)),min(hint,86400) if math.isfinite(hint) else 0)+random.uniform(0,.5)
                 self.report(f"TTS {job['engine']} · thử lại câu {index} sau {math.ceil(delay)} giây. Có thể dừng tác vụ.")
-                self.stop.wait(delay)
+                if not getattr(self,"abort_batch",None):
+                    self.stop.wait(delay)
+                else:
+                    import time
+                    deadline=time.monotonic()+delay
+                    while time.monotonic()<deadline:
+                        self.check()
+                        self.stop.wait(max(0,min(.25,deadline-time.monotonic())))
 
     def synthesize(self, job, text, stage):
         engine, voice = job["engine"], job["voice"]
         speed,gain,pitch,bass,treble,echo,compression = job["tuning"]
+        style_filters=[]
+        if engine=="vieneu" and voice.startswith("__vieneu_style__:"):
+            from dubbing_local_voice import vieneu_catalog
+            name=voice.split(":",1)[1]
+            style=next((v for v in vieneu_catalog()["styles"] if v["id"]==name),None)
+            if not style:raise ValueError("Không có phong cách VieNeu đã chọn.")
+            style_filters=style["filters"]
+            if name=="horror_story":pitch=max(-8,min(8,pitch-2))
+        if job.get("workbench"):
+            self.report("Đang kết nối dịch vụ giọng đọc…" if engine=="edge" else
+                        "Đang tạo giọng bằng "+{"google":"Google TTS","capcut":"CapCut TTS","vieneu":"VieNeu"}.get(engine,engine)+"…")
         raw = stage/("take.mp3" if engine in ("edge","google") else "take.wav")
         raw.unlink(missing_ok=True)
         from dubbing_local_voice import use_sherpa, local_runtime
@@ -126,18 +162,30 @@ class Audio:
         native = bool(service) and use_sherpa(engine, Path(service))
         if engine=="piper" and not native:
             model = self.profile.models()/"piper-vi/vi_VN-vais1000-medium.onnx"
-            self.run(["piper.exe","--model",model,"--output_file",raw], text+"\n")
+            self.run([python_for(self.root),"-B","-X","utf8","-m","piper","-m",model,"-f",raw], text+"\n")
         else:
             exe = local_runtime(self.root, engine, python_for(self.root), Path(service) if service else None)
             config = dict(engine=engine,voice=voice,text=text,target=str(raw),rate=speed,volume=gain,
                           service=service,reference=job.get("reference",""),
                           randomVoice=job.get("randomVoice",voice=="__chatterbox_random__"))
+            if style_filters:config["deferStyle"]=True
+            publish=job.get("preview_ready")
+            if publish and engine in ("edge","vieneu","kokoro","piper","chatterbox"):
+                config["previewDir"]=str(stage)
+            def relay(line):
+                if line.startswith("__TTS_PREVIEW__|"):
+                    part=stage/line.split("|",1)[1]
+                    if publish and part.parent==stage and part.is_file() and not self.stop.is_set():
+                        publish(part)
+                elif engine=="capcut":
+                    self.report(line)
             self.run([exe,"-X","utf8",self.root/"editor/studio_tts.py"],json.dumps(config),
-                     stream=self.report if engine=="capcut" else None)
+                     stream=relay if publish or engine=="capcut" else None)
         if native:
             speed = gain = 100
         if not raw.exists() or raw.stat().st_size < 45:
             raise RuntimeError("No audio was received. Nguồn giọng không tạo ra âm thanh.")
+        if job.get("workbench"):self.report("Đã tổng hợp xong giọng đọc, đang hoàn thiện tệp…")
         edge = engine=="edge"
         def apply(name, filters, mp3=False):
             nonlocal raw
@@ -149,8 +197,9 @@ class Audio:
             args += ["-c:a","libmp3lame" if mp3 else "pcm_s16le"]
             if mp3 and name=="effects":
                 args += ["-q:a","2"]
-            raw = stage/(name+(".mp3" if mp3 else ".wav"))
-            self.ff(*args,raw)
+            result = stage/(name+(".mp3" if mp3 else ".wav"))
+            self.ff(*args,result)
+            raw=result
         if not edge:
             pre = []
             if speed!=100:
@@ -162,8 +211,18 @@ class Audio:
         if pitch:
             rate = "44100" if edge else self.run(["ffprobe.exe","-v","error","-select_streams","a:0","-show_entries","stream=sample_rate","-of","csv=p=0",raw])
             factor = 2**(pitch/12)
-            apply("pitch",[f"asetrate={rate}*{factor:.8f}",f"aresample={rate}",f"atempo={1/factor:.8f}"],edge)
-        effects = []
+            if job.get("workbench"):self.report("Đang áp dụng cao độ giọng…")
+            preserve=job.get("preserve_formants",False)
+            if preserve:
+                try:
+                    apply("pitch",[f"rubberband=pitch={factor:.8f}:formant=preserved"],edge)
+                except RuntimeError as error:
+                    if not re.search("no such filter|filter not found",str(error),re.I):raise
+                    self.check()
+                    preserve=False
+            if not preserve:
+                apply("pitch",[f"asetrate={rate}*{factor:.8f}",f"aresample={rate}",f"atempo={1/factor:.8f}"],edge)
+        effects = list(style_filters)
         if bass:
             effects.append(f"equalizer=f=120:t=q:w=1:g={bass}")
         if treble:
@@ -173,12 +232,15 @@ class Audio:
         if compression:
             effects.append(f"acompressor=threshold=-20dB:ratio={1+compression*.05:g}:attack=15:release=220")
         if job.get("normalize"):
-            effects.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+            target=float(job.get("loudness_lufs",-16))
+            if not -70<=target<=-5:raise ValueError("Mức LUFS nằm ngoài phạm vi.")
+            effects.append(f"loudnorm=I={target:g}:TP=-1.5:LRA=11")
         elif bass>0 or treble>0 or echo:
             effects.append("alimiter=limit=0.96")
         if effects:
+            if job.get("workbench"):self.report("Đang cân chỉnh âm sắc và âm lượng…")
             apply("effects",effects,edge)
-        if edge:
+        if edge and not job.get("native_mp3"):
             apply("decoded",[])
         return raw
 
@@ -211,6 +273,60 @@ class Audio:
                 mix.seek(pos)
                 mix.write(current.tobytes())
 
+    def ordered_takes(self,job,texts,stage):
+        """Do not share scratch files between sentences. Consumers mix in time order."""
+        failed=Event()
+        errors=[]
+        def make(pair):
+            index,text=pair
+            dest=stage/str(index)
+            dest.mkdir()
+            try:
+                child=Audio(self.root,self.profile,self.stop,lambda msg: self.report(msg) if "thử lại" in msg else None)
+                child.auto_speech_recovery=getattr(self,"auto_speech_recovery",False)
+                child.abort_batch=failed
+                return child.take(job,text,dest,index)
+            except Exception as error:
+                errors.append(error)
+                failed.set()
+                raise
+        with ThreadPoolExecutor(max_workers=min(4,len(texts))) as pool:
+            # Keep only a small number of tasks in flight, including on Python 3.12.
+            pending={}
+            try:
+                for i in range(len(texts)):
+                    self.check()
+                    while len(pending)<4 and i+len(pending)<len(texts):
+                        n=i+len(pending)
+                        pending[n]=pool.submit(make,(n+1,texts[n]))
+                    try:
+                        take=pending.pop(i).result()
+                    except Exception:
+                        if errors:raise errors[0]
+                        raise
+                    self.report(f"Đã tạo xong đoạn {i+1}/{len(texts)}")
+                    yield take
+            finally:
+                failed.set()
+                for task in pending.values():task.cancel()
+
+    def join_prose(self,job,texts,stage):
+        result=stage/"ordered.wav"
+        fmt=None
+        with wave.open(str(result),"wb") as dest:
+            for take in self.ordered_takes(job,texts,stage):
+                with wave.open(str(take),"rb") as source:
+                    if fmt is None:
+                        fmt=source.getparams()[:3]
+                        dest.setparams(source.getparams())
+                    if source.getparams()[:3]!=fmt:
+                        raise ValueError("Các đoạn giọng không cùng định dạng PCM.")
+                    while block:=source.readframes(8192):
+                        self.check()
+                        dest.writeframesraw(block)
+                take.unlink()
+        return result
+
     def export(self, job, path):
         path = Path(path)
         cues = job.get("cues")
@@ -224,22 +340,44 @@ class Audio:
         with TemporaryDirectory(dir=path.parent,prefix=".sd-voice-") as tmp:
             stage = Path(tmp)
             out = stage/("result"+path.suffix)
+            online=job.get("workbench") and job["engine"] in ("edge","google","capcut")
             if cues is None:
-                args = ["-i",self.take(job,job["text"],stage,1),"-ar","24000","-ac","1"]
+                text=job["text"]
+                chunks=list(speech_chunks(text)) if online and len(text)>=500 and not job.get("preview_ready") else []
+                if len(chunks)>1:
+                    take=self.join_prose(job,chunks,stage)
+                else:
+                    native=job.get("workbench") and job["engine"]=="edge" and path.suffix.lower()==".mp3"
+                    take=self.take(dict(job,native_mp3=native),text,stage,1)
+                if job.get("workbench") and take.suffix.lower()==path.suffix.lower():
+                    self.ff("-xerror","-i",take,"-map","0:a:0","-f","null","-")
+                    self.check()
+                    take.rename(path)
+                    return
+                if job.get("workbench"):self.report("Đang chuyển đổi định dạng âm thanh…")
+                args = ["-i",take]
+                if not job.get("workbench"):args+=["-ar","24000","-ac","1"]
             else:
                 timeline = stage/"timeline.f32"
                 total = round(max(c.end for c in cues)*44100/1000)
                 with timeline.open("w+b") as mix:
                     mix.truncate(total*8)
-                    for index,cue in enumerate(cues,1):
-                        self.report(f"Đang tạo giọng từ SRT · câu {index}/{len(cues)}")
-                        take=self.take(job,cue.text,stage,index)
-                        self.mix(mix,take,cue,stage,total)
+                    takes=self.ordered_takes(job,[cue.text for cue in cues],stage) if online else None
+                    try:
+                        for index,cue in enumerate(cues,1):
+                            self.report(f"Đang tạo giọng từ SRT · câu {index}/{len(cues)}")
+                            take=next(takes) if takes else self.take(job,cue.text,stage,index)
+                            self.mix(mix,take,cue,stage,total)
+                            if takes:take.unlink()
+                    finally:
+                        if takes:takes.close()
                 args = ["-f","f32le","-ar","44100","-ac","2","-i",timeline,"-af","alimiter=limit=0.98:level=0:latency=1"]
             mp3 = path.suffix.lower()==".mp3"
             args += ["-c:a","libmp3lame" if mp3 else "pcm_s16le"]
             if cues and mp3:
                 args += ["-b:a","192k"]
+            elif mp3 and job.get("workbench"):
+                args += ["-q:a","2"]
             self.ff(*args,out)
             if cues or job["engine"]=="capcut":
                 self.ff("-xerror","-i",out,"-map","0:a:0","-f","null","-")
@@ -283,10 +421,10 @@ class Audio:
                 self.virtual_audio(source,wav)
                 return self.recognize(wav,path,language,model,captions,stream,vad)
         ai = self.root/"AI"
-        exe = ai/"runtime/python/python.exe"
+        from stt_runtime import whisper_runtime
+        exe, worker, packages = whisper_runtime(self.root)
         if vad:
-            vad_python = ai/"voice-runtime/Scripts/python.exe"
-            self.run([vad_python if vad_python.is_file() else exe,"-I","-B",ai/"detect_speech.py",source,path])
+            self.run([exe,"-I","-B","-X","utf8",worker,"--vad",packages,source,path])
             return
         if language=="auto":
             language=""
@@ -295,6 +433,6 @@ class Audio:
         directory = self.profile.models()/("whisper-"+model)
         if not present(directory):
             raise ValueError("Chưa cài Whisper "+model+".")
-        self.run([exe,"-I","-B","-X","utf8",self.root/"editor/review_transcribe.py",
-                  "--captions" if captions else "--stt",ai,source,path,language],
+        self.run([exe,"-I","-B","-X","utf8",worker,
+                  "--captions" if captions else "--stt",packages,source,path,language],
                  env=dict(os.environ,SD_STT_SKIP_LYRICS="1" if getattr(self,"skip_lyrics",False) else "0",RINACHI_WHISPER_DIR=str(directory),RINACHI_WHISPER_VARIANT=model),stream=stream)

@@ -139,9 +139,10 @@ class RecordingDialog(QDialog):
             QProgressBar#recordMeter::chunk { background: #b196ff; border-radius: 4px; }
             QPushButton#recordAction:enabled { background: #a5b7e1; color: #141c31; font-weight: 700; }
         """)
-        self.settings = QSettings("Rinachi Studio-clone", "Edit Video")
+        from studio_preferences import profile_home
+        self.settings = QSettings("SD Studio", "Edit Video")
         app_data = environ.get("LOCALAPPDATA")
-        default_dir = Path(app_data) / "Rinachi Studio-clone" / "Recordings" if app_data else directory
+        default_dir = profile_home(app_data) / "Recordings" if app_data else directory
         output_folder = self.settings.value("recording_folder", str(default_dir), type=str)
         self.path = None
         self.capture = self.source = self.stream = None

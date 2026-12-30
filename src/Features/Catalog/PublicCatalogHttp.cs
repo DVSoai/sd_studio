@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading.Tasks;
 
 internal static class PublicCatalogHttp {
-    const string UserAgent = "RinachiStudioClone/1.0 (desktop media catalog)";
+    const string UserAgent = "SDStudio/1.0 (desktop media catalog)";
 
     internal static string Json(string address,int limit) {
         string file=Path.Combine(Path.GetTempPath(),"rinachi-catalog-"+Guid.NewGuid().ToString("N")+".json");

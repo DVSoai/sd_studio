@@ -24,7 +24,8 @@ JOBS, DIRECT, PENDING = "film-queue.json", "direct-links.json", "hongguo-series-
 
 def state_folder():
     test = Path(os.getenv("SD_STUDIO_QT_VIDEO_TEST_STATE", ""))
-    return test if test.is_absolute() else Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"
+    from studio_preferences import profile_home
+    return test if test.is_absolute() else profile_home()
 
 
 def clean(value):

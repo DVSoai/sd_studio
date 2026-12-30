@@ -645,7 +645,8 @@ class ReviewDialog(QDialog):
     def accept(self):
         if not self.dubbing and os.getenv("LOCALAPPDATA"):
             from PySide6.QtCore import QSaveFile,QIODevice
-            path=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"/"review-mode.txt"
+            from studio_preferences import profile_home
+            path=profile_home()/"review-mode.txt"
             try:
                 path.parent.mkdir(parents=True,exist_ok=True)
                 f=QSaveFile(str(path))

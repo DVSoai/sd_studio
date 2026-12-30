@@ -1,9 +1,13 @@
-﻿param([ValidateSet('Release','Recovered','AutoProgress','AutoBoard','AutoReview','AutoWiring','AutoWireEdit','AutoReviewTrace','AutoCapCutWeb','TtsParity','CapCutParity','CapCutAudio','EditVideoLayout','EditVideoParity','VideoTransform','VideoPresets','VideoPresetParity','EditWaveParity','EditAudioLayer','EditTextParity','EditTextAdvanced','EditCropSubtitles','EditMusicWaveform','EditTransitions','StandaloneIcons','EditVisualEffects','EditVideoAudit','EditVideoAuditShort','EditVideoGroups','EditVideoTransformLayout','EditVideoPreviewToolbar','EditVideoSpeechSidebar','EditVideoRecording','EditVideoAutosave','EditVideoLayerOrder','ResourcesAudit','ResourceInstallers','MangaCpuLive','MangaPageLive','AiConfiguration','AiWebFallback','DubbingSettings','ComicSettings','DubbingForm','DubbingAudit','DubbingVieNeu','DubbingLogic','DubbingCapCutConnection','CapCutCatalog','CapCutVoiceCatalog','ComicSettingsV190','ReviewSettingsV190','TtsSettingsV190','SubtitleSettingsV190','DownloadSettingsV190','McpSettingsV190','McpWindowV190','KhoV190','MangaShelfV190','MangaChapterV190','RnvV190','RnvV191','RnvKey191','CapCutStream191','CapCutKuwacomV1','CapCutDirect192','CapCutDirect197','CapCutRoutes197')][string]$Configuration='Release',[switch]$ServicesOnly)
+param([ValidateSet('Release','Recovered','AutoProgress','AutoBoard','AutoReview','AutoWiring','AutoWireEdit','AutoReviewTrace','AutoCapCutWeb','TtsParity','CapCutParity','CapCutAudio','EditVideoLayout','EditVideoParity','VideoTransform','VideoPresets','VideoPresetParity','EditWaveParity','EditAudioLayer','EditTextParity','EditTextAdvanced','EditCropSubtitles','EditMusicWaveform','EditTransitions','StandaloneIcons','EditVisualEffects','EditVideoAudit','EditVideoAuditShort','EditVideoGroups','EditVideoTransformLayout','EditVideoPreviewToolbar','EditVideoSpeechSidebar','EditVideoRecording','EditVideoAutosave','EditVideoLayerOrder','ResourcesAudit','ResourceInstallers','MangaCpuLive','MangaPageLive','AiConfiguration','AiWebFallback','DubbingSettings','ComicSettings','DubbingForm','DubbingAudit','DubbingVieNeu','DubbingLogic','DubbingCapCutConnection','CapCutCatalog','CapCutVoiceCatalog','ComicSettingsV190','ReviewSettingsV190','TtsSettingsV190','SubtitleSettingsV190','DownloadSettingsV190','McpSettingsV190','McpWindowV190','KhoV190','MangaShelfV190','MangaChapterV190','RnvV190','RnvV191','RnvKey191','CapCutStream191','CapCutKuwacomV1','CapCutDirect192','CapCutDirect197','CapCutRoutes197')][string]$Configuration='Release',[switch]$ServicesOnly)
 $ErrorActionPreference='Stop'
 $compiler=Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $out=Join-Path $PSScriptRoot "bin/$Configuration"
 [IO.Directory]::CreateDirectory($out)|Out-Null
-$sources=@(Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs -Recurse |ForEach-Object FullName)
+# Retired WinForms screens. The desktop and the matching tasks are owned by Qt.
+$retiredViews=@('AssistantWindow.cs','ChapterStudio.cs','MangaWorkspace.cs','VideoProjects.cs','DiscoveryPage.cs','DownloadCatalogView.cs','SharedSpeechControls.cs','StudioTuningControls.cs')
+$sources=@(Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs -Recurse | Where-Object {
+    $_.DirectoryName -ne (Join-Path $PSScriptRoot 'src\UI') -or $_.Name -notin $retiredViews
+} | ForEach-Object FullName)
 $catalog=Join-Path $out 'capcut-voice-catalog.json'
 & python.exe -I -B (Join-Path $PSScriptRoot 'editor/capcut_voice_catalog.py') $catalog
 if($LASTEXITCODE){throw 'CapCut catalog generation failed'}
@@ -92,7 +96,15 @@ $qtInputs=Get-ChildItem -LiteralPath $qtSource,"$PSScriptRoot/editor" -File | Wh
 if($ServicesOnly){return}
 $missingCatalogs='title_presets.json','music_presets.json','review_context_catalog.json','vieneu_voice_catalog.json' |
     Where-Object { !(Test-Path -LiteralPath "$out/SDStudioRuntime/$_" -PathType Leaf) }
-if(!(Test-Path $desktop) -or $missingCatalogs -or
+$sttBundle=Join-Path $out 'SDStudioRuntime/stt'
+$sttRequired='python/python.exe','lib/ctranslate2/ctranslate2.dll','lib/nvidia/cublas/bin/cublas64_12.dll','lib/nvidia/cublas/bin/cublasLt64_12.dll','review_transcribe.py','detect_speech.py','subtitle_timing.py'
+$missingSTT=$sttRequired | Where-Object {!(Test-Path -LiteralPath (Join-Path $sttBundle $_) -PathType Leaf)}
+$qtInputs += @(Get-Item -LiteralPath "$PSScriptRoot/tools/stage_whisper.py","$PSScriptRoot/tools/setup_whisper.ps1","$PSScriptRoot/AI/detect_speech.py")
+$workerRoot=Join-Path $PSScriptRoot 'AI/runtime'
+$missingWorkers='workers/python.exe','vieneu/python.exe','worker-libs/piper/__init__.py' | Where-Object {!(Test-Path -LiteralPath (Join-Path $workerRoot $_) -PathType Leaf)}
+$qtInputs+=@(Get-Item "$PSScriptRoot/tools/stage_workers.py","$PSScriptRoot/tools/worker-requirements.txt")
+if($missingWorkers){& "$PSScriptRoot/tools/setup_workers.ps1"}
+if(!(Test-Path $desktop) -or $missingCatalogs -or $missingSTT -or $missingWorkers -or
     ($qtInputs | Where-Object LastWriteTimeUtc -gt (Get-Item $desktop).LastWriteTimeUtc)){
     & "$qtSource/build_runtime.ps1" -Configuration $Configuration
 }

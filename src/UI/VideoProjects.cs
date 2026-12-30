@@ -78,8 +78,7 @@ internal sealed class VideoProject {
 
 partial class StudioClone {
     static string ProjectsFolder {
-        get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Rinachi Studio-clone","Projects");}
+        get {return Path.Combine(DownloadStateFolder,"Projects");}
     }
 
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]

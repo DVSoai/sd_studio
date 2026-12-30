@@ -14,9 +14,71 @@
 
 | Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
 |---:|---:|---:|---:|---:|---:|
-| 63 | 31 | 11 | 11 | 6 | 4 |
+| 63 | 34 | 9 | 10 | 6 | 4 |
 
 [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223)
+
+<a id="st02-223"></a>
+### ST02 · Chọn phần cứng nhận dạng · Rinachi 223
+
+**Đối chiếu.** Đã mở STT trên Rinachi 223. Giao diện cho chọn model Small, Base hoặc Medium. Phần cứng được chọn tự động. Đã đọc bytecode 223 trong `Desktop\dichnguoc\studio_223`, gồm `features.speech_to_text.execution` (options, _cuda_works, activate_gpu_libraries, retry_cuda_on_cpu), `gpu_runtime.directory`, `jobs.transcribe`, `model_selection` và `task_resources.budget/configure_process`. Thử đối chứng bằng Python 3.12.16, CTranslate2 4.8.4, Faster-Whisper 1.2.1 và trọng số của bản cài Rinachi. Không thao tác xuất ba lượt qua UI gốc. Bản SD dùng Python nhúng 3.14.3, CTranslate2 4.9.4, Faster-Whisper 1.2.1, ONNX Runtime 1.31.1 và hai DLL cuBLAS 12.9.2.10 có SHA-256 khớp manifest 223.
+
+| Whisper | VRAM trống cần lớn hơn | Đã đo khi chạy hàng đợi | Thiết bị đã chọn | Đối chiếu cùng WAV tiếng Việt 4,96 giây |
+|---|---:|---:|---|---|
+| Base | 1.536 MiB | 1.577 MiB | CUDA FP32 | Hai câu 0–3 và 3–5 giây. Cả hai nhận sai một số từ |
+| Small | 1.895,4 MiB | 1.583 MiB | CPU INT8 | Một câu 0–4,88 giây, khớp nội dung |
+| Medium | 4.883,4 MiB | 1.582 MiB | CPU INT8 | Một câu 0–4,80 giây, khớp nội dung |
+| Base khi thiếu VRAM | 1.536 MiB | 1.509 MiB | CPU INT8 | Khớp Base trên GPU, đã giải phóng bộ nhớ thử |
+
+- Trọng số cả ba model trùng SHA-256. Nội dung và mốc khớp trên mẫu này sau khi chuẩn hóa xuống dòng SRT. Máy thử MX350 2 GiB, dùng 7/8 luồng CPU. Chưa kiểm thử trên GPU khác, Small/Medium trên CUDA, FP16 hoặc máy Windows khác.
+- Ngưỡng MiB là `max(1024, 3 × sizeMiB) + max(512, tổng VRAM × 0,1)`. Kiểm tra lại mỗi lượt. Thiếu nvidia-smi vẫn thử CUDA bằng một giây âm thanh im lặng trong tiến trình con, giới hạn 45 giây. Ưu tiên FP16, INT8_FP16 rồi FP32. Chỉ ghi nhớ lần thử thành công trong cửa sổ 20 phút, theo model và runtime. Không mang theo driver GPU. Khi không có CUDA tương thích, dùng CPU INT8 với cùng model. Dự phòng khi gặp lỗi dở chừng dùng tệp tạm, giữ checkpoint và làm mới phần văn bản tạm.
+- Luồng CPU dành lại 0 nếu ≤4 luồng, 1 nếu 5–19, 2 từ 20 trở lên. SD có thể giảm thêm theo giới hạn tác vụ. Probe dùng ưu tiên thấp từ 8 luồng. Chưa cố định affinity theo mask của bản gốc.
+- Đã kiểm tra 18 module khớp mã nguồn và 37/37 kiểm thử hồi quy. EXE --stt-srt đã chạy trong thư mục mới chỉ chứa EXE, runtime, FFmpeg/FFprobe và ba model. PATH chỉ có thư mục hệ thống Windows. Ba tệp SRT khớp từng byte với lượt trước, VAD nhận được đoạn 0–4,96 giây. Thử ẩn CUDA bằng CUDA_VISIBLE_DEVICES và mô phỏng lỗi hết bộ nhớ giữa chừng đều chạy lại CPU thật. Không ép cạn VRAM vật lý.
+- Chuẩn bị trên máy build bằng `tools/setup_whisper.ps1` rồi `qt_video/build_runtime.ps1`. Giữ nguyên `bin/Release/SDStudioRuntime/stt` và `bin/Release/HongguoBridge` có FFmpeg/FFprobe. Model nằm riêng ở `AI/models/whisper-*` theo cấu trúc dự án hoặc thư mục chọn trong Tài nguyên. Không đưa runtime, driver hoặc model lên Git.
+
+<a id="portable-223"></a>
+### Chuyển máy và tách ứng dụng · Rinachi 223
+
+| Trạng thái | Phạm vi | Đối chiếu và kết quả |
+|---|---|---|
+| ✅ | Đóng gói | Đọc chỉ dẫn bytecode 223 của `app_paths`, `model_storage`, `launch_environment`, `features.tts.jobs`, `offline_models`, `speech_to_text.gpu_runtime`, `story_translation.manga_resources`, `processor`, `manga_download.runtime_client`, Auto và Fast Edit. SD dùng các bộ chạy riêng, mang theo cả model đã cài để chuyển máy. |
+| ✅ | Hồ sơ độc lập | Dùng `%LOCALAPPDATA%\SD Studio\Profile`. Đã chuyển 1.081 tệp trên máy thử và sửa 3 tham chiếu Fast Edit. Không dò thư mục Rinachi, không tự chuyển tiếp EXE ngoài SD. Tên định dạng cũ để tương thích khi người dùng nhập dự án. |
+| ✅ | Fast Edit, Auto và Kho | Python nhúng, FFmpeg, FFprobe. EXE di động xuất H.264 + AAC 8,023 s và 8,000 s, tạo và đọc lại .rnv hai nguồn. |
+| ✅ | Giọng, dịch, OCR | Đã tạo tệp WAV bằng Piper và VieNeu, dịch Anh → Việt bằng M2M100 CT2, thử RapidOCR, kiểm tra Manga CPU. Whisper Base nhận được lời nhưng sai một số từ và OCR nhầm chữ O với số 0 trên mẫu. |
+| ✅ | Kiểm tra | 56 bài trên module đóng gói, kiểm thử dịch vụ và kiểm thử Qt bảy trang trên bản di động. Thử hồ sơ trống, PATH chỉ có Windows, không dùng Python hệ thống cho tiến trình ứng dụng. |
+| 🟨 | WinForms | Bỏ giao diện trùng trong dịch vụ, tám tệp nguồn nghỉ dùng được loại trong build.ps1. Bản di động không kèm trình nhúng SDVideoQt và WebLive cũ. Vẫn cần SDStudio.Services.exe cho một số tiện ích hệ thống và trao đổi trạng thái. |
+| 🧪 | Chưa kiểm trên máy thứ hai | Windows x64 khác, driver NVIDIA/AMD/Intel, lịch Auto cũ, tài khoản thật, cơ chế đăng nhập lại, thiết bị ghi âm và bộ giọng Windows. Không mang theo tài khoản, khóa, driver hay dữ liệu dự án. |
+
+Bản mang đi là toàn bộ `bin/Portable/SD Studio` (14,17 GiB), chạy `Mo SD Studio.cmd`. Dùng đường dẫn ngắn có quyền ghi. Máy build cần chuẩn bị Python, Qt, runtime TTS, OCR và công cụ media trước khi dùng `tools/setup_workers.ps1`, `build.ps1`, `tools/pack_portable.py`. Kiểm tra bằng `python -B -X utf8 tools/test_portable.py "bin/Portable/SD Studio"`. Giữ thư mục đích cũ ở nơi riêng khi đóng gói bản tiếp theo. Không đưa runtime hoặc model lên Git.
+
+<a id="tt03-223"></a>
+### TT03 · Hồ sơ giọng clone · Rinachi 223
+
+- Đã đối chiếu trực tiếp trang Giọng clone, icon, hộp Thu âm micro và Thiết lập chung → Giọng đọc → Cục bộ trên Rinachi 223. Đã đọc mã 223 trong `Desktop\dichnguoc` ở `features.voice_clone.recording` (_LiveMicCapture, _MicWaveform, _record_voice_sample), `profiles` (resolve_selection, snapshot_selection, configured_tts_selection), `page` (preview, set_source, refresh, update_actions), `features.tts.jobs` (create_voice_profile, _synthesize_clone, _text_chunks) và `studio_hub.show_preferences`.
+- Python Qt dùng thiết bị mặc định hoặc thiết bị đã chọn, nhận PCM 8/16/32 bit và float, trộn mono, hiển thị 96 mức, báo lỗi micro và cho ghi tiếp. Bật “Dùng bản ghi” sau 3 giây âm thanh thực, giới hạn 10 giây. Khi đã đủ 10 giây, SD hiện “Ghi lại” để bắt đầu mẫu mới. Chỉ ghi WAV khi chấp nhận.
+- Đã thử micro Realtek trên cả hai ứng dụng và hủy mẫu. Rinachi tự dừng ở 10 giây. SD nhận 466.560 mẫu ở 48 kHz trong 9,72 giây, mở nút lúc 3,01 giây. Không dùng tiếng micro làm hồ sơ. Chuyển hai thiết bị, rút micro và giới hạn tự dừng của SD được thử bằng dữ liệu mô phỏng.
+- Đã sửa đường vào thiết lập, kiểm tra hồ sơ và giữ model, ngôn ngữ, tệp tham chiếu khi xếp hàng. Nghe thử dùng lại kết quả theo hồ sơ, thời điểm đổi mẫu, model và ngôn ngữ. Chatterbox v3 chạy cục bộ và giảm đỉnh trước khi chuyển PCM16. Riêng lời chào hồ sơ, chỉ kết thúc sớm nếu có khoảng lặng sau khi model đã đọc đến nhóm token cuối. Tác vụ TTS thông thường giữ nguyên độ dài.
+- Đã kiểm tra 16 module đóng gói khớp mã nguồn, 29/29 bài kiểm thử qua. Chạy luồng Qt từ module trong EXE Release với hồ sơ tạm dùng mẫu VieNeu tổng hợp 4,96 giây. Chatterbox đọc lời chào tiếng Anh dài 2,42 giây (58.080 mẫu mono PCM16, 24 kHz, −20,0 LUFS, −0,8 dBTP, 0 mẫu chạm trần). Đã nghe kiểm tra và thử 20 lượt phát/dừng từ bộ nhớ đệm.
+- Chưa đối chứng WAV Chatterbox với cùng mẫu trên Rinachi 223, chưa thử tự cài lại khi thiếu model hoặc chuyển giữa hai micro vật lý. Không thay đổi thiết lập đã lưu của Rinachi.
+
+<a id="tt02-223"></a>
+### TT02 · Chất lượng TTS · Rinachi 223
+
+Đã mở trang TTS của Rinachi 223, so thanh chỉnh âm, icon, hộp xuất và tiến độ. Đã đọc mã 223 từ `Desktop\dichnguoc\studio_223\features\tts`, gồm `page._open_tuning_dialog/_synthesis_options/_preview_tts_sample/_export_progress/_submit_export`, `jobs.synthesize_speech/_synthesize_edge/_synthesize_vieneu/_synthesize_clone/_WavPreviewPublisher` và `offline_models.synthesize`. Giữ nút Từ Kho và Mở thư mục riêng của SD Studio. Đã trả công tắc chuẩn hóa Rinachi về tắt sau khi thử.
+
+- [x] Tinh chỉnh 7 thanh, chuẩn hóa mặc định tắt. Khi bật dùng đích −16 LUFS, TP −1,5 dB, LRA 11. Hiệu ứng theo nguồn, tùy chọn giữ âm sắc bằng Rubber Band cho nơi gọi có yêu cầu. Thử lại câu lỗi, kiểm PCM, tách tệp tạm và ghép theo thứ tự. Đường xuất phục vụ công cụ khác vẫn dùng WAV mono 24 kHz.
+- [x] Nghe sớm ở tầng xử lý khi nơi gọi yêu cầu. Edge có MP3 đầu ở 11,91/32,63 giây và VieNeu có WAV ở 9,03/19,01 giây. Cả hai giải mã được. Nút Nghe thử câu mẫu vẫn chờ đoạn mẫu hoàn tất như 223, không tự phát khi xuất.
+- [x] Đã build Release và xác minh mã đóng gói. 17/17 kiểm thử TTS, hàng đợi và STT đạt. Chạy EXE trực tiếp bằng VieNeu được 119.040 mẫu mono 24 kHz. Các ca bên dưới nạp module từ EXE Release, dùng giọng mới. Đã chạy thêm luồng Qt → hàng đợi → CapCut.
+- [x] Cùng ba câu `bin/tts-test/compare212.srt` với tốc độ 110%, âm lượng 80%, +2 bán âm, bass +3, treble −2, vang 20 và nén 30. Cả bốn tệp WAV stereo 44,1 kHz dài 9,500 giây. Có tiếng trong đủ 12/12 ô, không có mẫu âm ở ba khoảng trống của từng tệp.
+
+| Nguồn | Đọc liền, bật chuẩn hóa | Có hiệu ứng và giữ âm sắc, đích −18 LUFS |
+|---|---|---|
+| CapCut BV074_streaming | 4,608 s · −15,8 LUFS | 4,236 s · −17,5 LUFS |
+| Edge Hoài My | 7,368 s · −15,8 LUFS | 6,761 s · −17,8 LUFS |
+| Google vi | 6,792 s · −16,4 LUFS | 6,241 s · −18,2 LUFS |
+| VieNeu Adam bựa | 4,960 s · −16,2 LUFS | 4,585 s · −17,8 LUFS |
+
+Đối chứng trực tiếp trên Rinachi 223 chỉ áp dụng cho dòng CapCut đọc liền. Cả bản gốc và hai lượt SD Studio cùng 110.592 mẫu mono 24 kHz, đỉnh −1,5 dBTP. Tương quan đường âm lượng theo cửa sổ 10 ms lần lượt 0,999941 và 0,999957. Sóng không giống từng mẫu giữa các lần tạo mới. Đã thử thêm CapCut văn bản dài 21 câu và phong cách VieNeu horror_story. Chưa nghe chấm điểm chủ quan từng giọng hoặc xuất lại ba nguồn khác trên Rinachi trong lượt này. Micro và hồ sơ clone ở TT03.
 
 <a id="ma06-223"></a>
 ### MA06 · Sản xuất truyện · Rinachi 223
@@ -196,10 +258,10 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
 |---|---|---|---|
 | TT01 | ✅ | TTS | Đã xuất thử Edge, Google, CapCut và VieNeu. Có kiểm PCM và thử lại câu lỗi |
-| TT02 | 🟨 | Chất lượng TTS | Đối chiếu tiếp chuẩn hóa âm lượng, giữ âm sắc, nghe khi đang tải và hiệu ứng theo nguồn |
-| TT03 | 🟨 | Hồ sơ giọng clone | Đã sửa lựa chọn theo ngôn ngữ. Cần thử micro, thiết bị thu, waveform và Chatterbox |
+| TT02 | ✅ | [Chất lượng TTS](#tt02-223) | 4 nguồn, WAV và SRT, giữ âm sắc, chuẩn hóa, nghe sớm ở tầng xử lý. Đối chứng trực tiếp CapCut 223 |
+| TT03 | ✅ | [Hồ sơ giọng clone](#tt03-223) | Đã thử micro Realtek, dạng sóng và nghe thử Chatterbox trên SD. Đổi thiết bị được mô phỏng |
 | ST01 | ✅ | Nhận dạng | Đồng bộ 16 kHz, chọn CUDA theo VRAM, dự phòng CPU, lọc lời hát theo thiết lập |
-| ST02 | 🧪 | Phần cứng STT | Xác nhận CUDA thật với nhiều kích thước model, kiểm tra khi thiếu VRAM |
+| ST02 | ✅ | [Phần cứng STT](#st02-223) | CUDA thật với Base, CPU với Small và Medium. Đã thử thiếu VRAM và chạy từ thư mục mới |
 | ST03 | ⏸ | Dịch sau nhận dạng | Theo yêu cầu tạm hoãn. So nội dung và thời gian từng câu cho tất cả nguồn |
 | ST04 | 🟨 | Dịch hội thoại dài | Rà phong cách, nhất quán tên, chia lô, sửa riêng câu lỗi và tiếp tục sau mất mạng |
 | SU01 | ✅ | Phụ đề Qt | Đọc và chỉnh SRT, chuẩn hóa mốc thời gian, kiểm thử trang phụ đề |
@@ -216,10 +278,10 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | AU01 | ✅ | Lịch và nhật ký Auto | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
 | AU02 | 🟨 | Auto nhiều nguồn | Kiểm lại nguồn series, chọn Kho, đăng ký kết quả, theo dõi lời thoại và khóa thao tác |
 | AU03 | 🧪 | Đăng video | Kiểm tra OAuth nhiều kênh, chia khối TikTok trên 16 MB, ảnh bìa và tiếp tục tải. Chưa đăng công khai để thử |
-| AU04 | 🧪 | Chạy máy khác | Xác nhận worker không cần Python trên PATH và mở được lịch cũ |
+| AU04 | 🧪 | [Chạy máy khác](#portable-223) | Đã thử bản di động không có Python trên PATH. Còn kiểm tra lịch cũ và Windows máy thứ hai |
 | HT01 | ✅ | Khởi động và cấu hình | Cửa sổ chính Python Qt, Thiết lập chung, Trung tâm tài nguyên và dữ liệu đã có |
 | HT02 | ✅ | Dung lượng build | Dọn bản build cũ, giữ bản sao gần nhất. Ngày 29/12 giảm từ 41,21 xuống 13,53 GiB |
-| HT03 | ⬜ | Hoàn tất chuyển sang Qt | Thay các tiện ích hệ thống còn dùng WinForms, sau đó gỡ phụ thuộc SDStudio.Services.exe |
+| HT03 | 🟨 | Hoàn tất chuyển sang Qt | Thay các tiện ích hệ thống còn dùng WinForms, sau đó gỡ phụ thuộc SDStudio.Services.exe |
 | HT04 | ⬜ | Công cụ sáng tạo | Trình chỉnh ảnh tích hợp, Soạn lời thoại và biên tập SRT đa ngôn ngữ |
 | HT05 | 🟨 | Hỗ trợ và vận hành | Rà chủ đề, dọn theo nhóm, kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
 | HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
@@ -392,10 +454,7 @@ Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã
 
   TTS / Voice clone
 
-  - TTS thiếu loudness/normalize, preserve formants, preview streaming, retry/cooldown tổng quát ngoài Edge,
-   kiểm PCM toàn bộ, tự cài model/runtime clone trong job.
-  - Voice clone thiếu chọn thiết bị thu, waveform/mức tín hiệu, thông báo lỗi micro chi tiết,
-  snapshot/resolve selection đầy đủ.
+  - Đã cập nhật [TT02](#tt02-223) và [TT03](#tt03-223). Cần thử thêm tự cài khi thiếu model, hai micro vật lý và đối chứng âm thanh Chatterbox cùng mẫu trên Rinachi.
 
   Manga / Dịch truyện
 
@@ -604,7 +663,8 @@ Phạm vi thực hiện trước khi tiếp tục backlog
   profile_store.validate (:119) từ chối.
   - VoiceLibrary.preview luôn dùng VieNeu bất kể hồ sơ là Chatterbox (voice_profiles.py:330-337); hồ sơ
   Chatterbox nghe thử sai engine.
-  - FFmpeg/Python không nhất quán đường dẫn: speech_engine.py:84,127,152,221-237 gọi thẳng
+  - Cập nhật ST02 ngày 30/12. STT đã dùng Python nhúng và FFmpeg đóng gói. Xem [rà phụ thuộc](#portable-223) cho các luồng còn lại.
+  - Ghi nhận cũ về đường dẫn FFmpeg/Python. speech_engine.py:84,127,152,221-237 gọi thẳng
   "ffmpeg.exe"/"ffprobe.exe"; review_transcribe.py:149,202 gọi "ffmpeg.exe"/"ffprobe.exe";
   voice_profiles.py:316-318 lại ưu tiên bin/Release/HongguoBridge/ffmpeg.exe; timeline_project.ffmpeg_tool
   :37-41 chỉ shutil.which dù bundle có sẵn ffmpeg trong Release; speech_catalog.refresh :169 dùng python_for

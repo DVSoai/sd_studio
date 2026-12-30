@@ -227,12 +227,8 @@ class RecognitionPage(SpeechWorkbench):
 
     def toggle(self):
         if self.source.lower().endswith(".rnv"):
-            from PySide6.QtCore import QProcess
-            from video_library import python_for
-            import sys
-            project=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
-            if not QProcess.startDetached(str(python_for(project)),["-B","-X","utf8",str(project/"editor/rnv.py"),"play",self.source]):
-                self.status.setText("Không mở được trình phát ghép ảo.")
+            from rnv_player import play_video
+            play_video(self,Path(self.source))
             return
         if self.player.isPlaying():self.player.pause()
         else:self.player.play()

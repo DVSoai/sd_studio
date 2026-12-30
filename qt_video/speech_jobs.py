@@ -41,7 +41,11 @@ def routes(root, profile, local, selected, source):
                 any((d/f).is_file() for f in ("model.bin","pytorch_model.bin","model.safetensors","model.safetensors.index.json","pytorch_model.bin.index.json"))),None)
             if not directory:
                 continue
-            route.update(source=source,directory=str(directory),python=os.getenv("RINACHI_M2M100_PYTHON") or python_for(root))
+            python = os.getenv("RINACHI_M2M100_PYTHON")
+            if not python and not (directory/"shared_vocabulary.json").is_file():
+                from worker_runtime import worker_python
+                python = worker_python(root,"local-tts312")
+            route.update(source=source,directory=str(directory),python=python or python_for(root))
         elif key!="google" and not key.endswith("-web") and not Provider(profile,key).ready:
             continue
         result.append(route)
@@ -72,7 +76,22 @@ def transcript(audio, req, target, emit, queued):
             if len(fields)==3:
                 detected = fields[1]
                 confidence = f" · độ tin cậy {float(fields[2]):.0%}"
-        elif line.startswith(("Whisper ","CUDA ")):emit(message=line)
+        elif line.startswith(("Whisper ","CUDA ")):
+            # A failed CUDA pass may already have streamed language and cues.
+            # Drop provisional results before CPU repeats the same source.
+            if line.startswith("CUDA không khả dụng, thử lại"):
+                detected, confidence = lang, ""
+                emit(prepare=True)
+            match = re.fullmatch(r"Whisper (\w+) · (\w+) · (\d+) CPU",line)
+            if match:
+                device, kind, count = match.groups()
+                logical = os.cpu_count() or 2
+                line = (f"Nhận dạng · {device} · {kind} · Luồng CPU {count}/{logical}"
+                        f" · dành lại {max(0,logical-int(count))}")
+            if queued:
+                audio.report(line)
+            else:
+                emit(message=line)
         elif line.startswith("["):
             emit(partial=line)
     emit(prepare=True,message="Đang nhận dạng "+Path(req["source"]).name+"…")
@@ -170,7 +189,7 @@ class Queue:
                         audio.auto_speech_recovery=queued
                         j["work"](audio)
                         j.update(state="Hoàn tất",work=None)
-                        message = "Đã lưu tệp "+j["output"] if j["output"] else "Đã phát câu mẫu."
+                        message = (("Đã tạo tệp: " if self.channel=="speech" else "Đã lưu tệp ")+j["output"] if j["output"] else "Đã phát câu mẫu.")
                     except Exception as exc:
                         j["state"] = "Đã dừng" if isinstance(exc,Stopped) else "Lỗi"
                         message = str(exc)
@@ -368,11 +387,12 @@ class SpeechJobs:
         if voice not in catalog:
             raise ValueError("Chọn lại giọng đọc.")
         preview = action=="preview"
-        text = "Xin chào, đây là câu nghe thử giọng đọc của SD Studio." if preview else r["text"]
-        if not text.strip() or len(text)>120000:
-            raise ValueError("Nội dung phải có từ 1 đến 120.000 ký tự.")
+        text = "Xin chào, đây là giọng nói từ ứng dụng SD Studio" if preview else r["text"]
+        if not text.strip() or len(text.strip())>100000:
+            raise ValueError("Nội dung phải có từ 1 đến 100.000 ký tự.")
         job = self.voice(source,voice,r.get("language"))
-        job.update(text=text,tuning=r["tuning"],normalize=r.get("normalize"))
+        job.update(text=text.strip(),tuning=list(r["tuning"]),normalize=r.get("normalize"),workbench=True,
+                   preserve_formants=bool(r.get("preserve_formants",False)),loudness_lufs=r.get("loudness_lufs",-16))
         if not preview and r.get("srt"):
             job["cues"] = voice_rows(text)
         if preview:
@@ -409,8 +429,13 @@ class SpeechJobs:
             reference = self.data["references"].get(voice,"")
             if not reference or not Path(reference).is_file():
                 raise ValueError("Chọn lại hồ sơ giọng trong Thiết lập chung.")
+            if Path(reference).name=="reference.wav" and voice==reference:
+                from voice_profiles import resolve_profile
+                reference=str(resolve_profile(reference,self.profile.ini.parent/"TTS/create voice")[0])
             engine = self.data["profileEngine"]
             language = self.data["profileLanguage"]
+            if engine not in ("vieneu","chatterbox") or language not in (("vi","en") if engine=="vieneu" else dict(voices.LANGUAGES)):
+                raise ValueError("Ngôn ngữ chưa được model clone hỗ trợ. Kiểm tra Thiết lập chung → Giọng đọc.")
             voice = ""
         if engine=="edge" and self.profile.read(EDGE)!="1":
             raise ValueError("Hãy xác nhận điều khoản Edge ở TTS.")

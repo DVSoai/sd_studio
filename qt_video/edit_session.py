@@ -150,7 +150,6 @@ class EditSession(QObject):
         python=root/".venv/Scripts/python.exe"
         env=QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING","utf-8")
-        env.insert("RINACHI_CLONE_EXE",str(self.exe))
         from ai_api import Provider
         key=Provider(self.shell.profile,"gemini").key
         if key:env.insert("GEMINI_API_KEY",key)

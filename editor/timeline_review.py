@@ -104,13 +104,11 @@ def review_profile_notes(style):
 
 
 def recognize(clips, language, workspace, *, timestamps=False):
-    editor = Path(__file__).resolve().parent
-    if os.environ.get("RINACHI_CLONE_EXE"):
-        editor = Path(os.environ["RINACHI_CLONE_EXE"]).resolve().parents[2] / "editor"
+    from worker_runtime import installation_root
+    editor = installation_root()/"editor"
     ai = editor.parent / "AI"
-    python = ai / "runtime" / "python" / "python.exe"
-    if not python.is_file():
-        raise FileNotFoundError("Không tìm thấy Whisper cục bộ trong thư mục AI của project.")
+    from stt_runtime import whisper_runtime
+    python, worker, packages = whisper_runtime(editor.parent)
     request = workspace / "audio.json"
     output = workspace / "transcript.json"
     request.write_text(json.dumps({"ffmpeg": ffmpeg_tool("ffmpeg"), "language": language, "timestamps": timestamps,
@@ -119,10 +117,9 @@ def recognize(clips, language, workspace, *, timestamps=False):
     environment = dict(os.environ)
     variant = preference("stt-model")
     environment["RINACHI_WHISPER_VARIANT"] = variant if variant in ("small", "base", "medium") else "small"
-    if preference("models-directory"):
-        environment["RINACHI_WHISPER_MODELS"] = preference("models-directory")
-    result = subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(editor / "review_transcribe.py"),
-                             str(ai), str(request), str(output)], stdin=subprocess.DEVNULL, capture_output=True,
+    environment["RINACHI_WHISPER_MODELS"] = str(preference("models-directory") or ai/"models")
+    result = subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(worker),
+                             str(packages), str(request), str(output)], stdin=subprocess.DEVNULL, capture_output=True,
                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=7200, env=environment)
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace").strip() or "Whisper gặp lỗi.")

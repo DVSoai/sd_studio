@@ -1,11 +1,12 @@
 """Qt speech editor. Synthesis stays in the shared SD Studio voice pipeline."""
 import base64
 import json
+import re
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap, QIcon
+from PySide6.QtGui import QDesktopServices, QPixmap, QIcon, QPainter, QColor, QPen
 from PySide6.QtWidgets import (QWidget, QLabel, QPushButton, QDialog, QGridLayout,
     QVBoxLayout, QHBoxLayout, QFrame, QPlainTextEdit, QLineEdit, QComboBox,
     QScrollArea, QFileDialog, QProgressBar, QCheckBox, QSlider,
@@ -74,6 +75,46 @@ TUNING=[("Tốc độ",50,150,100,"%"),("Âm lượng",0,100,100,"%"),
         ("Cao độ giọng",-8,8,0," st"),("Độ ấm · bass",-12,12,0," dB"),
         ("Độ sáng · treble",-12,12,0," dB"),("Độ vang",0,100,0,"%"),
         ("Nén dải âm",0,100,0,"%")]
+
+class NormalizeSwitch(QCheckBox):
+    def __init__(self):
+        super().__init__("Chuẩn hóa âm lượng đầu ra")
+        self.setAccessibleName(self.text())
+        self.setFixedHeight(30)
+        self.setToolTip("Cân mức âm lượng theo chuẩn thoại sau khi tạo giọng.")
+        self.setCursor(Qt.PointingHandCursor)
+
+    def hitButton(self, point):
+        return self.rect().contains(point)
+
+    def paintEvent(self,event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor("#eaf2ff" if self.isEnabled() else "#97abc5"))
+            p.drawText(self.rect().adjusted(0,0,-56,0),Qt.AlignLeft|Qt.AlignVCenter,self.text())
+            enabled=self.isChecked()
+            p.setPen(QPen(QColor("#6766ed" if enabled else "#34435e"),1))
+            p.setBrush(QColor("#7988f7" if enabled else "#324260"))
+            p.drawRoundedRect(self.width()-46,4,44,22,11,11)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#f1f5ff"))
+            p.drawEllipse(self.width()-(20 if enabled else 41),8,14,14)
+            if self.hasFocus():
+                p.setPen(QColor("#98b5ff"))
+                p.drawLine(0,27,self.width()-56,27)
+
+
+def export_milestone(message):
+    line=message.casefold()
+    match=re.search(r"đã tạo xong đoạn (\d+)/(\d+)",line)
+    if match:
+        return 22+round(54*min(1,int(match[1])/max(1,int(match[2]))))
+    for words,percent in [(("đang tải","đang cài"),5),(("đang nạp","đang kết nối"),12),
+                          (("đang tạo giọng","đang clone"),22),(("đã tổng hợp xong",),78),
+                          (("cao độ",),83),(("cân chỉnh",),89),(("chuyển đổi",),94)]:
+        if any(word in line for word in words):return percent
+    return 0
+
 
 class SpeechWorkbench(QWidget):
     def build_header(self,queue_type,caption,subtitle):
@@ -255,11 +296,11 @@ class SpeechPage(SpeechWorkbench):
         label(left,"Nội dung",15,True)
         label(left,"Mỗi mục trong hàng đợi giữ một bản nội dung riêng.",muted=True)
         modes=row(left)
-        self.button(modes,"Nhập SRT",self.import_srt,"settings/subtitles",108)
-        self.button(modes,"Từ Kho",self.from_library,"open",92)
+        self.button(modes,"Nhập SRT",self.import_srt,"captions",108)
         self.button(modes,"Văn bản thường",self.plain,"text",138)
+        self.button(modes,"Từ Kho",self.from_library,"open",92)
         modes.addStretch()
-        self.hint=label(left,"Giữ nguyên mốc thời gian SRT khi xuất âm thanh.",muted=True)
+        self.hint=label(left,"Đọc từng câu theo mốc SRT, giữ khoảng lặng giữa các câu.",muted=True)
         self.hint.hide()
         self.editor=QPlainTextEdit()
         self.editor.setAccessibleName("Nội dung tạo giọng đọc")
@@ -278,7 +319,7 @@ class SpeechPage(SpeechWorkbench):
         content.setObjectName("inner")
         scroll.setWidget(content)
         right.addWidget(scroll,1)
-        opts=layout(content,pad=(0,8,0,8))
+        opts=layout(content,pad=(0,8,0,8),gap=9)
         label(opts,"Engine",12,True)
         tabs=panel(opts,True,0,0,name="tabs")
         tabs.parentWidget().setStyleSheet("#tabs{border:1px solid #43516b;border-radius:9px}")
@@ -334,6 +375,10 @@ class SpeechPage(SpeechWorkbench):
         self.status.setToolTip(text)
         self.status.setText(self.status.fontMetrics().elidedText(text,Qt.ElideRight,max(180,self.status.width())))
         if self.export_box:
+            if self.timer.isActive():
+                progress=max(self.progress.value(),export_milestone(text))
+                self.progress.setValue(progress)
+                self.progress.setFormat("%p% · các bước đã hoàn tất")
             self.feedback.setText(text)
             self.feedback.setToolTip(text)
 
@@ -366,10 +411,11 @@ class SpeechPage(SpeechWorkbench):
                     self.export_busy(False)
                     if d["finished"]:
                         self.progress.setValue(100)
-                        self.progress.setFormat("100% · Hoàn tất")
+                        self.progress.setFormat("100% · hoàn tất")
+                        self.elapsed.setText(f"Hoàn tất sau {int(time.monotonic()-self.started)} giây.")
                         self.cancel.setText("Đóng")
-                        self.submit_now.hide()
-                        self.enqueue.hide()
+                        self.submit_now.setEnabled(False)
+                        self.enqueue.setEnabled(False)
                         self.open_folder.show()
                         for w in (self.folder,self.browse,self.filename,self.fmt):w.setEnabled(False)
         if "text" in d:
@@ -401,9 +447,9 @@ class SpeechPage(SpeechWorkbench):
         self.more.setStyleSheet("background:#5752df;font-weight:bold" if local else "")
         notes={
             "edge":'Edge TTS cần internet. Văn bản được gửi tới Microsoft để tạo giọng. <a style="color:#72cbee" href="https://edge-tts.com/vi/terms/">Đọc điều khoản dịch vụ Edge TTS.</a>',
-            "google":"Văn bản được gửi tới Google Dịch để tạo giọng.",
+            "google":"Google TTS · Văn bản được gửi tới Google Dịch để tạo giọng.",
             "capcut":"CapCut TTS kết nối qua dịch vụ đã cấu hình. Bấm Tải giọng để cập nhật.",
-            "capcut-web":"CapCut TTS kết nối trực tiếp để tạo giọng.",
+            "capcut-web":"CapCut TTS · Kết nối trực tiếp. CapCut xử lý văn bản để tạo giọng đọc.",
             "vieneu":'Giọng dựng sẵn tiếng Việt / Anh · ONNX CPU · chạy cục bộ. VieNeu-TTS v3 Turbo do Phạm Nguyễn Ngọc Bảo phát triển, giấy phép Apache-2.0. <a style="color:#72cbee" href="https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo">Model &amp; ghi công</a> · <a style="color:#72cbee" href="https://github.com/pnnbao97/VieNeu-TTS">Mã nguồn</a>.',
         }
         self.note.setText("Hồ sơ giọng clone · Thiết lập chung → Giọng đọc" if clone else notes.get(source,"Giọng cục bộ · "+self.local.currentText()))
@@ -412,7 +458,8 @@ class SpeechPage(SpeechWorkbench):
         self.voices.setCurrentIndex(max(0,self.voices.findData(self.selected.get(source,""))))
         if clone and not self.voices.count():self.voices.lineEdit().setPlaceholderText("Chọn hồ sơ trong Giọng clone")
         else:self.voices.lineEdit().setPlaceholderText("Tìm giọng đọc…")
-        self.message(f"Đã nạp {self.voices.count()} giọng đọc." if self.voices.count() else "Bấm Tải giọng để cập nhật danh sách.")
+        source_name="CapCut" if index==1 else "đọc"
+        self.message(f"Đã nạp {self.voices.count()} giọng {source_name}." if self.voices.count() else "Bấm Tải giọng để cập nhật danh sách.")
         self.enable()
         if source=="edge" and not d["edgeLoaded"] and d["accepted"] and not self.fetching:
             d["edgeLoaded"]=True
@@ -493,10 +540,14 @@ class SpeechPage(SpeechWorkbench):
     def tune(self):
         d,box=self.dialog("Tinh chỉnh âm thanh",620,338)
         header=row(box)
-        label(header,"Âm thanh đầu ra",16,True)
+        label(header,"Âm thanh đầu ra",14,True)
         header.addStretch()
-        reset=self.button(header,"Về mặc định",lambda:self.reset_sliders(sliders,normalize),height=32)
+        reset=self.button(header,"Về mặc định",lambda:self.reset_sliders(sliders,normalize),width=94,height=32)
         grid=QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(0,1)
+        grid.setColumnStretch(1,1)
         box.addLayout(grid)
         sliders=[]
         for i,(title,low,high,default,unit) in enumerate(TUNING):
@@ -507,6 +558,12 @@ class SpeechPage(SpeechWorkbench):
             slider=QSlider(Qt.Horizontal)
             slider.setAccessibleName(title)
             slider.setRange(low,high)
+            slider.setMinimumHeight(18)
+            if i>=3:
+                slider.setToolTip(("Tăng hoặc giảm âm trầm quanh 120 Hz.",
+                                   "Tăng hoặc giảm độ sáng của giọng quanh 5 kHz.",
+                                   "Thêm tiếng vang nhẹ. Để 0 để giữ giọng khô tự nhiên.",
+                                   "Thu hẹp chênh lệch giữa các đoạn to và nhỏ.")[i-3])
             line.addWidget(slider)
             value=label(line,"")
             value.setFixedWidth(48)
@@ -516,17 +573,18 @@ class SpeechPage(SpeechWorkbench):
             slider.setValue(self.tuning[i])
             show(slider.value())
             sliders.append(slider)
-        normalize=QCheckBox("Chuẩn hóa âm lượng đầu ra")
+        normalize=NormalizeSwitch()
         normalize.setChecked(self.normalize)
-        grid.addWidget(normalize,3,1)
+        grid.addWidget(normalize,3,1,Qt.AlignVCenter)
         label(box,"Điều chỉnh có hiệu lực khi nghe thử và xuất tệp. Bộ lọc âm thanh chạy cục bộ.",muted=True)
         line=row(box)
         line.addStretch()
-        self.button(line,"Đóng",d.accept,height=32)
+        self.button(line,"Đóng",d.accept,width=58,height=32)
         def save():
             self.tuning=[s.value() for s in sliders]
             self.normalize=normalize.isChecked()
         d.finished.connect(save)
+        self.tuning_dialog=d
         d.open()
 
     def reset_sliders(self,sliders,normalize):
@@ -548,18 +606,20 @@ class SpeechPage(SpeechWorkbench):
     def open_export(self):
         if not self.consent():return
         text=self.editor.toPlainText()
-        if not text.strip() or len(text)>120000:
-            self.message("Nhập từ 1 đến 120.000 ký tự trước khi tạo tệp.")
+        if not text.strip() or len(text.strip())>100000:
+            self.message("Nhập từ 1 đến 100.000 ký tự trước khi tạo tệp.")
             return
         d,box=self.dialog("Xuất tệp giọng đọc",560,505)
         self.export_box=d
         hero=panel(box,True,18,name="hero")
-        hero.parentWidget().setFixedHeight(125)
+        hero.parentWidget().setFixedHeight(116)
         intro=layout(None)
         hero.addLayout(intro,1)
         label(intro,"Sẵn sàng xuất âm thanh",19,True)
         label(intro,f"{self.voices.currentText()} · {len(text)} ký tự",muted=True,wrap=True)
         picture=QPixmap(str(self.host.icons/"audio-ready.png"))
+        if picture.isNull():
+            picture=QPixmap(str(Path(__file__).resolve().parents[1]/"assets/studio/desktop/features/tts/assets/audio-ready.png"))
         if not picture.isNull():label(hero,"").setPixmap(picture.scaled(92,72,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation).copy(0,0,92,72))
         form=panel(box,pad=16,stretch=1)
         label(form,"Thư mục lưu",bold=True)
@@ -577,16 +637,18 @@ class SpeechPage(SpeechWorkbench):
         self.fmt.setFixedWidth(100)
         self.fmt.addItems(["WAV","MP3"])
         self.fmt.setCurrentText(self.data["format"])
-        self.feedback=label(form,"Thư mục chưa tồn tại sẽ được tạo khi xuất. Tệp được lưu theo định dạng đã chọn.",muted=True,wrap=True)
-        self.feedback.setFixedHeight(44)
+        label(form,"Thư mục chưa tồn tại sẽ được tạo khi xuất. Tệp được lưu theo định dạng đã chọn.",muted=True,wrap=True)
+        self.feedback=label(form,"",muted=True,wrap=True)
+        self.feedback.setMinimumHeight(16)
         self.progress=QProgressBar()
         self.progress.setFixedHeight(18)
+        self.progress.setStyleSheet("QProgressBar::chunk {background:#6465ef;border-radius:4px}")
         self.progress.setValue(0)
         self.progress.setFormat("0% · chưa bắt đầu")
         form.addWidget(self.progress)
         self.elapsed=label(form,"Thời gian xử lý sẽ hiển thị tại đây.",muted=True)
         self.timer=QTimer(d)
-        self.timer.timeout.connect(lambda:self.elapsed.setText(f"Đã xử lý {int(time.monotonic()-self.started)} giây"))
+        self.timer.timeout.connect(lambda:self.elapsed.setText(f"Đã xử lý {int(time.monotonic()-self.started)} giây · {self.progress.value()}%"))
         buttons=row(box,12)
         buttons.addStretch()
         self.cancel=self.button(buttons,"Hủy",self.cancel_export)
@@ -613,9 +675,10 @@ class SpeechPage(SpeechWorkbench):
         self.cancel.setText("Dừng tạo" if busy else "Hủy")
         for w in [self.folder,self.browse,self.filename,self.fmt,self.enqueue,self.submit_now]:
             w.setEnabled(not busy)
-        self.progress.setRange(0,0 if busy else 100)
+        self.progress.setRange(0,100)
+        self.progress.setValue(0)
         if not busy:
-            self.progress.setValue(0)
+            self.progress.setFormat("0% · chưa hoàn tất")
             self.elapsed.setText(f"Đã xử lý {int(time.monotonic()-self.started)} giây")
 
     def submit(self,queued):

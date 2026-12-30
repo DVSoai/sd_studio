@@ -703,7 +703,7 @@ internal static class QtVideoBridge {
     static string StateFolder() {
         string isolated=Environment.GetEnvironmentVariable("SD_STUDIO_QT_VIDEO_TEST_STATE");
         if(!String.IsNullOrWhiteSpace(isolated)&&Path.IsPathRooted(isolated))return Path.GetFullPath(isolated);
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Rinachi Studio-clone");
+        return StudioClone.DownloadStateFolder;
     }
     static void WriteLog(string message) {
         try {

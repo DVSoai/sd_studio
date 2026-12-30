@@ -37,6 +37,31 @@ class SpeechTests(unittest.TestCase):
     def last(self):
         return json.loads(base64.b64decode(self.commands[-1].split()[1]))
 
+    def test_tuning_roundtrip(self):
+        from PySide6.QtWidgets import QCheckBox, QSlider, QPushButton
+        w = self.w
+        self.assertFalse(w.options()["normalize"])
+        w.tune()
+        d = w.tuning_dialog
+        self.assertEqual(len(d.findChildren(QSlider)), 7)
+        d.findChild(QCheckBox).click()
+        d.findChild(QSlider).setValue(110)
+        d.accept()
+        self.assertTrue(w.options()["normalize"])
+        self.assertEqual(w.options()["tuning"][0], 110)
+        w.tune()
+        d = w.tuning_dialog
+        next(b for b in d.findChildren(QPushButton) if b.text()=="Về mặc định").click()
+        d.accept()
+        self.assertFalse(w.options()["normalize"])
+        self.assertEqual(w.options()["tuning"], [100,100,0,0,0,0,0])
+
+    def test_milestones(self):
+        from tts_page import export_milestone
+        messages = ["Đang tải", "Đang kết nối", "Đang tạo giọng", "Đã tạo xong đoạn 2/3",
+                    "Đã tổng hợp xong", "Đang áp dụng cao độ giọng", "Đang cân chỉnh", "Đang chuyển đổi"]
+        self.assertEqual(list(map(export_milestone,messages)), [5,12,22,58,78,83,89,94])
+
     def test_preserve(self):
         w=self.w
         w.editor.setPlainText("Xin chào.")

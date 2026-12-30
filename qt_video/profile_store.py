@@ -65,7 +65,8 @@ def chat_model(source, value):
 class Profile:
     def __init__(self, project, local=None):
         local = Path(local or os.environ["LOCALAPPDATA"])
-        self.root = local/"Rinachi Studio-clone"
+        from studio_preferences import profile_home
+        self.root = profile_home(local)
         self.ini = local/"SD Studio"/"preferences.ini"
         self.default_models = project/"AI"/"models"
         config=QSettings(str(self.ini), QSettings.IniFormat)

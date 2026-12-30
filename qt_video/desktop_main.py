@@ -19,6 +19,15 @@ if not FROZEN:
     sys.path.insert(0,str(RELEASE.parents[1]/"editor"))
 
 
+from worker_runtime import worker_python
+if FROZEN:
+    for var in ("PYTHONHOME","PYTHONPATH","RINACHI_CLONE_EXE"):
+        os.environ.pop(var,None)
+    owned = RELEASE.parents[1]/"AI/runtime/workers"
+    if (owned/"python.exe").is_file():
+        os.environ["PATH"] = str(owned)+os.pathsep+os.environ.get("PATH","")
+
+
 def cli(args):
     # A windowed PyInstaller executable has no Python stdio even when the
     # calling process redirected handles. Forward those pipes to the service.
@@ -34,7 +43,6 @@ def cli(args):
     if len(args)==4 and args[0]=="--editor" and args[2]=="--embed" and args[3].isdigit():
         for name, fd in options.items():
             setattr(sys, name, os.fdopen(fd,"r" if name=="stdin" else "w",encoding="utf-8",buffering=1))
-        os.environ["RINACHI_CLONE_EXE"] = str(RELEASE/"SD Studio.exe")
         sys.argv = [sys.argv[0], *args[1:]]
         from studio_editor import main as editor_main
         return editor_main()
@@ -100,8 +108,7 @@ def cli(args):
             dest=Path(args[2]).resolve()
             if args[0]=="--auto":
                 root=RELEASE.parents[1]
-                return subprocess.call(["python.exe","-B","-X","utf8",str(root/"editor/auto_worker.py"),str(src),str(dest)],
-                                       env=dict(os.environ,RINACHI_CLONE_EXE=str(RELEASE/"SD Studio.exe")),
+                return subprocess.call([worker_python(root),"-B","-X","utf8",str(root/"editor/auto_worker.py"),str(src),str(dest)],
                                        creationflags=subprocess.CREATE_NO_WINDOW,**options)
             if args[0]=="--test-video-project":
                 path=dest/"Du-an-mau.rncclone"
@@ -182,7 +189,7 @@ def cli(args):
             client=Client(args[1]).connect()
             if "echo" not in client.tools:
                 return 2
-            value="Rinachi MCP probe"
+            value="SD Studio MCP probe"
             return 0 if value in json.dumps(client.call("echo",{"text":value})) else 3
         except Exception:
             return 4

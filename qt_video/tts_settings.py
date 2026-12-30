@@ -8,7 +8,7 @@ from general_settings import button,label,row
 from dubbing_settings import Dubbing,VOICE_STYLE,ONLINE,ENGINES,voices,decode
 
 CHATTER=dict(zip("en zh ja ko es fr de it pt ru hi".split(),
-    "English 中文 日本語 한국어 Español Français Deutsch Italiano Português Русский Hindi".split()))
+    ["English","中文","日本語","한국어","Español","Français","Deutsch","Italiano","Português","Русский","Tiếng Hindi"]))
 
 class SpeechSettings(Dubbing):
     page_index=4

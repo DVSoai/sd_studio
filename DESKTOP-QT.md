@@ -18,8 +18,8 @@ Chuẩn tham chiếu hiện tại là Rinachi 219. Giai đoạn 1 chuyển đi�
 
 - Chạy `bin/Release/SD Studio.exe`. Đây là ứng dụng Python/PySide6 được PyInstaller đóng gói từ `qt_video/desktop_main.py`. Cần giữ thư mục `SDStudioRuntime`, tệp `SDStudio.Services.exe` và tài nguyên đi kèm trong Release.
 - Python tạo cửa sổ chính, quản lý thanh tiêu đề, phóng to, thu nhỏ, kéo, đổi kích thước, thu gọn thanh bên và chọn trang trong `studio_workspace.py`. Các trang dùng lại cùng đối tượng khi chuyển qua lại. Fast Edit có trang dự án riêng từ giai đoạn 8.
-- `SDStudio.Services.exe --desktop-service` nhận lệnh và gửi trạng thái qua hai luồng chuẩn. Tiến trình .NET chạy vòng lặp xử lý sự kiện ẩn cho các dịch vụ và hộp thoại cũ. Cửa sổ Qt không nằm trong cửa sổ WinForms. Cơ chế nhúng cũ chỉ còn cho lệnh thử riêng `--qt-video-embed-test`.
-- Trình biên tập video vẫn là tiến trình Python riêng. Dịch vụ quản lý việc mở, đóng và chuyển thông tin kích thước vùng hiển thị do Qt cung cấp. Khi đóng, cửa sổ chính chờ dịch vụ xác nhận để trình biên tập và các hàng đợi giọng nói có cơ hội xử lý yêu cầu đóng.
+- `SDStudio.Services.exe --desktop-service` nhận lệnh và gửi trạng thái qua hai luồng chuẩn. Tiến trình .NET chạy vòng lặp xử lý sự kiện ẩn cho các dịch vụ và hộp thoại cũ. Cửa sổ Qt không nằm trong cửa sổ WinForms. Đã bỏ cơ chế nhúng WinForms cũ và lệnh thử `--qt-video-embed-test`.
+- Trình biên tập video vẫn là tiến trình Python riêng. Qt quản lý việc mở, đóng và chuyển thông tin kích thước vùng hiển thị cho trình biên tập. Khi đóng, cửa sổ chính chờ dịch vụ xác nhận để trình biên tập và các hàng đợi giọng nói có cơ hội xử lý yêu cầu đóng.
 - `--open-project <đường dẫn tuyệt đối tới .rncclone>` đi vào cửa sổ Qt. Các lệnh dòng lệnh cũ được chuyển tiếp sang dịch vụ. Các thành phần nội bộ gọi trực tiếp dịch vụ để tránh khởi động giao diện cho mỗi truy vấn.
 
 ## Build và kiểm tra

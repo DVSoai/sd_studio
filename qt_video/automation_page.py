@@ -120,7 +120,8 @@ class AutomationPage(QFrame):
                 badge(main,"Không đọc được dữ liệu Auto · "+str(error))
                 return
         else:
-            old=Path(os.environ["LOCALAPPDATA"])/"Rinachi Studio-clone"/"AutoSchedules.json"
+            from studio_preferences import profile_home
+            old=profile_home()/"AutoSchedules.json"
             if old.is_file():
                 try:plans=json.loads(old.read_text("utf-8-sig")) or []
                 except (OSError,ValueError):plans=[]
@@ -1041,15 +1042,14 @@ class AutomationPage(QFrame):
         self.canvas.status.clear()
         self.outputs.clear()
         env=QProcessEnvironment.systemEnvironment()
-        env.insert("RINACHI_CLONE_EXE",str(self.exe))
         env.remove("PYTHONHOME")
         env.remove("PYTHONPATH")
         env.remove("SD_AUTO_APPROVED")
         root=self.exe.parents[2]
         self.process.setWorkingDirectory(str(root))
         self.process.setProcessEnvironment(env)
-        runtime=root/".venv/Scripts/python.exe"
-        self.process.start(str(runtime) if runtime.is_file() else shutil.which("python.exe") or "python.exe",["-X","utf8","-B",str(root/"editor/auto_worker.py")])
+        from worker_runtime import worker_python
+        self.process.start(worker_python(root),["-X","utf8","-B",str(root/"editor/auto_worker.py")])
         job=dict(graph=g,output=output,retry=self.db["retry"],keep=self.db["keep"],skip=resume or self.db["skip"])
         if live:job.update(approved=n["id"],token=token,batch=batch)
         self.process.write(json.dumps(job).encode())

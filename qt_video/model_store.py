@@ -79,7 +79,7 @@ def inspect(root, entry, local, preview=False):
     required=entry["required"]
     ready=all(present(path/f) for f in required)
     if not ready and key in SHARED:
-        for app in ("SD Studio","Rinachi Studio"):
+        for app in ("SD Studio",):
             alt=local/app/"StoryTranslation/Manga"/SHARED[key]
             if all(present(alt/f) for f in required if key!="1-0" or not any(lib in f for lib in ("ctranslate2","sentencepiece"))):
                 return dict(row,path=str(alt),ready=True,status="Dùng chung · chỉ đọc",size=size_of(alt))
@@ -184,9 +184,9 @@ class Models:
 
     def prepare(self, stage, e):
         editor=self.project/"editor"
-        python=self.project/".venv/Scripts/python.exe"
-        if not python.exists():
-            python="python.exe"
+        from worker_runtime import worker_python
+        if e["id"] in ("1-0","5-0") or e["pkgarchiveHash"]:
+            python=worker_python(self.project)
         if e["id"] in ("1-0","5-0"):
             manga=e["id"]=="1-0"
             helper=editor/"manga_resource_runtime.py"
@@ -196,7 +196,7 @@ class Models:
                 self.fetch(stage/name,url,digest,limit)
             if manga:
                 self.run(python,"-m","pip","--isolated","wheel","--no-cache-dir","--disable-pip-version-check",
-                         "--no-deps","--wheel-dir",stage,stage/MANGA[-1][0])
+                         "--no-build-isolation","--no-deps","--wheel-dir",stage,stage/MANGA[-1][0])
                 wheel,=stage.glob("antlr4_python3_runtime-4.9.3-*.whl")
                 self.run(python,helper,"unpack",stage,REV)
                 self.progress("Đang cài thư viện Manga và PyTorch CPU…")
@@ -272,7 +272,7 @@ class Models:
                 if local_only:
                     packages=[e for e in packages if not all(present(root/e["pkgFolder"]/f) for f in e["required"])]
                 else:
-                    packages=[e for e in packages if not inspect(root,e,self.profile.root.parent)["ready"]]
+                    packages=[e for e in packages if not inspect(root,e,self.profile.ini.parent.parent)["ready"]]
                 if sum(e["pkgMaximum"] for e in packages)>shutil.disk_usage(root).free:
                     raise OSError("Không đủ dung lượng trống để tải.")
             messages=[]
@@ -295,7 +295,7 @@ class Models:
             return
         self.stop.clear()
         root=self.profile.models()
-        local=self.profile.root.parent
+        local=self.profile.ini.parent.parent
         def work():
             state={"root":str(root)}
             try:

@@ -21,9 +21,8 @@ def site(url):
     return next((name for name,domains in SITES.items() if any(host==d or host.endswith("."+d) for d in domains)),"")
 
 def query(folder,action,**params):
-    exe=Path(os.environ["RINACHI_CLONE_EXE"])
-    if exe.name.lower()=="sdstudio.services.exe":
-        exe=exe.with_name("SD Studio.exe")
+    from worker_runtime import studio_exe
+    exe=studio_exe()
     request=folder/"query.json"
     reply=folder/"reply.json"
     reply.unlink(missing_ok=True)

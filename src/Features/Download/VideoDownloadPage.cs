@@ -20,7 +20,7 @@ internal static class VideoDownloadPage {
                 ValidateType(type,url,mimePrefix);
             } else {
                 var request=(HttpWebRequest)WebRequest.Create(url);
-                request.UserAgent="RinachiStudioClone/1.0 (desktop media catalog)";
+                request.UserAgent="SDStudio/1.0 (desktop media catalog)";
                 request.Timeout=request.ReadWriteTimeout=30000;
                 using(var response=(HttpWebResponse)request.GetResponse()) {
                     ValidateType(response.ContentType,url,mimePrefix);

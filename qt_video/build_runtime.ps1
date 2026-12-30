@@ -44,6 +44,10 @@ foreach($name in 'title_presets.json','music_presets.json','review_context_catal
         throw "Missing or outdated editor catalog: $name"
     }
 }
+& $python.Source -B -X utf8 (Join-Path $project 'tools/stage_whisper.py') (Join-Path $stage 'SDStudioRuntime')
+if($LASTEXITCODE){throw 'Failed to stage portable Whisper runtime.'}
+& $python.Source -B -X utf8 (Join-Path $project 'tools/stage_workers.py')
+if($LASTEXITCODE){throw 'Failed to stage portable Python workers.'}
 if($StageOnly){Write-Output $stage;return}
 [IO.Directory]::CreateDirectory($output)|Out-Null
 $backup=Join-Path $work ('previous-'+[guid]::NewGuid().ToString('N'))

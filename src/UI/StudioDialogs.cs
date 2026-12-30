@@ -14,7 +14,7 @@ partial class StudioClone {
         return (WorkspaceButton)Style(new WorkspaceButton{Text=text,MinimumSize=new Size(width,34)});
     }
 
-    static readonly string[] PaletteNames={"Rinachi mặc định","Xanh đại dương","Than chì","GitHub Dark","GitHub Dimmed","Catppuccin Mocha","Catppuccin Macchiato","Catppuccin Frappé","Tokyo Night","Tokyo Storm","Dracula","Rosé Pine","Nord","One Dark","Tương phản cao"};
+    static readonly string[] PaletteNames={"SD Studio mặc định","Xanh đại dương","Than chì","GitHub Dark","GitHub Dimmed","Catppuccin Mocha","Catppuccin Macchiato","Catppuccin Frappé","Tokyo Night","Tokyo Storm","Dracula","Rosé Pine","Nord","One Dark","Tương phản cao"};
     static readonly string[] PaletteBackgrounds={"#161A22","#10232C","#201E1A","#0D1117","#22272E","#1E1E2E","#24273A","#303446","#1A1B26","#24283B","#282A36","#191724","#2E3440","#282C34","#080808"};
     static readonly string[] PaletteAccents={"#99ADD9","#72D8ED","#E7AF78","#58A6FF","#539BF5","#CBA6F7","#A6DA95","#EBA0AC","#7AA2F7","#73DAC9","#BD93F9","#EBBCBA","#88C0D0","#61AFEF","#FFFFFF"};
 

@@ -15,7 +15,7 @@ class WebCopy(unittest.TestCase):
         env=patch.dict(os.environ,{"LOCALAPPDATA":temp.name})
         env.start()
         self.addCleanup(env.stop)
-        self.profile=SimpleNamespace(root=Path(temp.name)/"Rinachi Studio-clone")
+        self.profile=SimpleNamespace(root=Path(temp.name)/"SD Studio/Profile")
         self.src=folder(self.profile,CHAT,1)
         self.src.mkdir(parents=True)
         (self.src/"Preferences").write_text("old")

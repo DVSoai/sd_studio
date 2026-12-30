@@ -33,7 +33,7 @@ if __name__ == "__main__":
         # The Windows platform resolves installed fonts for text drawn into QImage.
         # No window is created by the renderer.
         platform = "windows" if sys.platform == "win32" else "offscreen"
-        app = QGuiApplication(["Rinachi Auto", "-platform", platform])
+        app = QGuiApplication(["SD Studio Auto", "-platform", platform])
         export_timeline(TimelineProject.load(Path(sys.argv[2])), Path(sys.argv[3]))
     else:
         output, video, captions, sound = sys.argv[1:]

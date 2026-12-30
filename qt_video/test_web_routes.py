@@ -77,6 +77,6 @@ class Routing(unittest.TestCase):
 
 
 def ProfileWith(profile):
-    copy = Profile(profile.root.parent,profile.root.parent)
+    copy = Profile(profile.ini.parent.parent,profile.ini.parent.parent)
     copy.saved.update(profile.saved)
     return copy

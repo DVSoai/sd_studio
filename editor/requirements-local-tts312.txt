@@ -4,3 +4,4 @@ sherpa-onnx==1.12.40
 chatterbox-tts==0.1.7
 # resemble-perth imports pkg_resources at startup.
 setuptools==80.9.0
+sentencepiece==0.2.1

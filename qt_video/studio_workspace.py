@@ -631,6 +631,13 @@ class Workspace(QWidget):
         center.open()
         center.request("list")
 
+    def open_clone_settings(self):
+        self.open_settings(4)
+        if getattr(self,"prefs",None):
+            self.prefs.tts.select(0)
+        else:
+            self.clone_settings_pending=True
+
     def open_settings(self,index=0):
         if getattr(self,"prefs",None):
             self.prefs.nav.setCurrentRow(index)
@@ -721,6 +728,9 @@ class Workspace(QWidget):
         if "settings" in state and not getattr(self,"prefs",None):
             from general_settings import Settings
             self.prefs=Settings(self,state,send,getattr(self,"settings_index",0))
+            if getattr(self,"clone_settings_pending",False):
+                self.clone_settings_pending=False
+                if self.settings_index==4:self.prefs.tts.select(0)
             self.prefs.finished.connect(lambda *_:setattr(self,"prefs",None))
             owner=getattr(self,"comic_settings_owner",None)
             self.comic_settings_owner=None
@@ -743,6 +753,7 @@ class Workspace(QWidget):
                 center.update_catalog(result)
         if center and "resourceProgress" in state:center.message.setText(state["resourceProgress"])
         if "settingsSaved" in state:
+            if self.clones is not None:self.clones.reload()
             self.ai.setEnabled(state["settingsAssistant"])
             self.comic.root=Path(state["settingsManga"])
             self.manga.configure_root(self.comic.root)
@@ -793,9 +804,11 @@ class Workspace(QWidget):
         if page=="Giọng clone":
             if self.clones is None:
                 from voice_profiles import VoiceLibrary
-                self.clones=VoiceLibrary(self,lambda:self.open_settings(1),lambda:send("settings-resources"))
+                self.clones=VoiceLibrary(self,self.open_clone_settings,lambda:send("settings-resources"))
                 self.stack.addWidget(self.clones)
-            if self.stack.currentWidget()!=self.clones:self.clones.reload()
+            if self.stack.currentWidget()!=self.clones:
+                self.clones.reload()
+                if hasattr(self,"speech"):self.speech.return_from_profiles=True
         if page=="Phụ đề" and not hasattr(self,"captions"):
             from subtitle_page import SubtitlePage
             self.captions=SubtitlePage(self,send)

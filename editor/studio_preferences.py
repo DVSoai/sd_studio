@@ -2,11 +2,15 @@ import os
 from pathlib import Path
 
 
+def profile_home(local=None):
+    return Path(local or os.environ["LOCALAPPDATA"])/"SD Studio"/"Profile"
+
+
 def preference(name, default=""):
     root = os.environ.get("LOCALAPPDATA")
     if root:
         try:
-            return (Path(root) / "Rinachi Studio-clone" / f"{name}.txt").read_text(encoding="utf-8-sig").strip()
+            return (profile_home(root) / f"{name}.txt").read_text(encoding="utf-8-sig").strip()
         except OSError:
             pass
     return default

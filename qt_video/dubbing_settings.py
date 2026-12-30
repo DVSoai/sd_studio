@@ -387,7 +387,8 @@ class Dubbing:
                 return
         root=Path(sys.executable).resolve().parents[2] if getattr(sys,"frozen",False) else Path(__file__).resolve().parents[1]
         if not (root/"editor").is_dir():root=root.parents[1]
-        python=root/".venv/Scripts/python.exe"
+        from worker_runtime import worker_python
+        python=worker_python(root)
         args=["studio_tts.py","--edge-voices"] if provider=="edge" else ["review_providers.py",url,"--tts-catalog"]
         proc=QProcess(self.d)
         self.worker=proc
@@ -415,7 +416,7 @@ class Dubbing:
             self.d.msg.setText(f"Đã lấy {len(items)} giọng {ONLINE[provider]}.")
         proc.finished.connect(complete)
         proc.errorOccurred.connect(complete)
-        proc.start(str(python) if python.is_file() else "python.exe",["-B","-X","utf8",str(root/"editor"/args[0]),*args[1:]])
+        proc.start(python,["-B","-X","utf8",str(root/"editor"/args[0]),*args[1:]])
  
     def catalog_loaded(self,provider,url,items):
         if url:self.data["capcut-catalog-url"]=url

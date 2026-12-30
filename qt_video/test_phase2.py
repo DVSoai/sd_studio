@@ -82,9 +82,27 @@ class StorageTests(unittest.TestCase):
             self.store.execute(self.root,"install 8-0")
         self.assertFalse(list(self.root.iterdir()))
 
-    def test_shared_is_read_only(self):
+    def test_unrelated_installation_is_ignored(self):
         self.entry["id"]="1-1"
         shared=self.base/"Rinachi Studio/StoryTranslation/Manga/models/detection"
+        shared.mkdir(parents=True)
+        (shared/"test.bin").write_bytes(b"unrelated")
+        self.assertEqual(self.profile.root,self.base/"SD Studio/Profile")
+        self.store.execute(self.root,"install 1-1")
+        self.assertEqual((self.root/"unit/test.bin").read_bytes(),b"test file")
+        self.assertEqual((shared/"test.bin").read_bytes(),b"unrelated")
+
+    def test_no_implicit_legacy_profile(self):
+        old=self.base/"Rinachi Studio-clone"
+        old.mkdir()
+        (old/"download-quality.txt").write_text("720")
+        clean=profile_store.Profile(self.base,self.base)
+        self.assertEqual(clean.root,self.base/"SD Studio/Profile")
+        self.assertEqual(clean.read("download-quality"),"")
+
+    def test_shared_is_read_only(self):
+        self.entry["id"]="1-1"
+        shared=self.base/"SD Studio/StoryTranslation/Manga/models/detection"
         shared.mkdir(parents=True)
         (shared/"test.bin").write_bytes(b"shared")
         self.store.execute(self.root,"install 1-1")

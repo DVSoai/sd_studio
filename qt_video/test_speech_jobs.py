@@ -32,6 +32,40 @@ class SpeechTests(unittest.TestCase):
             time.sleep(.01)
         self.assertFalse(self.q.busy)
 
+    def test_ordered_wav(self):
+        import wave, struct
+        reports = []
+        audio = Audio(ROOT,None,report=reports.append)
+        second = Event()
+        def synth(worker,job,text,stage,index):
+            if index == 2:
+                second.set()
+            elif index == 1:
+                self.assertTrue(second.wait(3))
+            path = stage/"take.wav"
+            with wave.open(str(path),"wb") as w:
+                w.setparams((1,2,24000,0,"NONE",""))
+                w.writeframes(struct.pack("<h",index))
+            worker.report("Đã tổng hợp xong giọng đọc")
+            return path
+        with patch.object(Audio,"take",synth):
+            path = audio.join_prose({},list("abcdef"),self.folder)
+        with wave.open(str(path)) as w:
+            self.assertEqual(struct.unpack("<6h",w.readframes(6)),(1,2,3,4,5,6))
+        self.assertEqual(reports,[f"Đã tạo xong đoạn {i}/6" for i in range(1,7)])
+
+    def test_retry_invalid_pcm(self):
+        import wave
+        audio = Audio(ROOT,None)
+        path = self.folder/"take.wav"
+        with wave.open(str(path),"wb") as w:
+            w.setparams((1,2,24000,0,"NONE",""))
+            w.writeframes(bytes(4096))
+        with patch.object(Audio,"synthesize",return_value=path) as synth, patch.object(audio.stop,"wait"):
+            with self.assertRaisesRegex(RuntimeError,"no audio"):
+                audio.take({"engine":"google","tuning":[100,100]},"test",self.folder,1)
+        self.assertEqual(synth.call_count,4)
+
     def test_capacity_and_retry(self):
         self.send("init")
         def add():
