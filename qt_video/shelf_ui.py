@@ -598,8 +598,9 @@ class Files:
 
     def edit_image(self):
         if it:=self.tree.currentItem():
-            if not QProcess.startDetached('mspaint.exe',[str(it.data(0,Qt.UserRole))]):
-                self.status.setText('Không mở được trình sửa ảnh.')
+            from picture_editor import edit_image
+            if edit_image(self.hub,it.data(0,Qt.UserRole)):
+                self.hub.reload()
 
     def menu(self,pos):
         if not self.tree.itemAt(pos):return

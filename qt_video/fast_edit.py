@@ -1179,64 +1179,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.strip.selection_changed()
         original=self.preview.grab().toImage().copy(self.preview.canvas.toAlignedRect())
         if original.isNull():return self.warn("Chưa có khung hình.")
-        dlg=QDialog(self)
-        dlg.setWindowTitle("Chỉnh sửa ảnh chụp · Fast Edit")
-        dlg.resize(840,580)
-        layout=box(dlg,14)
-        from PySide6.QtWidgets import QRubberBand
-        from PySide6.QtGui import QPen
-        from PySide6.QtCore import QRect,QPoint
-        class Editor(QLabel):
-            start=None
-            tool="crop"
-            def pixel(self,point):
-                size=self.pixmap().size()
-                offset=self.rect().center()-self.pixmap().rect().center()
-                pos=point-offset
-                return QPoint(max(0,min(image.width()-1,round(pos.x()*image.width()/size.width()))),
-                              max(0,min(image.height()-1,round(pos.y()*image.height()/size.height()))))
-            def mousePressEvent(self,e):
-                if e.button()!=Qt.LeftButton:return
-                self.start=e.position().toPoint()
-                if self.tool=="crop":
-                    band.setGeometry(QRect(self.start,self.start))
-                    band.show()
-            def mouseMoveEvent(self,e):
-                if self.start is None:return
-                pt=e.position().toPoint()
-                if self.tool=="crop":band.setGeometry(QRect(self.start,pt).normalized())
-                else:
-                    frame=image.copy()
-                    with QPainter(frame) as painter:
-                        painter.setRenderHint(QPainter.Antialiasing)
-                        painter.setPen(QPen(QColor("#ef4444"),max(2,frame.width()//250),Qt.SolidLine,Qt.RoundCap))
-                        painter.drawLine(self.pixel(self.start),self.pixel(pt))
-                    show(frame)
-                    self.start=pt
-            def mouseReleaseEvent(self,e):
-                band.hide()
-                if self.start is not None and self.tool=="crop":
-                    region=QRect(self.pixel(self.start),self.pixel(e.position().toPoint())).normalized()
-                    if min(region.width(),region.height())>=8:show(image.copy(region))
-                self.start=None
-        view=Editor(alignment=Qt.AlignCenter)
-        band=QRubberBand(QRubberBand.Rectangle,view)
-        layout.addWidget(view,1)
-        image=original
-        def show(frame):
-            nonlocal image
-            image=frame
-            view.setPixmap(QPixmap.fromImage(image).scaled(790,470,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-        def save_image():
-            path=QFileDialog.getSaveFileName(dlg,"Lưu ảnh","Fast Edit.png","PNG (*.png)")[0]
-            if path:
-                if image.save(path):dlg.accept()
-                else:self.warn("Không lưu được ảnh.")
-        show(original)
-        b=self.btn
-        line(layout,b("Cắt ảnh",lambda:setattr(view,"tool","crop")),b("Vẽ",lambda:setattr(view,"tool","draw")),b("Xoay 90°",lambda:show(image.transformed(QTransform().rotate(90)))),b("Lật ngang",lambda:show(image.mirrored(True,False))),
-             b("Lật dọc",lambda:show(image.mirrored(False,True))),b("Đặt lại",lambda:show(original)),None,b("Đóng",dlg.reject),b("Lưu ảnh",save_image,"save",True))
-        dlg.exec()
+        from picture_editor import snapshot
+        snapshot(self,original,"Fast Edit")
 
     def total(self):
         if self.busy:return

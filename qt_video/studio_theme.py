@@ -200,6 +200,7 @@ QDialog#system QScrollArea,QDialog#system QWidget#inside {background:transparent
 QScrollBar:vertical {width:6px;background:#0e131d}
 QScrollBar::handle:vertical {background:#3c5070;min-height:20px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;border:none}
 """
 
 

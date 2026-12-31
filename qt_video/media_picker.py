@@ -44,6 +44,7 @@ QHeaderView::section {background:#1e293d;color:#bbcce6;border:0;padding:8px;font
 QScrollBar:vertical {background:transparent;width:7px}
 QScrollBar::handle:vertical {background:#394a65;border-radius:3px;min-height:30px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;border:none}
 QSplitter::handle {background:transparent}
 """
 ROLE=Qt.UserRole
@@ -640,8 +641,10 @@ class MediaPicker(QDialog):
         if not self.current:return
         p=self.current["path"]
         if self.kind==2:
-            from PySide6.QtCore import QProcess
-            if not QProcess.startDetached("mspaint.exe",[str(p)]):self.status.setText("Không mở được trình sửa ảnh.")
+            from picture_editor import edit_image
+            if dest:=edit_image(self,p):
+                self.reload()
+                self.status.setText("Đã lưu "+dest.name)
         elif self.kind==0:
             from rnv_player import play_video
             play_video(self,p)

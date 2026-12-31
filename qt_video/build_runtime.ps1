@@ -8,6 +8,8 @@ $work=Join-Path $project 'bin/QtRuntimeBuild'
 if(!$DeployOnly){
 # Keep the --serve protocol and the main executable in the same build.
 & (Join-Path $PSScriptRoot 'build_guest.ps1') -Configuration 'QtRuntimeBuild/dist'
+& $python.Source -c "from PIL import Image, ImageFilter; assert hasattr(Image, 'Resampling')"
+if($LASTEXITCODE){throw 'Cần Pillow 9.1 trở lên để đóng gói công cụ tách nền ảnh.'}
 & $python.Source -c "import websocket; assert hasattr(websocket,'create_connection')"
 if($LASTEXITCODE){throw 'Cần cài websocket-client để chạy AI Web.'}
 & $python.Source -m PyInstaller --clean --noconfirm --onedir --windowed --name 'SD Studio' --contents-directory SDStudioRuntime `

@@ -54,6 +54,7 @@ QPushButton{background:#252e3e;border:1px solid #39475f;border-radius:9px;paddin
 QPushButton:hover{background:#32425d} QPushButton:checked{background:#35496b;border-color:#98b4df}
 QPushButton:disabled{color:#74829b} QLineEdit{background:#1d2533;border:1px solid #455572;border-radius:8px;padding:7px}
 QScrollArea{border:0} QScrollBar:vertical{background:#19202b;width:8px}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;border:none}
 QScrollBar::handle:vertical{background:#596b87;border-radius:4px;min-height:30px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;background:transparent}
 QProgressBar{background:#252d47;border:0;border-radius:3px;max-height:6px;min-height:6px}

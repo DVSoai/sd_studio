@@ -93,3 +93,29 @@ class System224(unittest.TestCase):
         results["b"].append({"s":"clip-1.srt"})
         with self.assertRaises(ValueError):
             join(n,results)
+
+    def test_metric_text_fits_immediately_after_scan(self):
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+        app=QApplication.instance() or QApplication([])
+        with patch.object(storage.StorageDialog, "scan"):
+            d=storage.StorageDialog(None,self.root)
+        d.setAttribute(Qt.WA_DontShowOnScreen)
+        d.show()
+        app.processEvents()
+        try:
+            for width, values in ((1035,["8,0 KB","84,7 KB","0 B","8,0 KB"]),
+                                  (680,["1023,9 GB"]*4),
+                                  (1035,["1023,9 MB"]*4)):
+                d.resize(width,710)
+                for field,value in zip(d.metrics,values):
+                    field.setText(value)
+                d.layout_metrics()
+                # No processEvents after setText. The first paint must fit too.
+                for box,caption,amount in d.tiles:
+                    self.assertLess(caption.geometry().right(),amount.x())
+                    self.assertLess(amount.geometry().right(),box.width()-10)
+                    for w in (caption,amount):
+                        self.assertGreaterEqual(w.width(),w.fontMetrics().horizontalAdvance(w.text()))
+        finally:
+            d.reject()

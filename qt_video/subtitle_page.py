@@ -43,6 +43,7 @@ QScrollBar:horizontal {height:8px;background:#0b1019}
 QScrollBar:vertical {width:8px;background:#0b1019}
 QScrollBar::handle {background:#43516a;border-radius:3px;min-width:18px;min-height:18px}
 QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0}
+QScrollBar::add-page,QScrollBar::sub-page {background:transparent;border:none}
 QDialog {background:#141d2b}
 """
 

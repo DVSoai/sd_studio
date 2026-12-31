@@ -44,7 +44,41 @@ def access(channel):
     except Exception:pass
     raise RuntimeError("Hãy kết nối lại đúng kênh YouTube đã chọn.")
 
+def social_secret(kind,identifier):
+    import keyring
+    if kind not in ("facebook","tiktok") or not re.fullmatch("[a-f0-9]{32}",identifier):
+        raise ValueError("Chọn lại kết nối đăng video.")
+    token=keyring.get_password("SD Studio Auto "+kind,identifier)
+    if not token:raise ValueError("Không có mã truy cập trên máy này. Hãy kết nối lại.")
+    return token
+
 def main(req):
+    if req["action"]=="social":
+        from uuid import uuid4
+        import keyring
+        kind=req["kind"]
+        if kind not in ("facebook","tiktok"):raise ValueError("Dịch vụ không hợp lệ.")
+        identifier=req.get("credential","")
+        service="SD Studio Auto "+kind
+        if req.get("forget"):
+            social_secret(kind,identifier)
+            keyring.delete_password(service,identifier)
+            return {"removed":True}
+        token=req.get("token","").strip()
+        data={}
+        if kind=="tiktok":
+            from auto_publish import tik_api
+            creator=tik_api({"Authorization":"Bearer "+(token or social_secret(kind,identifier))},"creator_info/query",{})
+            data["choices"]=creator.get("privacy_level_options")
+            if not data["choices"]:raise ValueError("Chưa nhận được quyền xem.")
+            data["creator"]=creator.get("creator_nickname") or creator.get("creator_username") or "TikTok"
+        if token:
+            if not identifier:identifier=uuid4().hex
+            elif not re.fullmatch("[a-f0-9]{32}",identifier):raise ValueError("Mã kết nối không hợp lệ.")
+            keyring.set_password(service,identifier,token)
+        elif not identifier:raise ValueError("Thiếu mã truy cập.")
+        data["credential"]=identifier
+        return data
     if req["action"]=="connect":return connect(req["client"].strip(),req["secret"].strip())
     if req["action"]=="remove":
         import keyring

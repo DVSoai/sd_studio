@@ -39,6 +39,7 @@ class ResourceCenter(QDialog):
         QScrollBar:vertical{width:5px;background:#101522}
         QScrollBar::handle:vertical{background:#37465e;min-height:32px}
         QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;border:none}
         QCheckBox::indicator{width:14px;height:14px;border-radius:4px;border:1px solid #425577;background:#0b1019}
         QCheckBox::indicator:checked{background:#5463eb;border-color:#9ba7ff}
         QProgressBar{background:#1e2a40;border:none}

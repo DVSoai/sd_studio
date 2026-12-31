@@ -8,15 +8,67 @@
 
 ## Bảng kiểm SD Studio theo Rinachi 221–224
 
-**Cập nhật 30/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
+**Cập nhật 31/12/2026.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
 
 ✅ Đã xử lý · 🟨 Đã làm một phần · 🧪 Cần kiểm thử hoặc đối chứng · ⬜ Chưa xử lý · ⏸ Tạm hoãn
 
 | Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
 |---:|---:|---:|---:|---:|---:|
-| 63 | 36 | 8 | 11 | 5 | 3 |
+| 63 | 37 | 8 | 11 | 4 | 3 |
 
 [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223) · [Hàng chờ 224](#thay-doi-224)
+
+<a id="auto-layout224"></a>
+## Auto · Đối chiếu bố cục và thanh cuộn 224 · 31/12/2026
+
+Đã mở và chụp trực tiếp các màn hình Quy trình, Hàng đợi, Lịch chạy, Lịch sử và sơ đồ 8 khối có YouTube của Rinachi 224 để so với SD Studio ở 1920 × 1032. Đọc mã trong `studio_224/features/automation` gồm `page.NodeItem`, `EdgeItem.update_path`, `AutomationWorkspace.fit_graph`, `redesign.AutoRedesign` (build_activity, refresh_home, resize_tools), `v2.ui.Controller` (table, sync_options, refresh_queue, refresh_history, arrange) và `v2.templates.make_recipe`.
+
+| Vị trí | Đã xử lý |
+|---|---|
+| [Hàng đợi](bin/ht224/desktop-queue.png) và [Lịch chạy](bin/ht224/desktop-schedule.png) | Tiêu đề và thao tác nằm ngoài khung. Hai nút, hai ô tích, nhãn và ô số nằm trên cùng hàng trong khung. Hàng bảng 44 px, tiêu đề 34 px, cột tối thiểu 80 px. Giới hạn thử lại theo gốc 0–5, cấu hình cũ lớn hơn 5 được đưa về 5. Hồ sơ mới mặc định bỏ tích Bỏ qua phần đã xử lý. |
+| [Lịch sử](bin/ht224/desktop-history.png) | Một bảng chính với hai nút ở đáy. Khi chưa chọn lượt, khóa nút tiếp tục và mở thư mục trên đầu. SD giữ chi tiết bước qua nhấp đúp. Credit vẫn để trống vì SD dùng chế độ cục bộ. |
+| [Quy trình](bin/ht224/desktop-home.png) và [Sơ đồ](bin/ht224/desktop-editor.png) | Sắp lại thẻ và thanh công cụ, thu gọn dưới 1250 px, tách thanh tên và thao tác dưới 1150 px. Cột trái 155–230 px, phải 245–350 px. Khối rộng 300 px, cao theo số cổng với bước 28 px và tối thiểu 132 px. Nút vừa khung giới hạn 100%. Giữ tọa độ đã lưu. |
+| [Bảng có dữ liệu thử](bin/ht224/history-filled.png) | Thử danh sách 15 quy trình, 32 mục chờ, 26 lịch và 41 lượt, cuộn và chọn dòng. Thử 34 loại khối ở cột thông số 245 px. Chưa khẳng định mọi phông và icon trùng từng pixel. |
+| Rãnh thanh cuộn | Bổ sung nền cho hai phần rãnh ở trước và sau con trượt trong các kiểu của Phụ đề dùng chung với Auto, Trợ lý, Sản xuất truyện, Thiết lập chung, chọn Kho, Sửa ảnh, Tài nguyên và Giao diện. Bổ sung quy tắc riêng cho trang Tải video khi mở độc lập. Trước đây trang này nhận nền tối từ cửa sổ chính, còn quy tắc của hộp chọn tập Phim truyền hình chỉ áp dụng trong hộp đó. |
+| Kiểm tra cuộn | `test_scrollbar_styles.py` dựng riêng các bộ kiểu của 17 mô-đun, lấy mẫu rãnh ở đầu, giữa và cuối, kể cả thanh ngang có kiểu riêng và phần ghi đè ở Fast Edit và Tải video. `test_automation_page.py` gửi sự kiện con lăn vào 3 bảng, kiểm tra dòng chọn và khả năng cuộn tới dòng cuối. Chưa kiểm mọi cửa sổ, chủ đề và tỉ lệ DPI trên máy khác. |
+
+Bản Release 08:36:42 đã đối chiếu mã đóng gói của 22 mô-đun với mã nguồn. [216/216 bài kiểm thử đạt](bin/ht224/layout-final.log), gồm kiểm tra lại tệp đã xử lý khi bật và tắt tùy chọn bỏ qua. Thử thêm 4 bài về cuộn và bố cục từ mã nguồn ở từng mức phóng đại Qt 125%, 150%, 200% trên cùng máy. Chạy video thử ở chế độ không đăng trên YouTube, Facebook, TikTok và API. Ảnh bảng có dữ liệu mẫu khi cuộn gồm [Hàng đợi](bin/ht224/queue-filled.png), [Lịch chạy](bin/ht224/plan-filled.png), [Lịch sử](bin/ht224/history-filled.png).
+
+<a id="anh-au03-224"></a>
+## Sửa ảnh và AU03 · Rinachi 224 · 31/12/2026
+
+| Phần | Đã đối chiếu và triển khai | Kiểm tra còn lại |
+|---|---|---|
+| Sửa ảnh | Mở bản gốc, xem bố cục, nhóm nút, thanh công cụ và lớp. Đọc MiniImageEditorDialog, _CanvasSizeDialog, ImageEditorCanvas, LayerDocument, ImageLayer, apply_adjustments, tách nền và SnapshotPreviewDialog trong mã 224. SD có trình Python Qt riêng ở thanh trên, Kho ảnh và ảnh chụp từ Fast Edit, Edit Video. | Chưa so từng pixel, từng mẫu chữ hoặc độ chính xác tách nền trên ảnh tóc và nền phức tạp. |
+| Công cụ | Di chuyển, chọn vùng, cọ, tẩy, sao chép, tách nền, chữ, cắt, màu và bộ lọc, hình và làm mờ. Kéo, đổi kích thước, khóa, ẩn, đổi thứ tự, trộn lớp, hoàn tác và làm lại. Lưu PNG, JPEG, WebP và thêm vào Kho. | Còn hai công cụ riêng của HT04 là Soạn lời thoại và SRT đa ngôn ngữ. |
+| Đăng video | So giao diện Auto và bảng YouTube trên Rinachi 224. Đọc AutomationWorkspace._youtube_config, _social_publish_config, publishing_help, cover_upload, YouTubeConnectWorker.run, upload_video, upload_tiktok và upload_facebook_reels. Bổ sung hướng dẫn 5 tab, chọn ảnh từ đĩa hoặc Kho, lưu thông tin đăng nhập trong kho bảo mật Windows, tách khỏi tệp chia sẻ quy trình. | Chưa xác thực kênh thật hoặc tạo bài đăng trên các nền tảng. |
+| YouTube | Chọn kênh, quyền xem, hẹn giờ, thẻ, trẻ em, nội dung AI và ảnh bìa. Thử gián đoạn HTTP 503 sau 8 MiB, tiếp tục theo vị trí máy chủ đã nhận, kiểm tra nguyên vẹn video, chỉ khởi tạo một phiên. | Hai kênh OAuth dùng dữ liệu mô phỏng. Chưa thử hết hạn phiên tải thật. |
+| TikTok | Lấy quyền xem theo tài khoản, bật tắt tương tác, nội dung thương mại, AI và thời điểm bìa. Thử mốc 505 ms, từ chối mốc cuối video. Tệp không quá 64 MiB gửi một khối. Mẫu lớn hơn 64 MiB gửi 7 khối, đối chiếu toàn bộ dữ liệu. | Cần đối chứng trạng thái xử lý thực tế sau khi nền tảng nhận video. |
+| Facebook và API | Page ID, Graph API, bản nháp hoặc xuất bản, gửi bìa trước khi hoàn tất Reel. Thử lỗi ảnh bìa và xác nhận dừng trước bước hoàn tất. Thử gửi multipart tới API riêng. | Chưa xác minh quyền Trang thật và máy chủ API của người dùng. |
+
+- Dữ liệu thử do FFmpeg tạo trong thư mục tạm. Kiểm tra truyền video qua HTTP trên máy này, chuyển địa chỉ đích về 127.0.0.1 và mô phỏng phản hồi, OAuth cùng kho mật khẩu. Không gửi video lên dịch vụ thật. Bật đăng thật cần xác nhận từng lượt.
+- Ảnh kiểm tra [Chỉnh sửa ảnh](bin/ht224/layer.png), [Cọ vẽ](bin/ht224/brush.png), [YouTube](bin/ht224/youtube.png), [TikTok](bin/ht224/tiktok.png), [Facebook](bin/ht224/facebook.png).
+- Đọc lại các hàm `_extract_border_palette`, `_flood_mask_from_seeds`, `_feather_alpha_mask` và `remove_background_color` của 224. Đã sửa cách lấy tối đa 5 cụm màu từ dải biên, xét độ chênh từng cặp điểm ảnh, chọn màu theo trung vị 3×3 và xử lý viền. Giữ độ trong suốt có sẵn. Cần Pillow khi đóng gói, máy dùng bản Release không phải cài thêm thư viện này.
+- Đối chiếu `_social_publish_config.update_tiktok_token`. Khi đổi mã, xóa lựa chọn đang hiển thị và khóa quyền xem tới khi tải lại hoặc bỏ thay đổi. Chặn đăng bằng kết nối cũ. Xuất và nhập tệp quy trình đều loại bỏ thông tin kết nối và tắt đăng thật.
+- Nhật ký giữ mã bài, đường dẫn hoặc trạng thái đang xử lý khi có. Nếu bìa thay đổi trong lúc YouTube tải dở, không dùng lại phiên trước hoặc tự đăng lần hai. SD giữ tùy chọn Facebook bản nháp và bước xác nhận đăng thật.
+- Release 08:12 ngày 31/12. So 14 mô-đun với mã nguồn và kiểm tra gói xử lý ảnh trong EXE. [210/210 kiểm thử đạt](bin/ht224/au-tests.log) khi nạp mô-đun từ EXE và chạy worker trên đĩa. Từ Desktop Qt mở Sửa ảnh, tạo bìa 1280×720, chạy video 3 giây qua YouTube, Facebook, TikTok, API riêng trong chế độ thử, kiểm tra trạng thái trong lịch sử. 10 ca truyền tệp chạy lại riêng bằng runtime Auto.
+- [Kiểm tra truyền tệp trong môi trường chạy Auto](bin/ht224/transport.log).
+
+<a id="ht-au224"></a>
+### Giao diện, Dọn rác và AU02 · Rinachi 224 · 31/12/2026
+
+Đã xem trực tiếp hai hộp thoại, sơ đồ Auto và bộ chọn Kho trên Rinachi 224. Đọc mã 224 trong Desktop/dichnguoc theo từng hàm. SD Studio chạy độc lập. Không dùng tệp hoặc tiến trình Rinachi trong lúc chạy.
+
+Release 31/12 lúc 07:14. Đã kiểm tra 9 module đóng gói khớp mã nguồn, chạy 189 kiểm thử đạt, thử giao diện với hồ sơ tạm và module từ EXE. Auto gọi lệnh tải bằng bản Release. Nhật ký và ảnh thử ở `bin/ht224` trên máy phát triển.
+
+| Trạng thái | Đối chiếu mã 224 | Thực hiện và cách kiểm |
+|---|---|---|
+| ✅ | `appearance_dialog.AppearanceDialog`, `theme_presets`, `theme_preview`, `ui_theme` | Python Qt. Chọn bảng màu, xem trước, chỉnh nền và màu nhấn, chọn phông, khôi phục mặc định. Đã lưu Dracula, mở lại rồi khôi phục trong hồ sơ thử. Phông dự phòng Segoe UI nếu thiếu Nunito. Chưa so màu từng nét tự vẽ trên mọi trang. |
+| ✅ | `storage.scan_storage`, `clean_storage`, `storage_dialog._paths_in_use`, `StorageDialog._update_selection` | Chọn cache, bỏ chọn, chi tiết, quét lại, dừng, xác nhận trước khi dọn. Dự án chỉ thống kê. Kiểm tra lại tệp bị thay đổi, đường dẫn liên kết, tệp đang dùng và tuổi tệp tải dở. Dọn thật 8 KB cache thử, kiểm tra video thử vẫn còn. Không dọn dữ liệu người dùng. |
+| ✅ | `StorageDialog._metric` và `_render` | Đo độ rộng tên và số kèm đơn vị theo phông thật. Tính lại ngay trong lần cập nhật dữ liệu, tự chia 2 hàng khi không đủ chỗ. Kiểm tra ảnh ở 100%, 125%, 150% và số dài đến 1023,9 TB. |
+| ✅ | `library_sources.resolve_videos`, `operations._series/_episode`, `engine._select_source`, `library_output._save/_take` | Nguồn bộ Hongguo và Huolong, dải tập, chất lượng. Chọn nhiều tệp từ Kho, đối chiếu tên SRT, từ chối trùng, lưu qua tệp tạm và kiểm tra kết quả trước bước tiếp theo. Quét 191 tập Hongguo và 800 tập Huolong. Tải tập 1 Hongguo 7717682679008742424, HEVC 140,267 giây và AAC 140,272 giây. Render và lưu hai video H.264 dài 3 giây. |
+| ✅ | `active_view.ActiveView`, `lock.AutomationLock`, `speech_monitor.SpeechMonitor.upstream_stages` | Khi chạy hiển thị sơ đồ, bước, thời gian, nhật ký và tiến độ thật, khóa thao tác chỉnh sửa rồi mở lại. Nhận dạng WAV 6 giây ra SRT. Lồng tiếng cục bộ bằng Windows từ SRT có sẵn, bỏ hai bước nhận diện và dịch, xuất MP4 H.264/AAC. |
+| 🧪 | Đối chứng bổ sung | Chưa chạy quy trình trên dữ liệu người dùng của Rinachi, chưa đối chiếu từng điểm ảnh khi đổi phông, chưa thử tải từng tập Huolong hoặc đăng mạng. Giữ AU03, AU04 và các phần còn lại của HT03, HT05 ở trạng thái riêng. |
 
 <a id="ai04-224"></a>
 ### AI04 · AI MCP · 30/12/2026
@@ -373,14 +425,14 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
 |---|---|---|---|
 | AU01 | ✅ | Lịch và nhật ký Auto | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
-| AU02 | 🟨 | Auto nhiều nguồn | Kiểm lại nguồn series, chọn Kho, đăng ký kết quả, theo dõi lời thoại và khóa thao tác |
-| AU03 | 🧪 | Đăng video | Kiểm tra OAuth nhiều kênh, chia khối TikTok trên 16 MB, ảnh bìa và tiếp tục tải. Chưa đăng công khai để thử |
+| AU02 | ✅ | [Auto nhiều nguồn](#ht-au224) | Chọn Kho và tập theo bộ, ghép phụ đề theo tên, đăng ký kết quả, theo dõi lời thoại và khóa thao tác khi chạy. Đăng mạng thuộc AU03 |
+| AU03 | 🧪 | [Đăng video](#anh-au03-224) · [Bố cục và thanh cuộn Auto](#auto-layout224) | Đã thử truyền tệp, bìa, chia khối và tiếp tục YouTube trên máy chủ thử. Còn xác thực và đăng thật trên tài khoản được phép. |
 | AU04 | 🧪 | [Chạy máy khác](#portable-223) | Đã thử bản di động không có Python trên PATH. Còn kiểm tra lịch cũ và Windows máy thứ hai |
 | HT01 | ✅ | Khởi động và cấu hình | Cửa sổ chính Python Qt, Thiết lập chung, Trung tâm tài nguyên và dữ liệu đã có |
 | HT02 | ✅ | Dung lượng build | Dọn bản build cũ, giữ bản sao gần nhất. Ngày 29/12 giảm từ 41,21 xuống 13,53 GiB |
-| HT03 | 🟨 | Hoàn tất chuyển sang Qt | Thay các tiện ích hệ thống còn dùng WinForms, sau đó gỡ phụ thuộc SDStudio.Services.exe |
-| HT04 | ⬜ | Công cụ sáng tạo | Trình chỉnh ảnh tích hợp, Soạn lời thoại và biên tập SRT đa ngôn ngữ |
-| HT05 | 🟨 | Hỗ trợ và vận hành | Rà chủ đề, dọn theo nhóm, kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
+| HT03 | 🟨 | Hoàn tất chuyển sang Qt | Giao diện và Dọn rác đã dùng Python Qt. Còn tiện ích khác và SDStudio.Services.exe |
+| HT04 | 🟨 | Công cụ sáng tạo | [Sửa ảnh đã tích hợp bằng Python Qt](#anh-au03-224). Còn Soạn lời thoại và biên tập SRT đa ngôn ngữ. |
+| HT05 | 🟨 | Hỗ trợ và vận hành | [Chủ đề và dọn theo nhóm đã làm](#ht-au224). Còn kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
 | HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
 
 ### Cải thiện sau TV04 · Chờ đến lượt
@@ -589,7 +641,7 @@ Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã
   WinForms C#), network diagnostics, cpu governor, dialog guard, cảnh báo dung lượng đĩa; chưa migrate
   registry/đường dẫn cũ Rinachi; TLS chưa thống nhất secure_http/CA/Windows trust store.
 
-  Ngoài các mảng trên, còn nguyên khối chưa có: trình chỉnh ảnh (đang mở Paint), Soạn lời thoại, SRT đa ngôn
+  Ngoài các mảng trên, còn nguyên khối chưa có: Soạn lời thoại, SRT đa ngôn
    ngữ, auth/credit/pricing, bootstrap/update/protocol ký, và việc gỡ dần WinForms/SDStudio.Services.exe.
 
 

@@ -11,7 +11,7 @@ def helper(page,request):
     dlg.setMinimumWidth(460)
     layout=QVBoxLayout(dlg)
     layout.setContentsMargins(22,20,22,20)
-    title={"scan":"Đang lấy danh sách tập…","connect":"Hoàn tất đăng nhập YouTube trong trình duyệt…",
+    title={"social":"Đang cập nhật kết nối đăng video…","scan":"Đang lấy danh sách tập…","connect":"Hoàn tất đăng nhập YouTube trong trình duyệt…",
            "remove":"Đang gỡ kết nối…"}[request["action"]]
     layout.addWidget(QLabel(title))
     layout.addWidget(QProgressBar(minimum=0,maximum=0))
@@ -42,36 +42,6 @@ def helper(page,request):
         QMessageBox.warning(page,title,data["error"])
         return {}
     return data
-
-def connect_channel(page):
-    dlg=QDialog(page,windowTitle="Kết nối YouTube")
-    dlg.setMinimumWidth(520)
-    l=QVBoxLayout(dlg)
-    l.setContentsMargins(22,20,22,20)
-    l.setSpacing(10)
-    title=QLabel("Kết nối kênh YouTube")
-    title.setStyleSheet("font-size:20px;font-weight:bold")
-    l.addWidget(title)
-    hint=QLabel("Dùng thông tin OAuth của ứng dụng Desktop. Trình duyệt sẽ mở để bạn xác nhận kênh. Windows lưu quyền truy cập trên máy này.")
-    hint.setWordWrap(True)
-    l.addWidget(hint)
-    client=QLineEdit(placeholderText="Client ID")
-    secret=QLineEdit(placeholderText="Client Secret",echoMode=QLineEdit.Password)
-    l.addWidget(client)
-    l.addWidget(secret)
-    actions=QDialogButtonBox(QDialogButtonBox.Cancel|QDialogButtonBox.Ok)
-    actions.button(QDialogButtonBox.Ok).setText("Đăng nhập Google")
-    actions.button(QDialogButtonBox.Cancel).setText("Hủy")
-    actions.accepted.connect(dlg.accept)
-    actions.rejected.connect(dlg.reject)
-    l.addWidget(actions)
-    if not dlg.exec():
-        dlg.deleteLater()
-        return {}
-    req=dict(action="connect",client=client.text(),secret=secret.text())
-    secret.clear()
-    dlg.deleteLater()
-    return helper(page,req)
 
 def choose_episodes(page,url,source,field):
     if not url or "\n" in url:

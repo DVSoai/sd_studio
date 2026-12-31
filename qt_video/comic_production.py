@@ -953,6 +953,7 @@ class SpeechDialog(QDialog):
         QDialog QScrollBar:vertical{width:5px;background:#141c28}
         QDialog QScrollBar::handle:vertical{background:#35465f;min-height:20px}
         QDialog QScrollBar::add-line:vertical,QDialog QScrollBar::sub-line:vertical{height:0}
+        QDialog QScrollBar::add-page:vertical,QDialog QScrollBar::sub-page:vertical{background:transparent;border:none}
         QDialog QSpinBox QLineEdit{color:#edf3ff;background:#0b1019;padding:0;border:none}
         QDialog QCheckBox::indicator,QDialog QListWidget::indicator{width:14px;height:14px}
         QLabel,QCheckBox{color:#edf3ff;background:transparent}

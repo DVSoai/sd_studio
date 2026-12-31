@@ -300,7 +300,13 @@ def download(url,path,o,duration=0):
 def execute(n,item,d,job):
     k=n["kind"]
     o=dict(n["options"])
+    if not o.get("custom",True) and k in ("dub","review-ai","translate"):
+        o={key:o[key] for key in ("original_volume","output_folder","Source","monitor") if key in o}
     value=n["value"]
+    if o.get("output_folder") and k in ("render","convert","download-urls","download-episodes","stt","tts","dub","review-ai","translate","translate-local","translate-srt"):
+        # Keep sidecars and temporary files isolated across episodes and retries.
+        d=Path(o["output_folder"])/d.parent.name/d.name
+        d.mkdir(parents=True,exist_ok=False)
     if k in ("stt","dub","tts","review-ai"):
         o["monitor"]=True
     if k=="episodes" and "_episode" in item:
@@ -348,17 +354,20 @@ def execute(n,item,d,job):
         change(state(),path=path,kind="download",source=site(url))
         item["v"]=str(path)
     elif k=="convert":
+        quality={"Chất lượng cao":18,"Cân bằng":23,"Dung lượng thấp":28}
+        crf=int(o.get("crf",quality.get(o.get("quality"),23)))
+        if not 0<=crf<=51:raise ValueError("CRF phải từ 0 đến 51.")
         path=d/(Path(item["v"]).stem+".mp4")
         args=["-i",item["v"]]
-        if item.get("a"):args+=["-i",item["a"],"-map","0:v:0","-map","1:a:0"]
-        if item.get("s"):
+        if o.get("use_external_audio",True) and item.get("a"):args+=["-i",item["a"],"-map","0:v:0","-map","1:a:0"]
+        if o.get("burn_subtitles",True) and item.get("s"):
             import tempfile
             with tempfile.TemporaryDirectory(dir=ROOT/"bin") as scratch:
                 sub=Path(scratch)/"captions.srt"
                 shutil.copyfile(item["s"],sub)
                 escaped=sub.as_posix().replace(":","\\:")
-                ff(*args,"-vf",f"subtitles='{escaped}'","-c:v","libx264","-crf",str(o.get("crf",20)),"-c:a","aac",path)
-        else:ff(*args,"-c:v","libx264","-preset","veryfast","-crf",str(o.get("crf",20)),"-c:a","aac",path)
+                ff(*args,"-vf",f"subtitles='{escaped}'","-c:v","libx264","-crf",str(crf),"-c:a","aac",path)
+        else:ff(*args,"-c:v","libx264","-preset","veryfast","-crf",str(crf),"-c:a","aac",path)
         item["v"]=str(path)
     elif k=="stt":
         event(phase="recognize",percent=0,message="Đang chuẩn bị nhận diện lời thoại")
@@ -368,12 +377,12 @@ def execute(n,item,d,job):
         translate(item,o,d,k=="translate-local")
     elif k=="tts":speech(item,o,d)
     elif k in ("edit","open-edit"):
-        if k=="edit":project(item,d,o.get("original_volume",30),o or None)
+        if k=="edit":project(item,d,0 if o.get("mute_original") else o.get("original_volume",30),o or None)
         elif not item.get("p"):project(item,d)
     elif k in ("dub","review-ai"):
         if not item.get("s"):
             event(phase="recognize",percent=0,message="Nhận diện lời thoại")
-            item["s"]=caption(item["v"],d,{**o,"reuse":True})
+            item["s"]=caption(item["v"],d,{"reuse":True,**o})
             event(phase="recognize",percent=100,message="Đã nhận diện lời thoại")
         if k=="review-ai":
             event(phase="translate",percent=0,message="Viết lời dẫn")
@@ -400,7 +409,9 @@ def execute(n,item,d,job):
             event(phase="timeline",percent=0,message="Đang tạo dự án")
             project(item,d,o.get("original_volume",30))
     elif k=="render":
-        path=d/"render.mp4"
+        fmt=o.get("format","mp4")
+        if fmt not in ("mp4","mov","mkv","webm"):raise ValueError("Định dạng xuất không hợp lệ.")
+        path=d/("render."+fmt)
         from auto_library import change,state
         command(sys.executable,ROOT/"editor/workflow_project.py","--render",item["p"],path)
         change(state(),path=path,kind="render")
@@ -409,15 +420,17 @@ def execute(n,item,d,job):
         from subtitle_tracks import parse_srt
         dest=Path(value) if value else d
         dest.mkdir(parents=True,exist_ok=True)
-        if item.get("s"):item["t"]="\n".join(line for _,_,line in parse_srt(Path(item["s"])))
+        ports=n["inputs"]
+        all_ports=not ports or "f" in ports
+        if (all_ports or "s" in ports) and item.get("s"):item["t"]="\n".join(line for _,_,line in parse_srt(Path(item["s"])))
         for port in "vsap":
-            if item.get(port):
+            if item.get(port) and (all_ports or port in ports):
                 src=Path(item[port])
                 path=dest/src.name
                 if path.exists():path=dest/(uid()[:8]+"-"+src.name)
                 shutil.copy2(src,path)
                 item[port]=str(path)
-        if item.get("t"):
+        if item.get("t") and (all_ports or "s" in ports or "t" in ports):
             path=dest/("text-"+uid()[:8]+".txt")
             path.write_text(item["t"],encoding="utf8")
             item["txt"]=str(path)
@@ -432,13 +445,26 @@ def execute(n,item,d,job):
     elif k in PUBLISH:
         if o.get("Live"):
             if job.get("approved")!=n["id"]:raise ValueError("Cần xác nhận trước khi đăng.")
+            if o.get("connection_pending"):raise ValueError("Mã truy cập mới chưa được lưu.")
             from auto_publish import upload
             token=job.get("token","")
             if k=="youtube" and o.get("channel"):
                 from auto_accounts import access
                 token=access(o["channel"])
-            upload(k,o,Path(item["v"]),token)
-        else:event(message="Chạy thử · Không đăng video")
+            elif k in ("facebook","tiktok") and o.get("credential"):
+                from auto_accounts import social_secret
+                token=social_secret(k,o["credential"])
+            result=upload(k,o,Path(item["v"]),token,folder=job["output"],digest=job["_upload_key"],
+                          resume=job["_resume_upload"],notify=lambda msg,p:event(message=msg,phase="publish",percent=p))
+            item["publication"]=result
+            event(message=result)
+        else:
+            from auto_publish import validate
+            if k!="facebook" or o.get("Target"):validate(k,o,Path(item["v"]))
+            elif o.get("thumbnail_path"):
+                from auto_publish import thumbnail
+                thumbnail(k,o["thumbnail_path"])
+            event(message="Chạy thử · Không đăng video")
     return item
 
 def expand(n,rows):
@@ -482,7 +508,11 @@ def expand(n,rows):
         batch=select(episodes,opts.get("range",""))
         return [dict(row,_src=e["url"],_duration=e["duration"]) if row is not None else None for row in rows for e in batch]
     if k=="folder":
-        paths=[str(p) for f in paths for p in sorted(Path(f).iterdir()) if p.suffix.lower() in (".mov",".mp4",".webm",".avi",".mkv",".m4v") and p.is_file()]
+        import re
+        def natural(p):
+            return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)",p.name.casefold())]
+        paths=[str(p) for f in paths for p in sorted(Path(f).iterdir(),key=natural)
+               if p.suffix.lower() in (".mov",".mp4",".webm",".avi",".mkv",".m4v",".ts",".flv",".m2ts",".mpeg",".mpg",".3gp") and p.is_file()]
     if not paths:raise ValueError("Không có tệp phù hợp.")
     paths=list(dict.fromkeys(paths))
     if len(paths)>10000:raise ValueError("Chọn tối đa 10.000 tệp.")
@@ -492,6 +522,9 @@ def join(n,results):
     parents=list(dict.fromkeys(n["inputs"].values()))
     if not parents:return [{}]
     sets=[results[p] for p in parents]
+    if n["kind"]=="done":
+        # A terminal is a sink, not an inner join. Conditional branches are mutually exclusive.
+        return [row for batch in sets for row in batch if row is not None]
     if any(not r for r in sets):return []
     # Pair independent video and subtitle lists by title, never by file dialog order.
     if len(parents)>1 and "s" in n["inputs"] and "v" in n["inputs"] and n["inputs"]["s"]!=n["inputs"]["v"]:
@@ -543,7 +576,13 @@ def fingerprint(n,row):
     if n["kind"] in ("stt","condition","review-ai","dub") and row.get("v"):
         sibling=Path(row["v"]).with_suffix(".srt")
         if sibling.is_file():stamps["sibling"]=sibling.stat().st_mtime_ns
+    if n["kind"] in ("facebook","youtube") and n["options"].get("thumbnail_path"):
+        cover=Path(n["options"]["thumbnail_path"])
+        if cover.is_file():
+            stat=cover.stat()
+            stamps["cover"]=(stat.st_size,stat.st_mtime_ns)
     step={key:value for key,value in n.items() if key not in ("x","y")}
+    if n["kind"]=="schedule":step["options"]={}
     return hashlib.sha256(json.dumps([step,row,stamps],sort_keys=True).encode()).hexdigest()
 
 def output_stamps(result):
@@ -559,6 +598,7 @@ def workflow_hash(graph):
     for n in graph["nodes"]:
         if n["kind"]=="note":continue
         step={k:n.get(k) for k in ("id","kind","inputs","value","options")}
+        if n.get("branches"):step["branches"]=n["branches"]
         if n["kind"]=="schedule":
             step["options"]={k:v for k,v in (step["options"] or {}).items()
                              if k not in ("last_run_at","last_run_date","completed_runs","last_run")}
@@ -622,11 +662,17 @@ def _run_steps(job,step,prior):
                 valid=hit is not None and stamps==saved.get("stamps:"+digest) and all(size>0 for size,_ in stamps.values())
             except OSError:valid=False
             if k in PUBLISH and n["options"].get("Live"):
+                job["_upload_key"]=digest
+                job["_resume_upload"]=False
                 # A successful upload from an older release may have no output stamps.
                 if hit is not None:
                     valid=True
                 elif prior.get(key) in ("running","done","cached","failed"):
-                    raise ValueError("Chưa xác định kết quả lần đăng trước. Kiểm tra trên kênh trước khi tạo lượt đăng mới.")
+                    from auto_publish import session_url
+                    if k=="youtube" and prior.get(key) in ("running","failed") and session_url(folder,digest):
+                        job["_resume_upload"]=True
+                    else:
+                        raise ValueError("Chưa xác định kết quả lần đăng trước. Kiểm tra trên kênh trước khi tạo lượt đăng mới.")
             if valid and k in ("library-save","library-last"):
                 from auto_library import verified
                 try:verified(hit["v"])
@@ -634,7 +680,7 @@ def _run_steps(job,step,prior):
             if valid and (job["skip"] or k in PUBLISH):
                 step(key,"cached")
                 dest.append(hit)
-                event(**info,status="Đã xử lý",outputs=[hit[p] for p in ("v","s","a","p","txt") if hit.get(p) and hit[p]!=row.get(p) and k not in FILES])
+                event(**info,status="Đã xử lý",message=hit.get("publication","") if k in PUBLISH else "",outputs=[hit[p] for p in ("v","s","a","p","txt") if hit.get(p) and hit[p]!=row.get(p) and k not in FILES])
                 continue
             for attempt in range(1 if k in PUBLISH else 1+job["retry"]):
                 step(key,"running")
@@ -655,7 +701,7 @@ def _run_steps(job,step,prior):
                     try:
                         if not any(d.iterdir()):d.rmdir()
                     except OSError:pass
-                    event(**info,status="Hoàn tất",outputs=outputs)
+                    event(**info,status="Hoàn tất",outputs=outputs,message=result.get("publication","Chạy thử · Không đăng video") if k in PUBLISH else "")
                     break
                 except Exception as exc:
                     if attempt<job["retry"] and k not in PUBLISH:continue

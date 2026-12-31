@@ -12,7 +12,7 @@ class Block(QGraphicsItem):
         super().__init__()
         self.view,self.n=view,n
         self.k=n["kind"]
-        self.h=105+28*max(1,*map(len,IO[self.k]))
+        self.h=max(132,96+28*max(map(len,IO[self.k])))
         self.setPos(n["x"],n["y"])
         self.setFlags(QGraphicsItem.ItemIsMovable|QGraphicsItem.ItemIsSelectable|QGraphicsItem.ItemSendsGeometryChanges)
         self.setCursor(Qt.OpenHandCursor)
@@ -31,13 +31,23 @@ class Block(QGraphicsItem):
         p.setBrush(QColor("#253938" if self.k in ("start","schedule") else "#233047"))
         p.drawRoundedRect(QRectF(2,2,296,41),9,9)
         p.setPen(QColor("#f2f5ff"))
-        p.setFont(QFont("Segoe UI",14))
-        self.view.icon(self.k).paint(p,14,10,22,22)
-        p.drawText(44,29,p.fontMetrics().elidedText(NAMES[self.k],Qt.ElideRight,246))
-        p.setFont(QFont("Segoe UI",10))
-        p.setPen(QColor("#bdcbe0"))
-        text=self.n["value"] or dict(start="Chạy khi bấm nút",done="Kết thúc quy trình",dub="Dịch · tạo giọng · căn thời gian",stt="Nhận dạng lời thoại",video="Chọn một hoặc nhiều video").get(self.k,"")
-        p.drawText(14,60,p.fontMetrics().elidedText(text.replace("\n"," · "),Qt.ElideMiddle,272))
+        def font(points):
+            f=QFont("Segoe UI",points)
+            f.setHintingPreference(QFont.PreferNoHinting)
+            p.setFont(f)
+        def line(rect,text,alignment=Qt.AlignLeft):
+            p.drawText(rect,alignment|Qt.AlignVCenter,p.fontMetrics().elidedText(text,Qt.ElideRight,int(rect.width())))
+        font(16)
+        self.view.icon(self.k).paint(p,13,10,23,23)
+        line(QRectF(44,8,244,28),NAMES[self.k])
+        font(11)
+        p.setPen(QColor("#b3bdcd"))
+        subtitles={"start":"Chạy khi bấm nút","done":"Kết thúc quy trình","dub":"Dịch · tạo giọng · căn thời gian",
+                   "stt":"Nhận dạng lời thoại","video":"Chọn một hoặc nhiều video","youtube":"YouTube Data API · OAuth",
+                   "tiktok":"TikTok Direct Post","facebook":"Facebook Reels","render":"Xuất timeline SD Studio thành video",
+                   "library-save":"Lưu video hoàn chỉnh · ghi nhận Kho","library-last":"Chỉ video của mục hiện tại · không chọn lại"}
+        line(QRectF(16,46,268,19),subtitles.get(self.k,""))
+        font(12)
         for side,ports in enumerate(IO[self.k]):
             for key in ports:
                 pos=self.port(side,key)
@@ -46,9 +56,14 @@ class Block(QGraphicsItem):
                 p.drawEllipse(pos,6,6)
                 p.setPen(QColor("#d0daec"))
                 name="Tất cả" if side and key=="f" else PORTS[key]
-                p.drawText(286-p.fontMetrics().horizontalAdvance(name) if side else 15,int(pos.y())+5,name)
-        p.setPen(QColor("#5ad6b9"))
-        p.drawText(14,self.h-10,self.view.status.get(self.n["id"],""))
+                if self.k=="done" and key=="s":name="SRT đầu vào"
+                if self.k=="render" and side and key=="v":name="Video đầu ra"
+                line(QRectF(152 if side else 16,pos.y()-11,132,22),name,Qt.AlignRight if side else Qt.AlignLeft)
+        font(9)
+        value=str(self.n["value"]).replace("\n"," · ")
+        detail=self.view.status.get(self.n["id"]) or value or ("Chưa chọn nguồn" if self.k in ("video","audio","folder","srt") else "")
+        p.setPen(QColor("#e4868b" if detail=="Lỗi" else "#80bea9"))
+        line(QRectF(16,self.h-23,268,17),detail)
 
     def itemChange(self,change,value):
         if change==QGraphicsItem.ItemPositionHasChanged and self.scene():self.view.lines()
@@ -56,7 +71,7 @@ class Block(QGraphicsItem):
 
 def curve(a,b):
     path=QPainterPath(a)
-    delta=max(60,abs(a.x()-b.x())*.4)
+    delta=min(140 if b.x()<a.x() else 240,max(44,abs(a.x()-b.x())*.48))
     path.cubicTo(a+QPointF(delta,0),b-QPointF(delta,0),b)
     return path
 
@@ -114,10 +129,17 @@ class Canvas(QGraphicsView):
             wire.setPath(curve(a.pos()+a.port(1,key),b.pos()+b.port(0,port)))
 
     def fit(self):
-        rect=self.scene().itemsBoundingRect().adjusted(-150,-100,150,100)
-        self.fitInView(rect,Qt.KeepAspectRatio)
-        self.centerOn(rect.center())
-        self.zoom(1)
+        self.resetTransform()
+        bounds=self.scene().itemsBoundingRect()
+        if bounds.isEmpty():return
+        view=self.viewport()
+        factor=min(1.,max(1,view.width()-36)/bounds.width(),max(1,view.height()-36)/bounds.height())
+        anchor=self.transformationAnchor()
+        self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
+        self.scale(factor,factor)
+        self.centerOn(bounds.center())
+        self.setTransformationAnchor(anchor)
+        self.zoomed.emit(f"{factor:.0%}")
 
     def zoom(self,f):
         scale=self.transform().m11()

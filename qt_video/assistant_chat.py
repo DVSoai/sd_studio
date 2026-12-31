@@ -40,6 +40,7 @@ STYLE="""
 #chatRoot QScrollBar:vertical {width:5px;background:transparent}
 #chatRoot QScrollBar::handle:vertical {background:#394c68;border-radius:2px;min-height:22px}
 #chatRoot QScrollBar::sub-line:vertical,#chatRoot QScrollBar::add-line:vertical {height:0}
+#chatRoot QScrollBar::sub-page:vertical,#chatRoot QScrollBar::add-page:vertical {background:transparent;border:none}
 #chatRoot QProgressBar {background:#263149;border-radius:3px}
 #chatRoot QProgressBar::chunk {background:#659bf7}
 """

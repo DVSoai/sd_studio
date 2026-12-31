@@ -2171,27 +2171,8 @@ class Editor(QWidget, TimelineActions):
         except RUN_ERRORS as error:
             self.status.setText(str(error))
             return
-        prefs = QSettings("SD Studio", "Snapshots")
-        folder = Path(prefs.value("last_dir", str(self.path.parent)))
-        if not folder.is_dir():
-            folder = self.path.parent
-        filename = folder / f"{self.path.stem}-{position}ms.png"
-        dest, fmt = QFileDialog.getSaveFileName(self, "Lưu ảnh chụp khung hình", str(filename),
-                                               "Ảnh PNG (*.png);;Ảnh JPEG (*.jpg *.jpeg)")
-        if not dest:
-            return
-        path = Path(dest)
-        if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
-            path = path.with_suffix(".jpg" if "JPEG" in fmt else ".png")
-            if path.exists():
-                self.status.setText("Ảnh đã tồn tại. Hãy chọn tên khác.")
-                return
-        if image.save(str(path)):
-            prefs.setValue("last_dir", str(path.parent))
-            QApplication.clipboard().setImage(image)
-            self.status.setText(f"Đã lưu ảnh {path}")
-        else:
-            self.status.setText(f"Không lưu được ảnh {path}")
+        from picture_editor import snapshot
+        snapshot(self,image,f"{self.path.stem}-{position}ms",lambda path:self.add_media(path,position=position))
 
     def zoom_changed(self, value):
         from PySide6.QtGui import QCursor

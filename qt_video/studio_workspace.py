@@ -451,28 +451,10 @@ class Workspace(QWidget):
         row.addWidget(label("SD Studio","brand"))
         row.addStretch()
         def edit_picture():
-            from video_library import pick_media
-            menu=QMenu(self)
-            library=menu.addAction("Chọn ảnh từ Kho")
-            disk=menu.addAction("Mở ảnh từ tệp…")
-            blank=menu.addAction("Ảnh mới")
-            choice=menu.exec(paint.mapToGlobal(paint.rect().bottomLeft()))
-            if not choice:return
-            if choice==library:
-                files=pick_media(self,self.release,2)
-            elif choice==disk:
-                name,_=QFileDialog.getOpenFileName(self,"Chọn ảnh","","Ảnh (*.png *.jpg *.jpeg *.bmp *.webp *.gif)")
-                files=[name] if name else []
-            else:files=[]
-            if not files and choice!=blank:return
-            if len(files)>1:
-                QMessageBox.information(self,"Sửa ảnh","Chọn một ảnh để chỉnh sửa.")
-                return
-            if not QProcess.startDetached("mspaint.exe",files):
-                QMessageBox.warning(self,"Sửa ảnh","Không mở được Paint.")
+            from picture_editor import edit_image
+            edit_image(self)
         paint = self.button("Sửa ảnh","image",97,29,edit_picture)
         paint.setToolTip("Sửa ảnh từ Kho hoặc ổ đĩa")
-        paint.setEnabled(bool(shutil.which("mspaint.exe")))
         row.addWidget(paint)
         self.ai = self.button("AI MCP","window/ai-mcp",94,29,lambda:send("AI MCP"))
         row.addWidget(self.ai)

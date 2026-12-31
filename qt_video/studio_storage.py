@@ -286,13 +286,19 @@ QDialog#system QProgressBar::chunk {border-radius:6px;background:qlineargradient
             required=max(required,caption.minimumWidth()+value.minimumWidth()+32)
             tile.setMinimumWidth(0)
         cols=4 if self.width()-44 >= required*4+30 else 2
-        if cols==self.columns:return
-        self.columns=cols
-        for tile,_,_ in self.tiles:self.stats.removeWidget(tile)
-        for i in range(4):
-            self.stats.setColumnStretch(i,int(i<cols))
-        for i,(tile,_,_) in enumerate(self.tiles):
-            self.stats.addWidget(tile,i//cols,i%cols)
+        if cols!=self.columns:
+            self.columns=cols
+            for tile,_,_ in self.tiles:self.stats.removeWidget(tile)
+            for i in range(4):
+                self.stats.setColumnStretch(i,int(i<cols))
+            for i,(tile,_,_) in enumerate(self.tiles):
+                self.stats.addWidget(tile,i//cols,i%cols)
+        # A scan changes the values without resizing the window. Reflow the
+        # child rows before Qt paints the new text in the previous rectangles.
+        if self.isVisible():
+            self.layout().activate()
+            for tile,_,_ in self.tiles:
+                tile.layout().activate()
 
     def scan(self):
         if self.task:

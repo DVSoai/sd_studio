@@ -36,28 +36,28 @@ RECIPES=[]
 for k,title in zip(PUBLISH[:3],["YouTube","TikTok","Facebook"]):
     RECIPES.append((6,"A–Z · Kho / đĩa → lồng tiếng → Kho → "+title,"video dub render library-save library-last "+k))
 for group,k,title in [(0,"dub","lồng tiếng"),(1,"review-ai","review AI")]:
-    RECIPES.extend([(group,"Kho video → "+title+" → MP4","library "+k+" render"),
-                    (group,"Thư mục → "+title+" → MP4","folder "+k+" render"),
-                    (group,"Video + SRT → dự án "+title,"video srt "+k),
-                    (group,"Bộ phim → tải tập → "+title,"download-episodes "+k+" render")])
+    RECIPES.extend([(group,"Kho video → "+title+" → MP4","library "+k+" render save"),
+                    (group,"Thư mục → "+title+" → MP4","folder "+k+" render save"),
+                    (group,"Video + SRT → "+("bản nháp review" if group else "dự án lồng tiếng"),"video srt "+k+" save"),
+                    (group,"Bộ phim → tải tập → "+title,"episodes download-episodes "+k+" render save")])
 RECIPES.extend([
- (2,"Video → STT → SRT/TXT","video stt save"),
- (2,"Kho video → phụ đề dịch AI","library stt translate-srt save"),
- (2,"Thư mục → phụ đề dịch → gắn vào video","folder stt translate-srt edit render"),
+ (2,"Video → STT → SRT/TXT","folder stt save"),
+ (2,"Kho video → phụ đề dịch AI","library stt translate save"),
+ (2,"Thư mục → phụ đề dịch → gắn vào video","folder stt translate convert save"),
  (2,"Thư mục → dịch phụ đề cục bộ","folder stt translate-local save"),
- (2,"SRT có sẵn → dịch AI → lưu","srt translate-srt save"),
- (2,"Đã có SRT thì dùng lại, thiếu thì STT","video stt save"),
- (3,"Văn bản → giọng cấu hình chung","text tts"),
- (3,"Nhiều TXT → nhiều tệp giọng","srt tts"),
- (3,"SRT → tệp giọng đọc","srt tts"),
- (3,"Văn bản → dịch AI → tạo giọng","text translate tts"),
+ (2,"SRT có sẵn → dịch AI → lưu","srt translate save"),
+ (2,"Đã có SRT thì dùng lại, thiếu thì STT","folder condition save stt"),
+ (3,"Văn bản → giọng cấu hình chung","text tts save"),
+ (3,"Nhiều TXT → nhiều tệp giọng","srt tts save"),
+ (3,"SRT → tệp giọng đọc","srt tts save"),
+ (3,"Văn bản → dịch AI → tạo giọng","text translate tts save"),
  (3,"Văn bản → giọng → đưa vào Edit","text tts open-edit"),
- (4,"Video + SRT → tạo dự án Edit","video srt edit"),
- (4,"Nhiều dự án → xuất MP4","project render"),
- (4,"Dự án đang mở → xuất bản chụp","current-project render"),
- (4,"Thư mục → chuyển mã MP4","folder convert"),
+ (4,"Video + SRT → tạo dự án Edit","video srt edit save"),
+ (4,"Nhiều dự án → xuất MP4","project render save"),
+ (4,"Dự án đang mở → xuất bản chụp","current-project render save"),
+ (4,"Thư mục → chuyển mã MP4","folder convert save"),
  (5,"Danh sách URL → tải → lưu","download-urls save"),
- (5,"Bộ phim → tải khoảng tập","download-episodes save")])
+ (5,"Bộ phim → tải khoảng tập","episodes download-episodes save")])
 for k,name in zip(PUBLISH,["YouTube riêng tư","TikTok chỉ mình tôi","Facebook Reels","API lưu trữ của bạn"]):
     for source,title in [("video","Từ đĩa"),("library","Từ kho")]:
         RECIPES.append((6,title+" → "+name,source+" "+k))
@@ -66,20 +66,85 @@ def uid():
     return uuid4().hex
 
 def node(kind,index):
-    return dict(id=uid(),kind=kind,x=30+420*(index%4),y=30+300*(index//4),inputs={},value="",options={})
+    return dict(id=uid(),kind=kind,x=80+420*(index%4),y=80+300*(index//4),inputs={},value="",options=schedule_options() if kind=="schedule" else {})
 
 def graph(title="Quy trình mới",recipe=""):
     nodes=[]
-    for k in ("start "+recipe+(" done" if recipe else "")).split():
-        n=node(k,len(nodes))
-        if nodes:
-            parent=nodes[-1]
-            common=[p for p in IO[k][0] if p in IO[parent["kind"]][1]]
-            port=common[0] if common else "f"
-            n["inputs"][port]=parent["id"]
-        if k=="stt" and title.startswith("Đã có"):n["options"]["reuse"]=True
+    def add(kind,**parents):
+        n=node(kind,len(nodes))
+        n["inputs"]={port:parent["id"] for port,parent in parents.items()}
         nodes.append(n)
+        return n
+
+    begin=add("start")
+    if recipe=="folder condition save stt":
+        source=add("folder",f=begin)
+        test=add("condition",v=source)
+        test["value"]="has_subtitles"
+        existing=add("save",s=test)
+        existing["branches"]={"s":"y"}
+        missing=add("stt",v=test)
+        missing["branches"]={"v":"n"}
+        add("done",s=existing,f=missing)
+    elif recipe:
+        parent=begin
+        video=None
+        for k in (recipe+" done").split():
+            if k in FILES:
+                parent=add(k,f=begin)
+                if k in ("video","folder","library"):video=parent
+            elif k in ("edit","dub","review-ai","convert") and video and parent["kind"] in ("srt","translate","translate-srt"):
+                parent=add(k,v=video,s=parent)
+                if k=="convert":parent["options"].update(burn_subtitles=True,use_external_audio=False)
+            else:
+                common=[p for p in IO[k][0] if p in IO[parent["kind"]][1]]
+                port=common[0] if common else "f"
+                if k=="save":
+                    if parent["kind"] in ("dub","review-ai","edit"):port="p"
+                    if parent["kind"]=="translate":port="s"
+                if k=="tts" and parent["kind"]=="srt":port="s"
+                if k=="done" and parent["kind"] in PUBLISH and parent["kind"]!="publish-api":port="v"
+                parent=add(k,**{port:parent})
     return dict(id=uid(),title=title,nodes=nodes,folder="")
+
+
+def executable_graph(g,trigger_ids=None,stop_at=None):
+    """Restrict a run to the selected triggers and optional target's ancestors."""
+    from copy import deepcopy
+    result=deepcopy(g)
+    nodes=ordered(result,False)
+    keep=set()
+    # Older templates chained subtitle files behind videos, creating a Cartesian product.
+    for s in nodes:
+        if s["kind"]!="srt" or list(s["inputs"])!=["f"]:continue
+        v=next((v for v in nodes if v["id"]==s["inputs"]["f"] and v["kind"] in ("video","folder","library")),None)
+        if not v:continue
+        uses=[t for t in nodes if s["id"] in t["inputs"].values()]
+        if uses and all(t["kind"] in ("edit","dub","review-ai","convert") and len(t["inputs"])==1 for t in uses):
+            s["inputs"]=dict(v["inputs"])
+            for t in uses:t["inputs"]={"v":v["id"],"s":s["id"]}
+    for n in nodes:
+        if n["kind"] in ("start","schedule"):
+            if trigger_ids is None or n["id"] in trigger_ids:keep.add(n["id"])
+        elif keep.intersection(n["inputs"].values()):keep.add(n["id"])
+    if stop_at:
+        if stop_at not in keep:raise ValueError("Khối được chọn chưa nối vào quy trình đang chạy.")
+        required={stop_at}
+        for n in reversed(nodes):
+            if n["id"] in required:required.update(n["inputs"].values())
+        keep.intersection_update(required)
+    result["nodes"]=[n for n in nodes if n["id"] in keep]
+    for n in result["nodes"]:
+        n["inputs"]={p:j for p,j in n["inputs"].items() if j in keep}
+    if not any(n["kind"] not in (*FILES,"text","start","schedule","condition","done") for n in result["nodes"]):
+        raise ValueError("Nối nguồn dữ liệu với tác vụ cần chạy.")
+    return result
+
+
+def schedule_options():
+    return dict(enabled=True,Mode="daily",MinuteOfDay=540,Days=127,Minutes=1,unit="days",
+                start_at=datetime.now().isoformat(timespec="seconds"),runs=[])
+
 
 def legacy(items,title):
     g=graph(title)
@@ -102,7 +167,7 @@ def legacy(items,title):
 def ordered(g,validate=True):
     nodes={n["id"]:n for n in g["nodes"]}
     if len(nodes)!=len(g["nodes"]) or len(nodes)>200:raise ValueError("Mã khối trùng hoặc quá 200 khối.")
-    if sum(n["kind"] in ("start","schedule") for n in nodes.values())!=1:raise ValueError("Cần đúng một khối kích hoạt.")
+    if not any(n["kind"] in ("start","schedule") for n in nodes.values()):raise ValueError("Thêm Bắt đầu hoặc Lịch chạy.")
     seen=set()
     result=[]
     types={}
@@ -165,7 +230,9 @@ def next_time(o,now=None):
         if o.get("start_at") and not o.get("last_run_at"):
             return datetime.fromisoformat(o["start_at"])
         unit=o.get("unit","minutes")
-        return now+timedelta(**{unit:max(1,int(o.get("Minutes",60)))})
+        if unit not in ("seconds","minutes","hours","days"):raise ValueError("Đơn vị lặp không hợp lệ.")
+        start=datetime.fromisoformat(o["last_run_at"]) if o.get("last_run_at") else now
+        return start+timedelta(**{unit:max(1,int(o.get("Minutes",60)))})
     if mode=="dates":
         return min((datetime.fromisoformat(t) for t in o["runs"] if datetime.fromisoformat(t)>now),default=None)
     if mode=="once":return datetime.strptime(o["At"],"%Y-%m-%d %H:%M")
@@ -174,3 +241,40 @@ def next_time(o,now=None):
         if t>now and (mode=="daily" or o.get("Days",62)&(1<<((t.weekday()+1)%7))):return t
         t+=timedelta(days=1)
     raise ValueError("Chọn ngày chạy.")
+
+def plan_time(o,now):
+    """Return the first unconsumed trigger, including missed times on the same day."""
+    mode=o.get("Mode","daily")
+    if mode=="dates":
+        return min((datetime.fromisoformat(v) for v in o.get("runs",[])
+                    if v not in o.get("completed_runs",[])),default=None)
+    if mode in ("daily","weekly"):
+        minute=o.get("MinuteOfDay",540)
+        today=now.replace(hour=minute//60,minute=minute%60,second=0,microsecond=0)
+        matches=mode=="daily" or o.get("Days",127)&(1<<((now.weekday()+1)%7))
+        if matches and o.get("last_run_date")!=str(now.date()):return today
+    return next_time(o,now)
+
+
+def mark_schedule(o,now):
+    if o.get("Mode")=="interval":
+        o["last_run_at"]=now.isoformat(timespec="seconds")
+    elif o.get("Mode")=="dates":
+        done=set(o.get("completed_runs",[]))
+        done.update(v for v in o["runs"] if datetime.fromisoformat(v)<=now)
+        o["completed_runs"]=sorted(done)
+    else:
+        o["last_run_date"]=str(now.date())
+
+
+def schedule_key(g):
+    """Coordinates, title and last execution stamps are not a new scheduled job."""
+    rows=[]
+    for node in g["nodes"]:
+        if node["kind"]=="note":continue
+        row={k:v for k,v in node.items() if k not in ("x","y")}
+        if node["kind"]=="schedule":
+            row["options"]={k:v for k,v in node["options"].items()
+                            if k not in ("last_run_at","last_run_date","completed_runs","last_run")}
+        rows.append(row)
+    return json.dumps([g.get("folder",""),rows],sort_keys=True,ensure_ascii=False)

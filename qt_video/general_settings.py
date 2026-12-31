@@ -87,6 +87,7 @@ QDialog#prefs QListWidget::item:selected {background:#242d50;border-color:#5965b
 QDialog#prefs QScrollBar:vertical {background:#121926;width:8px}
 QDialog#prefs QScrollBar::handle:vertical {background:#3c4b67;border-radius:4px;min-height:30px}
 QDialog#prefs QScrollBar::add-line:vertical,QDialog#prefs QScrollBar::sub-line:vertical {height:0}
+QDialog#prefs QScrollBar::add-page:vertical,QDialog#prefs QScrollBar::sub-page:vertical {background:transparent;border:none}
 """
 STYLE+="""
 QDialog#prefs QDialog {background:#121721}
