@@ -60,11 +60,36 @@ def configure(page,layout,n,update):
         badge(layout,"Chọn ngày chạy")
         calendar=QCalendarWidget()
         calendar.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
-        calendar.setFixedHeight(205)
-        calendar.setStyleSheet("QToolButton{padding:1px;font-size:11px} QAbstractItemView{font-size:11px}")
+        calendar.setFixedHeight(185)
+        calendar.setHorizontalHeaderFormat(QCalendarWidget.NoHorizontalHeader)
+        from PySide6.QtCore import QLocale
+        from PySide6.QtGui import QTextCharFormat,QColor
+        calendar.setLocale(QLocale(QLocale.Vietnamese,QLocale.Vietnam))
+        calendar.setFirstDayOfWeek(Qt.Monday)
+        header=QTextCharFormat()
+        header.setBackground(QColor("#233047"))
+        header.setForeground(QColor("#cbdafa"))
+        calendar.setHeaderTextFormat(header)
+        weekend=QTextCharFormat()
+        weekend.setForeground(QColor("#f89caa"))
+        for day in (Qt.Saturday,Qt.Sunday):calendar.setWeekdayTextFormat(day,weekend)
+        calendar.setStyleSheet("""
+            QCalendarWidget QWidget{background:#151c2b;color:#d9e5ff}
+            QCalendarWidget QWidget#qt_calendar_navigationbar{background:#202c44}
+            QCalendarWidget QToolButton{padding:1px;font-size:11px;background:#202c44}
+            QCalendarWidget QToolButton:hover{background:#33436a}
+            QCalendarWidget QAbstractItemView{background:#101826;color:#e8eeff;
+                selection-background-color:#535dcc;selection-color:white;font-size:11px}
+            QCalendarWidget QAbstractItemView:disabled{color:#73839e}
+        """)
         calendar.setMinimumWidth(0)
         from PySide6.QtWidgets import QSizePolicy
         calendar.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        headers=row(layout,0)
+        for day in ("T2","T3","T4","T5","T6","T7","CN"):
+            label=badge(headers,day)
+            label.setAlignment(Qt.AlignCenter)
+            label.setStyleSheet("background:#233047;color:#cbdafa;font-size:11px;padding:1px")
         layout.addWidget(calendar)
         line=row(layout)
         time=QTimeEdit(QTime(9,0))

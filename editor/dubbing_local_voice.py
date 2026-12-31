@@ -88,7 +88,7 @@ def synthesize_local(words, options, directory, *, rate=100):
     else:
         reference = ""
         if engine in ("vieneu", "chatterbox"):
-            if getattr(options,"configured_pacing",False):
+            if getattr(options,"configured_pacing",False) or getattr(options,"reference_audio",""):
                 reference = options.reference_audio
             elif preference("voiceover-reference-enabled")=="1":
                 reference = preference("voiceover-reference")

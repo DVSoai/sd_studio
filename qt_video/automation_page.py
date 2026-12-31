@@ -19,16 +19,21 @@ if not getattr(sys,"frozen",False):
             break
 from auto_graph import GROUPS,IO,FILES,PUBLISH,NAMES,RECIPES,CATEGORIES,uid,node,graph,ordered,legacy,next_time
 from auto_graph import executable_graph,plan_time,mark_schedule,schedule_key
-from auto_canvas import Canvas
+from auto_canvas import Canvas,block_height
+from auto_glyphs import PaletteButton,glyph
 from auto_dialogs import choose_episodes, helper
 
 ICONS={"video":"film","library":"library","srt":"captions","stt":"captions","tts":"voice",
        "dub":"mic","start":"play","schedule":"calendar","done":"check","review-ai":"film",
-       "audio":"audio","text":"text","folder":"library","translate":"translate","translate-local":"translate"}
-ICONS.update({"episodes":"download-action","download-episodes":"download","download-urls":"download",
-              "current-project":"film","project":"film","library-save":"library","library-last":"library",
-              "open-edit":"video-edit","edit":"film","render":"export","save":"save","schedule":"calendar",
-              "convert":"video-edit","translate-srt":"translate","youtube":"account","facebook":"facebook","tiktok":"tiktok","publish-api":"export","done":"check"})
+       "audio":"voice","text":"text","folder":"open","translate":"translate","translate-local":"translate",
+       "episodes":"download-action","download-episodes":"download","download-urls":"download",
+       "current-project":"film","project":"film","library-save":"save","library-last":"library",
+       "open-edit":"video-edit","edit":"film","render":"export","save":"save","condition":"settings-auto","note":"text",
+       "convert":"refresh","translate-srt":"translate","youtube":"account","facebook":"facebook","tiktok":"tiktok","publish-api":"export"}
+PALETTE={"KÍCH HOẠT":GROUPS["KÍCH HOẠT"],"SD STUDIO · NGUỒN":GROUPS["SD STUDIO · NGUỒN"],
+         "SD STUDIO · XỬ LÝ":GROUPS["SD STUDIO · XỬ LÝ"],"KHO VIDEO":"library-save library-last",
+         "NGUỒN VÀO":"video folder srt audio project","TẢI XUỐNG":"download-urls download-episodes",
+         "XỬ LÝ":"convert save translate-srt render","XUẤT BẢN":GROUPS["XUẤT BẢN"],"ĐIỀU KHIỂN":GROUPS["ĐIỀU KHIỂN"]}
 NAV=["Quy trình","Hàng đợi","Lịch chạy","Lịch sử"]
 MUTED="color:#98abc6"
 THEME=STYLE+"""
@@ -199,6 +204,7 @@ class AutomationPage(QFrame):
         badge(r,"").setPixmap(host.icon("sidebar/outline/auto").pixmap(28,28))
         badge(r,"Auto",22)
         r.addSpacing(15)
+        r.addSpacing(4)
         for i,name in enumerate(NAV):
             b=self.btn(r,name,lambda i=i:self.show_tab(i))
             b.setCheckable(True)
@@ -206,8 +212,8 @@ class AutomationPage(QFrame):
             self.tabs.append(b)
         r.addStretch()
         self.run_label=badge(r,"")
-        self.pause=self.btn(r,"Tạm dừng",self.toggle_pause)
-        self.stop=self.btn(r,"Dừng",self.cancel)
+        self.pause=self.btn(r,"Tạm dừng",self.toggle_pause,"pause")
+        self.stop=self.btn(r,"Dừng",self.cancel,"stop")
         self.pause.hide()
         self.stop.hide()
         help_btn=self.btn(r,"?",self.help)
@@ -235,7 +241,7 @@ class AutomationPage(QFrame):
     def btn(self,l,text,fn,icon="",primary=False):
         b=button(l,text,fn,primary)
         b.setFixedHeight(35)
-        if icon:b.setIcon(self.host.icon(icon,"#acbfff"))
+        if icon:b.setIcon(glyph(self.host,icon))
         return b
 
     def pane(self):
@@ -247,6 +253,7 @@ class AutomationPage(QFrame):
         try:store(self.path,self.db)
         except OSError as e:
             self.enabled=False
+            if hasattr(self,"guard"):self.sync_mode()
             self.info("Không lưu được dữ liệu · "+str(e))
             return False
         return True
@@ -268,7 +275,7 @@ class AutomationPage(QFrame):
         self.eyebrow.setStyleSheet("color:#71dec9;font-weight:bold")
         self.active_title=badge(banner,"Auto đã sẵn sàng",16)
         mid=row(l)
-        self.live_canvas=Canvas(lambda k:self.host.icon(ICONS.get(k,"automation"),"#a2bff7"))
+        self.live_canvas=Canvas(lambda k:glyph(self.host,ICONS[k]))
         self.live_canvas.setInteractive(False)
         self.live_canvas.setMinimumHeight(94)
         mid.addWidget(self.live_canvas,1)
@@ -307,8 +314,8 @@ class AutomationPage(QFrame):
         QTimer.singleShot(0,self.live_canvas.fit)
 
     def show_tab(self,i):
-        for j,b in enumerate(self.tabs):b.setChecked(j==i or (j==0 and i==4))
-        if self.active and i in (0,4):
+        for j,b in enumerate(self.tabs):b.setChecked(j==i or (j==0 and i in (4,5)))
+        if (self.active or self.enabled) and i in (0,4):
             return self.show_tab(5)
         self.stack.setCurrentIndex(i)
         self.refresh()
@@ -320,7 +327,7 @@ class AutomationPage(QFrame):
         badge(r,"Quy trình của bạn",15)
         r.addStretch()
         self.btn(r,"Mở từ tệp",self.import_flow,"open")
-        self.btn(r,"Tạo từ mẫu",self.templates,"automation")
+        self.btn(r,"Tạo từ mẫu",self.templates,"grid")
         self.btn(r,"Tạo quy trình mới",lambda:self.edit(graph()),"add",True)
         r=row(l)
         self.counts=[]
@@ -347,7 +354,7 @@ class AutomationPage(QFrame):
         right.setSpacing(12)
         badge(right,"Bắt đầu từ mẫu",15)
         badge(right,"Nạp mẫu chỉ tạo sơ đồ, chưa chạy tác vụ.").setStyleSheet(MUTED)
-        for group,icon in zip(CATEGORIES,["mic","film","captions","voice","film","download","automation"]):
+        for group,icon in zip(CATEGORIES,["mic","film","captions","voice","film","download","export"]):
             self.btn(right,group,lambda g=group:self.templates(g),icon)
         right.addStretch()
 
@@ -390,7 +397,7 @@ class AutomationPage(QFrame):
                 b.setFixedWidth(32)
                 b.setObjectName("pinAction")
             self.btn(buttons,"Mở sơ đồ",lambda f=f:self.edit(f),"automation")
-            self.btn(buttons,"Chạy",lambda f=f:self.start(deepcopy(f)),"play",True)
+            self.btn(buttons,"Chạy",lambda f=f:self.run_saved(f),"play",True)
             sub=row(lines)
             names=[NAMES[n["kind"]] for n in f["nodes"] if n["kind"] not in ("start","done","schedule")]
             subtitle=badge(sub,"  /  ".join(names[:5]))
@@ -426,20 +433,27 @@ class AutomationPage(QFrame):
         body=scroll(l)
         def reload():
             clear(body)
+            found=False
             for i,title,recipe in RECIPES:
                 if groups.currentIndex() and groups.currentIndex()!=i+1:continue
-                if field.text().casefold() not in title.casefold():continue
+                description=" → ".join(NAMES[k] for k in recipe.split())
+                if recipe.startswith("video dub render library-save"):
+                    channel=title.split(" → ")[-1]
+                    description=f"Chọn video từ Kho hoặc đĩa và kết nối {channel}. Tự nhận dạng khi thiếu SRT, dịch, lồng tiếng, kết xuất và lưu vào Kho. Mặc định chạy thử."
+                if field.text().strip().casefold() not in (title+" "+description+" "+CATEGORIES[i]).casefold():continue
+                found=True
                 c=card(body)
                 c.setContentsMargins(18,15,18,15)
                 c.setSpacing(12)
                 badge(c,CATEGORIES[i]).setStyleSheet(MUTED)
                 badge(c,title,16)
-                desc=badge(c," → ".join(NAMES[k] for k in recipe.split()))
+                desc=badge(c,description)
                 desc.setWordWrap(True)
                 desc.setStyleSheet(MUTED)
                 r=row(c)
                 r.addStretch()
                 self.btn(r,"Dùng mẫu",lambda t=title,v=recipe:(dlg.accept(),self.edit(graph(t,v))),"sidebar/outline/auto")
+            if not found:badge(body,"Không có mẫu phù hợp.")
             body.addStretch()
         groups.currentIndexChanged.connect(reload)
         field.textChanged.connect(reload)
@@ -466,11 +480,11 @@ class AutomationPage(QFrame):
         self.editor_actions=r
         r.addStretch()
         self.btn(r,"Đổi tên",self.rename,"rename")
-        self.btn(r,"Kho mẫu",self.templates,"automation")
+        self.btn(r,"Kho mẫu",self.templates,"grid")
         self.btn(r,"Lưu",self.save_flow,"save").setIcon(self.host.icon("save","#65d9bf"))
         self.btn(r,"Kiểm tra",self.check,"check")
         self.btn(r,"Bật Auto",self.run_current,"play",True)
-        m=self.btn(r,"Thao tác",lambda:None,"settings")
+        m=self.btn(r,"Thao tác",lambda:None,"settings-auto")
         menu=QMenu(m)
         for title,callback in [("Thêm sơ đồ vào hàng đợi",lambda:self.enqueue(1)),("Lưu lịch sơ đồ",lambda:self.enqueue(2)),
                                ("Thư mục đầu ra",self.destination),("Xuất sơ đồ ra tệp",self.export_flow),
@@ -504,11 +518,14 @@ class AutomationPage(QFrame):
         palette.setContentsMargins(2,0,3,0)
         def populate():
             clear(palette)
-            for group,keys in GROUPS.items():
+            for group,keys in PALETTE.items():
                 kinds=[k for k in keys.split() if q.text().casefold() in NAMES[k].casefold()]
                 if kinds:badge(palette,group).setStyleSheet("font-size:10px;font-weight:bold;color:#a8bad1")
                 for k in kinds:
-                    b=self.btn(palette,NAMES[k],lambda k=k:self.add_node(k),ICONS.get(k,"automation"))
+                    b=PaletteButton(k,NAMES[k])
+                    b.setIcon(glyph(self.host,ICONS[k]))
+                    b.clicked.connect(lambda checked=False,k=k:self.add_node(k))
+                    palette.addWidget(b)
                     b.setFixedHeight(31)
                     b.setObjectName("palette")
                     b.setToolTip(NAMES[k])
@@ -516,7 +533,8 @@ class AutomationPage(QFrame):
             palette.addStretch()
         populate()
         q.textChanged.connect(populate)
-        self.canvas=Canvas(lambda k:self.host.icon(ICONS.get(k,"automation"),"#a2bff7"))
+        self.canvas=Canvas(lambda k:glyph(self.host,ICONS[k]))
+        self.canvas.dropped.connect(self.add_node)
         r=row(mid,4)
         label=badge(r,"Sơ đồ quy trình")
         r.addStretch()
@@ -527,9 +545,9 @@ class AutomationPage(QFrame):
         self.canvas.message.connect(self.info)
         self.tools=[]
         self.tool_label=label
-        for name,fn,ic in [("Vừa khung",self.canvas.fit,"editor-fit"),("Phóng to",lambda:self.canvas.zoom(1.2),"zoom-in"),
+        for name,fn,ic in [("Vừa khung",self.canvas.fit,"library"),("Phóng to",lambda:self.canvas.zoom(1.2),"zoom-in"),
                 ("Thu nhỏ",lambda:self.canvas.zoom(.84),"zoom-out"),("Cấu hình node",lambda:right.parentWidget().setVisible(not right.parentWidget().isVisible()),"settings"),
-                ("Hoàn tác",lambda:self.undo(-1),"undo"),("Làm lại",lambda:self.undo(1),"redo"),("Xóa khối",self.delete,"delete"),("Sắp xếp",self.arrange,"settings")]:
+                ("Hoàn tác",lambda:self.undo(-1),"undo"),("Làm lại",lambda:self.undo(1),"redo"),("Xóa khối",self.delete,"delete"),("Sắp xếp",self.arrange,"settings-auto")]:
             b=self.btn(r,"",fn,ic)
             b.setToolTip(name)
             b.setAccessibleName(name)
@@ -544,7 +562,7 @@ class AutomationPage(QFrame):
         badge(right,"Thông số khối")
         self.props=scroll(right)
         self.props.parentWidget().setObjectName("autoInspector")
-        self.props.setSpacing(7)
+        self.props.setSpacing(8)
         self.props.setContentsMargins(2,1,5,4)
         self.props.setSizeConstraint(self.props.SizeConstraint.SetMinimumSize)
         self.inspect(None)
@@ -694,27 +712,20 @@ class AutomationPage(QFrame):
                         n["options"].pop(key,None)
             store(path,data)
 
-    def add_node(self,k):
+    def add_node(self,k,point=None):
+        if self.active:return
         nodes=self.g["nodes"]
-        if k in ("start","schedule"):
-            n=node(k,len(nodes))
-            nodes.append(n)
-        else:
-            index=len(nodes)
-            n=node(k,index)
-            while any(abs(a["x"]-n["x"])<320 and abs(a["y"]-n["y"])<270 for a in nodes):
-                index+=1
-                n=node(k,index)
-            prev=self.selected or next((a for a in reversed(nodes) if a["kind"] not in ("note","done")),None)
-            if prev and k!="note":
-                p=next((p for p in IO[k][0] if p in IO[prev["kind"]][1]),"f")
-                n["inputs"][p]=prev["id"]
-            nodes.append(n)
-            self.hydrate(self.g)
+        n=node(k,len(nodes))
+        if point is None:
+            offset=90+len(nodes)*26
+            n.update(x=offset,y=offset)
+        else:n.update(x=round(point.x()-150),y=round(point.y()-block_height(k)/2))
+        nodes.append(n)
+        self.hydrate(self.g)
         self.commit()
         if n in self.g["nodes"]:
             b=self.canvas.blocks[n["id"]]
-            self.canvas.centerOn(b)
+            self.canvas.ensureVisible(b)
             b.setSelected(True)
             self.inspect(n)
 
@@ -734,6 +745,88 @@ class AutomationPage(QFrame):
         self.commit()
         self.canvas.fit()
 
+    def voice_fields(self,l,k,o,update,field):
+        from dubbing_settings import voices,LANG
+        from studio_preferences import preference
+        from types import SimpleNamespace
+        from voice_profiles import profiles
+        review=k=="review-ai"
+        ek,vk=("Engine","Voice") if review else ("engine","voice")
+        source=field(ek,"Nguồn giọng","",["","windows","edge","google","capcut","vieneu","chatterbox","piper","kokoro"])
+        source.setPlaceholderText("Theo Thiết lập chung")
+        source.setObjectName("autoVoiceSource")
+        badge(l,"Ngôn ngữ giọng").setStyleSheet(MUTED)
+        lang=choices(l,[])
+        lang.setObjectName("autoVoiceLanguage")
+        badge(l,"Giọng / hồ sơ clone").setStyleSheet(MUTED)
+        voice=choices(l,[])
+        voice.setObjectName("autoVoiceProfile")
+        voice.setEditable(True)
+        voice.setInsertPolicy(QComboBox.NoInsert)
+        voice.lineEdit().setPlaceholderText("Theo thiết lập hoặc nhập mã giọng")
+        for w in (lang,voice):
+            w.setMinimumWidth(0)
+            w.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        records=[]
+        def load_voices():
+            code=lang.currentData() or ""
+            voice.blockSignals(True)
+            voice.clear()
+            voice.addItem("Theo thiết lập",("",""))
+            for record in records:
+                if code and record["language"].split("-")[0]!=code:continue
+                voice.addItem(record.get("label") or record["name"],(record["id"],""))
+            if source.currentText() in ("vieneu","chatterbox"):
+                for path,name,seconds,_ in profiles():
+                    voice.addItem(f"{name} · Clone · {seconds:.1f} giây",((code or "en") if source.currentText()=="chatterbox" else "",path.parent.name))
+            value=o.get(vk,""),o.get("clone_id","")
+            idx=next((i for i in range(voice.count()) if voice.itemData(i)==value),-1)
+            voice.setCurrentIndex(idx)
+            if idx<0:voice.setEditText("Hồ sơ không còn trên máy" if value[1] else value[0])
+            voice.blockSignals(False)
+        def populate(reset=False):
+            eng=source.currentText()
+            if reset:
+                for key in (vk,"clone_id","Language"):o.pop(key,None)
+            records.clear()
+            if eng not in ("","windows"):
+                data={key:preference(key) for key in ("online-records-"+eng,"capcut-catalog-url")}
+                records.extend(voices(SimpleNamespace(shell=self.host),eng,"",data))
+            lang.blockSignals(True)
+            lang.clear()
+            lang.addItem("Theo thiết lập","")
+            for code in dict.fromkeys(r["language"].split("-")[0] for r in records):
+                if code:lang.addItem(LANG.get(code,code),code)
+            current=o.get("Language","").split("-")[0]
+            if not current and o.get(vk):
+                current=next((r["language"].split("-")[0] for r in records if r["id"]==o[vk]),"")
+            lang.setCurrentIndex(max(0,lang.findData(current)))
+            lang.blockSignals(False)
+            load_voices()
+            if reset:update(ek,eng)
+        def language_changed():
+            o.pop("clone_id",None)
+            o.pop(vk,None)
+            update("Language",lang.currentData())
+            load_voices()
+        def picked(text):
+            i=voice.currentIndex()
+            key,profile=voice.itemData(i) if i>=0 and text==voice.itemText(i) else (text.strip(),"")
+            if profile:
+                o["clone_id"]=profile
+                o["Language"]=lang.currentData() or key or "vi"
+            else:o.pop("clone_id",None)
+            if i>0 and not profile:
+                rec=next((r for r in records if r["id"]==key),None)
+                if rec:o["Language"]=rec["language"]
+            update(vk,key)
+        populate()
+        source.currentIndexChanged.connect(lambda:populate(True))
+        lang.currentIndexChanged.connect(language_changed)
+        voice.currentTextChanged.connect(picked)
+        voice.activated.connect(lambda:picked(voice.currentText()))
+        field("Speed" if review else "speed","Tốc độ giọng (%)",100).setRange(50,200 if k=="tts" else 150)
+
     def inspect(self,n):
         self.selected=n
         l=self.props
@@ -745,7 +838,9 @@ class AutomationPage(QFrame):
             return
         k=n["kind"]
         o=n["options"]
-        badge(l,NAMES[k],12 if k in PUBLISH else 16)
+        badge(l,NAMES[k],12).setStyleSheet("font-weight:600")
+        if k=="start":badge(l,"Bắt đầu chạy khi bấm Chạy quy trình.").setWordWrap(True)
+        if k=="done":badge(l,"Khối này đánh dấu điểm kết thúc và không sửa dữ liệu.").setWordWrap(True)
         def update(key,value):
             if n not in self.g["nodes"]:return
             if key=="value":n[key]=value
@@ -850,8 +945,17 @@ class AutomationPage(QFrame):
                 badge(l,"Lọc lại kho lúc chạy. Muốn cố định từng tệp, chuyển sang Chọn chính xác từ kho.").setWordWrap(True)
         elif k in FILES or k in ("text","note","save","download-urls","download-episodes"):
             text=QPlainTextEdit()
-            text.setMaximumHeight(135)
+            text.setMaximumHeight(110)
+            if k in FILES:
+                text.hide()
+                summary=badge(l,"")
+                summary.setWordWrap(True)
+                summary.setStyleSheet(MUTED)
+                def summarize():
+                    summary.setText(text.toPlainText().strip() or "Chưa chọn nguồn")
+                text.textChanged.connect(summarize)
             text.setPlainText(n["value"])
+            if k in FILES:summarize()
             text.setPlaceholderText("Mỗi dòng một URL video HTTPS" if k.startswith("download") else "Nhập nội dung hoặc đường dẫn…")
             l.addWidget(text)
             text.textChanged.connect(lambda:update("value",text.toPlainText()))
@@ -893,11 +997,11 @@ class AutomationPage(QFrame):
                     badge(l,"Để trống khoảng tập sẽ tải cả danh sách.").setWordWrap(True)
             if k in FILES or k=="save":
                 title="Chọn thư mục" if k in ("save","folder") else "Chọn từ đĩa…" if k=="video" else "Chọn tệp đầu vào"
-                self.btn(l,title,pick,"open")
+                self.btn(l,title,pick,"open").setFixedHeight(31)
                 if k in ("video","srt","audio"):
                     name={"video":"video","srt":"phụ đề","audio":"âm thanh"}[k]
-                    self.btn(l,"Chọn từ Kho "+name+"…",lambda:pick(True),"library")
-                self.btn(l,"Xóa nguồn",text.clear,"delete")
+                    self.btn(l,"Chọn từ Kho "+name+"…",lambda:pick(True),"library").setFixedHeight(31)
+                self.btn(l,"Xóa nguồn",text.clear,"delete").setFixedHeight(31)
                 badge(l,"Lấy video nằm ngay trong thư mục đã chọn." if k=="folder" else "Có thể chọn nhiều tệp.").setWordWrap(True)
         if k=="condition":
             badge(l,"Kiểm tra")
@@ -909,34 +1013,70 @@ class AutomationPage(QFrame):
             rules.currentIndexChanged.connect(lambda _:update("value",rules.currentData()))
             field("seconds","Thời lượng (giây)",60).setRange(1,86400)
             badge(l,"Nối Đúng hoặc Sai vào cổng Điều kiện hoặc Đầu vào của khối tiếp theo.").setWordWrap(True)
+        if k=="render":field("format","Định dạng xuất","mp4",["mp4","mov","mkv","webm"])
         if k=="edit":
             field("width","Chiều rộng",1920).setRange(240,7680)
             field("height","Chiều cao",1080).setRange(240,7680)
             field("original_volume","Âm thanh gốc (%)",30).setRange(0,100)
-        if k=="convert":field("crf","CRF · H.264",20).setRange(0,51)
-        if k in ("stt","dub","review-ai"):
+            field("mute_original","Tắt hẳn tiếng video gốc (0%)",False)
+        if k=="convert":
+            quality=field("quality","Chất lượng","Cân bằng",["Chất lượng cao","Cân bằng","Dung lượng thấp"])
+            crf=field("crf","CRF · H.264",{"Chất lượng cao":18,"Dung lượng thấp":28}.get(o.get("quality"),23))
+            crf.setRange(0,51)
+            quality.currentIndexChanged.connect(lambda i:crf.setValue([18,23,28][i]))
+            field("burn_subtitles","Đốt phụ đề SRT vào hình",o.get("burn_subtitles",True))
+            field("use_external_audio","Âm thanh ngoài làm track chính",True).setToolTip("Dùng âm thanh ngoài làm track chính")
+        custom=True
+        if k in ("dub","review-ai","translate"):
+            if k=="dub":field("original_volume","Âm thanh gốc (%)",30).setRange(0,100)
+            if k=="translate":field("Source","Ngôn ngữ gốc","")
+            custom=o.get("custom",bool(set(o)-{"original_volume","Source","output_folder"}))
+            toggle=field("custom","Tùy chỉnh cho khối này",custom)
+            toggle.toggled.connect(lambda:self.inspect(n))
+            badge(l,"Mặc định lấy Thiết lập chung tại lúc bắt đầu chạy. Tùy chỉnh ở đây chỉ áp dụng cho khối này.").setWordWrap(True)
+        if custom and k in ("stt","dub","review-ai"):
             field("language","Mã ngôn ngữ nguồn (trống = theo thiết lập)")
             field("model","Whisper","",["","base","small","medium"])
             field("reuse","Dùng SRT cùng tên nếu có",k!="stt")
-        if k=="dub":
-            field("original_volume","Âm lượng gốc (%)",30).setRange(0,100)
+        if custom and k=="dub":
             field("translate","Dịch lời thoại",True)
             field("local","Dịch cục bộ",False)
-        if k.startswith("translate") or k=="dub":
-            field("Source","Mã ngôn ngữ gốc","zh" if k=="translate-local" else "")
+        if custom and (k.startswith("translate") or k=="dub"):
+            if k!="translate":field("Source","Mã ngôn ngữ gốc","zh" if k=="translate-local" else "")
             field("Target","Ngôn ngữ đích","vi",["vi","en","zh","ja","ko","th","fr","de","es","ru","id"])
-        if k in ("tts","dub","review-ai"):
+        if custom and k in ("tts","dub","review-ai"):
             review=k=="review-ai"
-            field("Engine" if review else "engine","Nguồn giọng · để trống dùng thiết lập","",["","windows","edge","google","capcut","vieneu","chatterbox","piper","kokoro"])
-            field("Voice" if review else "voice","Mã giọng")
-            field("Speed" if review else "speed","Tốc độ (%)",100).setRange(50,200)
+            self.voice_fields(l,k,o,update,field)
+            if k=="dub":field("context","Ngữ cảnh, tên nhân vật, cách xưng hô")
             if review:
                 from studio_preferences import preference
                 default_kind="Review tóm tắt" if preference("review-mode")=="summary" else "Review đầy đủ"
                 field("ReviewMode","Kiểu review",default_kind,["Review đầy đủ","Review tóm tắt"])
                 field("Writer","Nguồn viết lời","shared-review",["shared-review","local"])
                 field("Pace","Nhịp lời dẫn","normal",["brief","normal","detail"])
-                for key,label in [("Context","Ngữ cảnh"),("Character","Nhân vật"),("Plot","Cốt truyện"),("Genre","Thể loại"),("Style","Phong cách")]:field(key,label)
+                field("Density","Mật độ lời dẫn (%)",100).setRange(25,100)
+                styles=json.loads((Path(__file__).with_name("review_context_catalog.json") if getattr(sys,"frozen",False) else self.exe.parents[2]/"editor/review_context_catalog.json").read_text("utf8"))
+                badge(l,"Phong cách").setStyleSheet(MUTED)
+                style=choices(l,[])
+                style.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+                style.addItem("Theo thiết lập","")
+                for entry in styles:style.addItem(entry["name"],entry["id"])
+                if o.get("Style") and style.findData(o["Style"])<0:style.addItem(o["Style"],o["Style"])
+                style.setCurrentIndex(max(0,style.findData(o.get("Style",""))))
+                style.currentIndexChanged.connect(lambda:update("Style",style.currentData()))
+                for key,label in [("Context","Ngữ cảnh"),("Character","Nhân vật chính (tùy chọn)"),("Plot","Cốt truyện tham khảo (tùy chọn)"),("Genre","Thể loại")]:field(key,label)
+        if k in ("render","convert","download-urls","download-episodes","stt","tts","dub","review-ai","translate","translate-local","translate-srt"):
+            badge(l,"Thư mục đầu ra" if k in ("render","convert") else "Thư mục đầu ra (trống: Auto)")
+            line=row(l,6)
+            folder=QLineEdit(o.get("output_folder",""),placeholderText="Thư mục riêng của lượt chạy Auto")
+            folder.setMinimumWidth(0)
+            line.addWidget(folder,1)
+            folder.textChanged.connect(lambda v:update("output_folder",v.strip()))
+            def choose_target():
+                path=QFileDialog.getExistingDirectory(self,"Thư mục đầu ra",folder.text())
+                if path:folder.setText(path)
+            self.btn(line,"…",choose_target,"open").setFixedSize(51,31)
+            if k=="render":badge(l,"Kết xuất timeline từ tệp dự án SD Studio.").setWordWrap(True)
         if k in PUBLISH:
             from auto_publication import configure
             configure(self,l,n,field,update)
@@ -944,7 +1084,7 @@ class AutomationPage(QFrame):
             from auto_schedule import configure
             configure(self,l,n,update)
             self.btn(l,"Lưu lịch sơ đồ",lambda:self.enqueue(2),"calendar")
-        if n["inputs"]:
+        if n["inputs"] and k not in FILES and k not in ("dub","review-ai","render","done",*PUBLISH):
             badge(l,"Đầu vào",14)
             for port,source in n["inputs"].items():
                 def disconnect(p=port):
@@ -952,7 +1092,8 @@ class AutomationPage(QFrame):
                     n.get("branches",{}).pop(p,None)
                     self.commit()
                 self.btn(l,"Gỡ · "+NAMES[self.canvas.blocks[source].k],disconnect,"cancel")
-        badge(l,"Kéo từ cổng bên phải sang cổng bên trái để nối khối.").setWordWrap(True)
+        if k not in (*FILES,"dub","review-ai","render","start","done","schedule",*PUBLISH):
+            badge(l,"Kéo từ cổng bên phải sang cổng bên trái để nối khối.").setWordWrap(True)
         l.addStretch()
         l.activate()
 
@@ -1060,7 +1201,7 @@ class AutomationPage(QFrame):
         for label,count,unit in zip(self.counts,[len(db["flows"]),len(db["queue"]),sum(p["enabled"] for p in db["plans"])],["quy trình","chờ xử lý","lịch bật"]):
             label.setText(f"{count} {unit}")
         if self.stack.currentIndex()==0:self.list_flows()
-        for b,t in self.tables.values():b.setText("Tắt Auto" if self.enabled else "Bật Auto")
+        self.sync_mode()
         fill(self.tables[1][1],[(p["graph"]["title"],"Hàng đợi","Đang chờ" if self.enabled else "Chờ bật Auto") for p in db["queue"]])
         fill(self.tables[2][1],[(p["graph"]["title"],"Lịch chạy",(p["next"] or "Không có mốc chờ") if p["enabled"] else "Đã tắt") for p in db["plans"]])
         fill(self.tables[3][1],[(h["date"],h["graph"]["title"],h["status"],len(h["files"]),"—") for h in db["history"]])
@@ -1126,7 +1267,11 @@ class AutomationPage(QFrame):
         if not self.check(g):return
         if self.live(g):return self.info("Chạy thủ công để xác nhận đăng thật.")
         task=dict(graph=deepcopy(g),output="")
-        if i==1:self.db["queue"].append(task)
+        if i==1:
+            starts=[n["id"] for n in g["nodes"] if n["kind"]=="start"]
+            try:task["graph"]=executable_graph(g,starts or None)
+            except ValueError as exc:return self.info(exc)
+            self.db["queue"].append(task)
         else:
             now=datetime.now()
             triggers=[n for n in task["graph"]["nodes"] if n["kind"]=="schedule"]
@@ -1159,7 +1304,7 @@ class AutomationPage(QFrame):
             groups.setdefault(schedule_key(plan["graph"]),[]).append(plan)
         # The current graph and a saved copy can point to the same timer.
         if self.g and any(n["kind"]=="schedule" for n in self.g["nodes"]):
-            if not any(p.get("blocks") and p["graph"]["id"]==self.g["id"] for p in self.db["plans"]):
+            if not any(p.get("blocks") and not p["enabled"] and p["graph"]["id"]==self.g["id"] for p in self.db["plans"]):
                 groups.setdefault(schedule_key(self.g),[]).append(dict(graph=self.g))
         changed=False
         for key,plans in groups.items():
@@ -1189,22 +1334,53 @@ class AutomationPage(QFrame):
             self.save_db()
             self.refresh()
 
+    def sync_mode(self):
+        watching=self.enabled and not self.active
+        self.guard.set_running(bool(self.enabled or self.active))
+        self.stop.setText("Tắt Auto" if watching else "Dừng")
+        self.stop.setVisible(bool(self.enabled or self.active))
+        for b,_ in self.tables.values():b.setText("Tắt Auto" if self.enabled else "Bật Auto")
+
+    def watch(self):
+        self.enabled=True
+        self.wait_origin=self.stack.currentIndex()
+        self.sync_mode()
+        self.eyebrow.setText("●  CHẾ ĐỘ TỰ ĐỘNG HÓA ĐANG BẬT")
+        self.active_title.setText("Auto đã bật · Chờ lượt chạy")
+        self.current_item.setText("Đang chờ lịch chạy hoặc hàng đợi.")
+        self.current_count.clear()
+        self.elapsed.clear()
+        self.live_canvas.status.clear()
+        self.live_canvas.load(deepcopy(self.g["nodes"]) if self.g else [])
+        self.monitor.start(self.g or {"nodes":[]})
+        self.monitor.status.setText("Chờ lượt chạy")
+        self.show_tab(5)
+        QTimer.singleShot(0,self.live_canvas.fit)
+
+    def release_mode(self):
+        self.enabled=False
+        self.sync_mode()
+        self.eyebrow.setText("TIẾN ĐỘ TOÀN BỘ QUY TRÌNH")
+        if self.stack.currentIndex()==5:
+            self.show_tab(getattr(self,"wait_origin",0))
+        else:self.refresh()
+
     def toggle(self):
-        self.enabled=not self.enabled
-        self.refresh()
+        if self.enabled:return self.cancel()
+        if self.active:return self.info("Chờ tác vụ hiện tại hoàn tất trước khi khởi động Auto.")
+        self.watch()
         self.tick()
 
     def tick(self):
-        if not self.enabled or self.active or QApplication.activeModalWidget():return
+        if not self.enabled or QApplication.activeModalWidget():return
         if self.db["schedule"]:self.queue_due(datetime.now())
-        if not self.enabled:return
+        if self.active or not self.enabled:return
         if self.db["queue"]:
             task=self.db["queue"].pop(0)
-            previous=next((h["output"] for h in self.db["history"] if h["graph"]==task["graph"]), "")
+            previous=next((h["output"] for h in self.db["history"] if schedule_key(h["graph"])==schedule_key(task["graph"])), "")
             if not self.start(task["graph"],previous if self.db["skip"] else "",automatic=True):
                 self.db["queue"].insert(0,task)
-                self.enabled=False
-                self.refresh()
+                self.release_mode()
             return
         if not self.db["schedule"]:return
         now=datetime.now()
@@ -1228,18 +1404,32 @@ class AutomationPage(QFrame):
     def live(self,g):
         return [n for n in g["nodes"] if n["kind"] in PUBLISH and n["options"].get("Live")]
 
+    def run_saved(self,g):
+        starts=[n["id"] for n in g["nodes"] if n["kind"]=="start"]
+        if not starts:
+            self.edit(g)
+            return self.run_current()
+        try:branch=executable_graph(g,starts)
+        except ValueError as exc:return self.info(exc)
+        self.start(branch)
+
     def run_current(self,partial=False):
         if partial and not self.selected:return self.info("Chọn khối trước khi chạy.")
         starts=[n["id"] for n in self.g["nodes"] if n["kind"]=="start"]
         if not starts and not partial:
             if not self.check():return
-            self.enabled=True
-            self.refresh()
+            self.watch()
             self.tick()
             return
         try:g=executable_graph(self.g,None if partial else starts,self.selected["id"] if partial else None)
         except ValueError as e:return self.info(e)
-        self.start(g)
+        if partial or self.active or self.enabled:return self.start(g)
+        # Arm the queue only after validation and any manual publishing confirmation.
+        origin=self.stack.currentIndex()
+        if self.start(g) and self.active:
+            self.wait_origin=origin
+            self.enabled=True
+            self.sync_mode()
 
     def start(self,g,output="",automatic=False,resume=False):
         if self.active:return self.info("Đang có một lượt chạy.")
@@ -1302,6 +1492,7 @@ class AutomationPage(QFrame):
         self.stop.show()
         self.pause.show()
         self.pause.setText("Tạm dừng")
+        self.pause.setIcon(glyph(self.host,"pause"))
         self.canvas.status.clear()
         self.outputs.clear()
         env=QProcessEnvironment.systemEnvironment()
@@ -1329,14 +1520,19 @@ class AutomationPage(QFrame):
         if self.flag.exists():
             self.flag.unlink()
             self.pause.setText("Tạm dừng")
+            self.pause.setIcon(glyph(self.host,"pause"))
             self.monitor.status.setText("Đang chạy")
         else:
             self.flag.touch()
             self.pause.setText("Tiếp tục")
+            self.pause.setIcon(glyph(self.host,"play"))
             self.monitor.status.setText("Đang chờ tạm dừng")
             self.info("Sẽ tạm dừng sau bước hiện tại.")
 
     def cancel(self):
+        if not self.active:
+            self.release_mode()
+            return self.info("Đã tắt Auto.")
         self.enabled=False
         self.stopping=True
         if self.process.processId():
@@ -1344,6 +1540,8 @@ class AutomationPage(QFrame):
         self.process.kill()
 
     def shutdown(self):
+        self.enabled=False
+        if hasattr(self,"timer"):self.timer.stop()
         if getattr(self,"active",None):
             self.cancel()
             self.process.waitForFinished(3000)
@@ -1388,7 +1586,6 @@ class AutomationPage(QFrame):
         message=bytes(self.process.readAllStandardError()).decode("utf8","replace")[-400:]
         result="Đã dừng" if self.stopping else "Hoàn tất" if code==0 and self.success else "Lỗi"
         project=next((p for p in reversed(self.active["files"]) if p.endswith(".rncclone")),None)
-        self.guard.set_running(False)
         self.clock.stop()
         self.eyebrow.setText("TIẾN ĐỘ TOÀN BỘ QUY TRÌNH")
         self.monitor.finish(result)
@@ -1398,11 +1595,15 @@ class AutomationPage(QFrame):
         self.active["status"]=result
         self.active["message"]=self.error or message
         self.info(result+" · "+(self.active["message"] if result=="Lỗi" else self.active["output"]))
-        if result=="Lỗi" and not self.db["keep"]:self.enabled=False
+        if result=="Lỗi" and not self.db["keep"] and self.db["queue"]:
+            self.info("Lượt chạy có lỗi · Hàng đợi còn "+str(len(self.db["queue"]))+" mục. Xem Lịch sử để kiểm tra.")
         self.log_timer.stop()
         self.active=None
         self.run_label.clear()
         self.pause.hide()
-        self.stop.hide()
         self.save_db()
+        if self.enabled:
+            self.eyebrow.setText("●  CHẾ ĐỘ TỰ ĐỘNG HÓA ĐANG BẬT")
+            self.current_item.setText("Auto vẫn bật để chờ lịch và hàng đợi. Bấm Tắt Auto để mở khóa chỉnh sửa.")
         self.refresh()
+        if self.stopping:self.release_mode()

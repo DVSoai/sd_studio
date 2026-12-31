@@ -146,7 +146,7 @@ def translate(item,o,folder,local=False,*,dubbing=False):
                                language=source,dubbing_male=o.get("male",""),dubbing_female=o.get("female",""))
         rejected={}
         def run(batch):
-            hint=names.hint if names else ""
+            hint="\n".join(filter(None,(names.hint if names else "",o.get("context","").strip())))
             if target.lower().startswith("vi") and any((a,b) in rejected for a,b,_ in batch):
                 hint+="\nLượt trước còn chữ nước ngoài. Hãy chuyển đủ từng dòng sang chữ Quốc ngữ. Dùng âm Hán Việt cho tên riêng và dịch cả danh từ chỉ địa điểm. Không ghi nguyên ngữ trong ngoặc."
             config.name_hint=hint
@@ -166,6 +166,22 @@ def translate(item,o,folder,local=False,*,dubbing=False):
         item["s"]=str(path)
     item["t"]="\n".join(line for _,_,line in rows)
 
+def profile_sample(profile):
+    # Projects store a local profile ID, never an arbitrary reference file path.
+    base=(Path(os.environ["LOCALAPPDATA"])/"SD Studio"/"TTS"/"create voice").resolve()
+    if not isinstance(profile,str) or not profile or Path(profile).name!=profile or ":" in profile:
+        raise ValueError("Mã hồ sơ giọng không hợp lệ.")
+    sample=base/profile/"reference.wav"
+    meta=sample.with_name("profile.json")
+    if (sample.resolve()!=sample or sample.resolve().parent.parent!=base or meta.resolve()!=meta
+            or not sample.is_file() or not meta.is_file()):
+        raise ValueError("Thiếu hồ sơ giọng trên máy này. Chọn lại trong Giọng clone.")
+    data=json.loads(meta.read_text("utf-8-sig"))
+    if not isinstance(data,dict) or not isinstance(data.get("name"),str):
+        raise ValueError("Hồ sơ giọng không hợp lệ.")
+    return str(sample)
+
+
 def speech(item,o,folder):
     from timeline_review import render_voice
     from subtitle_tracks import parse_srt
@@ -174,9 +190,9 @@ def speech(item,o,folder):
     if engine in ("capcut-web","capcut-direct"):engine="capcut"
     voice=o.get("voice") or preference("voice-name" if engine=="windows" else "tts-voice-"+engine).split("\t")[0]
     voice=voice or {"google":"vi","edge":"vi-VN-HoaiMyNeural","vieneu":"__vieneu_preset__:Adam bựa"}.get(engine,"")
-    opts=SimpleNamespace(engine=engine,voice=voice.removeprefix("google:"),voice_language="vi-VN",
+    opts=SimpleNamespace(engine=engine,voice=voice.removeprefix("google:"),voice_language=o.get("Language") or "vi-VN",
         capcut_url=preference("tts-capcut-url"),configured_pacing=True,voice_speed=100,
-        reference_audio=preference("tts-reference") if preference("tts-use-reference")=="1" else "")
+        reference_audio=o.get("_reference",preference("tts-reference") if preference("tts-use-reference")=="1" else ""))
     cues=list(parse_srt(Path(item["s"]))) if item.get("s") else [(0,None,item["t"])]
     if o.get("skip_lyrics",False):
         from subtitle_timing import mask_lyrics
@@ -265,6 +281,10 @@ def review(item,o,folder):
         Voice=preference("review-voice-id"),Context=preference("review-context"),Style=preference("review-style") or "natural",
         Tone="genre",Character="",Plot="",Genre=preference("review-genre"),Pace=preference("review-pace") or "normal",
         Speed=int(preference("review-rate") or 100),Language=preference("review-online-language") or "vi-VN")
+    if o.get("Style") and o["Style"]!=opts["Style"] and not o.get("Context"):
+        from timeline_review import review_context
+        opts["Context"]=review_context(o["Style"])["notes"]
+    if "_reference" in o:opts["AutoReference"]=o["_reference"]
     opts.update({k:v for k,v in o.items() if k in opts and v})
     if o.get("Density"):opts["Density"]=o["Density"]
     if opts["Engine"]=="capcut-web" or (opts["Engine"]=="capcut" and not preference("review-capcut-url")):opts["Engine"]="capcut-direct"
@@ -297,11 +317,38 @@ def download(url,path,o,duration=0):
     if not command("ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=codec_name","-of","csv=p=0",path).strip():
         raise ValueError("Liên kết không trả video trực tiếp. Dùng Tải qua link để quét bộ trước.")
 
-def execute(n,item,d,job):
+def block_options(n):
+    """Resolve inherited options in the worker without mutating the project."""
     k=n["kind"]
     o=dict(n["options"])
     if not o.get("custom",True) and k in ("dub","review-ai","translate"):
         o={key:o[key] for key in ("original_volume","output_folder","Source","monitor") if key in o}
+    o.pop("_reference",None)
+    if k in ("dub","tts","review-ai"):
+        if o.get("clone_id"):
+            if o.get("Engine" if k=="review-ai" else "engine") not in ("vieneu","chatterbox"):
+                raise ValueError("Chọn VieNeu hoặc Chatterbox để dùng hồ sơ clone.")
+            o["_reference"]=profile_sample(o["clone_id"])
+        elif o.get("Voice" if k=="review-ai" else "voice"):
+            o["_reference"]=""
+        elif k=="dub":
+            o["_reference"]=preference("voiceover-reference") if preference("voiceover-reference-enabled")=="1" else ""
+    if k in ("dub","tts"):
+        def number(key,default,low,high):
+            try:return max(low,min(high,int(preference(key) or default)))
+            except (TypeError,ValueError):return default
+        o.setdefault("speed",number("voiceover-speed" if k=="dub" else "tts-speed",100,50,150))
+        if k=="dub":
+            mode=preference("voiceover-translation") or "online"
+            o.setdefault("gap",number("voiceover-gap-ms",500,0,1000))
+            o.setdefault("translate",mode!="none")
+            o.setdefault("local",mode=="local")
+    return o
+
+
+def execute(n,item,d,job):
+    k=n["kind"]
+    o=block_options(n)
     value=n["value"]
     if o.get("output_folder") and k in ("render","convert","download-urls","download-episodes","stt","tts","dub","review-ai","translate","translate-local","translate-srt"):
         # Keep sidecars and temporary files isolated across episodes and retries.
@@ -522,7 +569,7 @@ def join(n,results):
     parents=list(dict.fromkeys(n["inputs"].values()))
     if not parents:return [{}]
     sets=[results[p] for p in parents]
-    if n["kind"]=="done":
+    if n.get("kind")=="done":
         # A terminal is a sink, not an inner join. Conditional branches are mutually exclusive.
         return [row for batch in sets for row in batch if row is not None]
     if any(not r for r in sets):return []
@@ -640,6 +687,9 @@ def _run_steps(job,step,prior):
     saved=json.loads(cache.read_text("utf8")) if cache.is_file() else {}
     results={}
     errors=0
+    def produced(result,row,kind):
+        if kind in FILES or kind=="condition":return []
+        return [result[p] for p in ("v","s","a","p","txt") if result.get(p) and result[p]!=row.get(p)]
     for n in ordered(job["graph"]):
         k=n["kind"]
         rows=expand(n,join(n,results))
@@ -680,7 +730,7 @@ def _run_steps(job,step,prior):
             if valid and (job["skip"] or k in PUBLISH):
                 step(key,"cached")
                 dest.append(hit)
-                event(**info,status="Đã xử lý",message=hit.get("publication","") if k in PUBLISH else "",outputs=[hit[p] for p in ("v","s","a","p","txt") if hit.get(p) and hit[p]!=row.get(p) and k not in FILES])
+                event(**info,status="Đã xử lý",message=hit.get("publication","") if k in PUBLISH else "",outputs=produced(hit,row,k))
                 continue
             for attempt in range(1 if k in PUBLISH else 1+job["retry"]):
                 step(key,"running")
@@ -689,7 +739,7 @@ def _run_steps(job,step,prior):
                     d=folder/(f"{len(results):02}-{k}-{i+1}-"+uid()[:5])
                     d.mkdir()
                     result=execute(n,row.copy(),d,job)
-                    outputs=[result[p] for p in ("v","s","a","p","txt") if result.get(p) and result.get(p)!=row.get(p) and k not in FILES]
+                    outputs=produced(result,row,k)
                     if any(not Path(path).stat().st_size for path in outputs):raise ValueError("Đầu ra trống.")
                     saved[digest]=result
                     saved["stamps:"+digest]=output_stamps(result)

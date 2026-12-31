@@ -46,7 +46,7 @@ def create(request):
                             review_mode="summary" if run.get("ReviewMode") in ("summary","Review tóm tắt") else "detailed",
                             ocr_names=tuple(request.get("ocr_names",[])), terms=request.get("terms",""), pace=run["Pace"], style=run["Style"], genre=run["Genre"],
                             tone=run["Tone"], writer_mode=mode, writer_provider=provider, configured_pacing=bool(mode),
-                            reference_audio=preference("review-reference") if preference("review-reference-enabled")=="1" else "",
+                            reference_audio=run.get("AutoReference",preference("review-reference") if preference("review-reference-enabled")=="1" else ""),
                             **timing)
     project = TimelineProject("Review phim AI · " + video.stem)
     video_track = project.add_track()

@@ -3,7 +3,7 @@ from PySide6.QtGui import QColor, QPen, QPainterPath, QPainter, QFont, QBrush
 from PySide6.QtWidgets import QGraphicsView,QGraphicsScene,QGraphicsItem,QGraphicsPathItem
 from auto_graph import PORTS, NAMES, IO
 
-COLORS=dict(zip("fvsaptc",("#42c989","#549ff6","#efa841","#34c7bb","#a3b5dc","#919ebb","#46bf86")))
+COLORS=dict(zip("fvsaptc",("#42c989","#549ff6","#efa841","#34c7bb","#b276e6","#919ebb","#46bf86")))
 
 COLORS.update(e='#9bbdff',y='#42c989',n='#f68492')
 
@@ -12,7 +12,7 @@ class Block(QGraphicsItem):
         super().__init__()
         self.view,self.n=view,n
         self.k=n["kind"]
-        self.h=max(132,96+28*max(map(len,IO[self.k])))
+        self.h=block_height(self.k)
         self.setPos(n["x"],n["y"])
         self.setFlags(QGraphicsItem.ItemIsMovable|QGraphicsItem.ItemIsSelectable|QGraphicsItem.ItemSendsGeometryChanges)
         self.setCursor(Qt.OpenHandCursor)
@@ -46,6 +46,11 @@ class Block(QGraphicsItem):
                    "stt":"Nhận dạng lời thoại","video":"Chọn một hoặc nhiều video","youtube":"YouTube Data API · OAuth",
                    "tiktok":"TikTok Direct Post","facebook":"Facebook Reels","render":"Xuất timeline SD Studio thành video",
                    "library-save":"Lưu video hoàn chỉnh · ghi nhận Kho","library-last":"Chỉ video của mục hiện tại · không chọn lại"}
+        subtitles.update({"folder":"Lấy video trong thư mục","srt":"Tệp phụ đề hoặc văn bản","audio":"Chọn tệp âm thanh",
+                          "project":"Chọn dự án Edit","schedule":"Chạy tự động theo lịch","translate":"Theo cấu hình chung · giữ mốc phụ đề",
+                          "review-ai":"Viết lời dẫn · tạo giọng · dựng timeline","edit":"Video + phụ đề + âm thanh → dự án",
+                          "convert":"MP4 · H.264 · AAC","save":"Lưu tệp nhận được","condition":"Rẽ nhánh theo điều kiện",
+                          "tts":"Tạo giọng từ văn bản hoặc phụ đề","episodes":"Hồng quả / Huolong","download-episodes":"Giữ đúng bộ và số tập"})
         line(QRectF(16,46,268,19),subtitles.get(self.k,""))
         font(12)
         for side,ports in enumerate(IO[self.k]):
@@ -75,7 +80,15 @@ def curve(a,b):
     path.cubicTo(a+QPointF(delta,0),b-QPointF(delta,0),b)
     return path
 
+MIME="application/x-sd-auto-node"
+
+
+def block_height(kind):
+    return max(132,96+28*max(map(len,IO[kind])))
+
+
 class Canvas(QGraphicsView):
+    dropped=Signal(str,object)
     selected=Signal(object)
     changed=Signal()
     zoomed=Signal(str)
@@ -87,6 +100,7 @@ class Canvas(QGraphicsView):
         self.setScene(QGraphicsScene(self))
         self.setRenderHint(QPainter.Antialiasing)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setAcceptDrops(True)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setStyleSheet("QGraphicsView {border:0;background:#0d121c}")
         self.blocks={}
@@ -148,7 +162,39 @@ class Canvas(QGraphicsView):
         self.zoomed.emit(f"{self.transform().m11():.0%}")
 
     def wheelEvent(self,e):
-        self.zoom(1.15 if e.angleDelta().y()>0 else 1/1.15)
+        if e.modifiers()&Qt.ControlModifier:
+            self.zoom(1.12 if e.angleDelta().y()>0 else .89)
+            e.accept()
+        else:super().wheelEvent(e)
+
+    def dragEnterEvent(self,e):
+        if e.mimeData().hasFormat(MIME):e.acceptProposedAction()
+        else:super().dragEnterEvent(e)
+
+    def dragMoveEvent(self,e):
+        if e.mimeData().hasFormat(MIME):e.acceptProposedAction()
+        else:super().dragMoveEvent(e)
+
+    def dropEvent(self,e):
+        if not e.mimeData().hasFormat(MIME):return super().dropEvent(e)
+        kind=bytes(e.mimeData().data(MIME)).decode("ascii","ignore")
+        if kind not in IO or not self.isInteractive():return e.ignore()
+        self.dropped.emit(kind,self.mapToScene(e.position().toPoint()))
+        e.acceptProposedAction()
+
+    def nearest(self,a,key,point):
+        radius=34/max(.1,self.transform().m11())
+        best=(None,None)
+        for b in self.blocks.values():
+            if b is a:continue
+            for port in IO[b.k][0]:
+                if not (port==key or port=="f" or key in ("y","n") and port=="c"):continue
+                delta=b.pos()+b.port(0,port)-point
+                distance=(delta.x()**2+delta.y()**2)**.5
+                if distance<=radius:
+                    best=(b,port)
+                    radius=distance
+        return best
 
     def hit(self,point,side):
         for b in self.blocks.values():
@@ -178,7 +224,12 @@ class Canvas(QGraphicsView):
     def mouseMoveEvent(self,e):
         if self.pending:
             a,key,line=self.pending
-            line.setPath(curve(a.pos()+a.port(1,key),self.mapToScene(e.position().toPoint())))
+            point=self.mapToScene(e.position().toPoint())
+            b,port=self.nearest(a,key,point)
+            if b:point=b.pos()+b.port(0,port)
+            path=curve(a.pos()+a.port(1,key),point)
+            if b:path.addEllipse(point,11,11)
+            line.setPath(path)
         else:super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self,e):
@@ -186,7 +237,7 @@ class Canvas(QGraphicsView):
             a,key,line=self.pending
             self.scene().removeItem(line)
             self.pending=None
-            b,port=self.hit(self.mapToScene(e.position().toPoint()),0)
+            b,port=self.nearest(a,key,self.mapToScene(e.position().toPoint()))
             if b and a!=b and (port==key or port=="f" or (key in ("y","n") and port=="c")):
                 if a.k=="condition":b.n.setdefault("branches",{})[port]=key
                 else:b.n.get("branches",{}).pop(port,None)

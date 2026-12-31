@@ -2,6 +2,8 @@
 
 ## Quy tắc đối chiếu cho mọi hạng mục
 
+**Lấy hành vi, giao diện và icon của bản Rinachi được chỉ định làm chuẩn. Nếu có ý tưởng cải thiện khác bản gốc, chỉ ghi vào mục đề xuất riêng để duyệt sau. Không tự áp dụng vào bản đang làm.**
+
 - [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (giao diện hiện là 224, đối chiếu mã 224 khi có và ghi rõ nếu dùng mã 223). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
 - [ ] Mở bản gốc đối chiếu bố cục, icon, menu và hành vi từng nguồn với SD Studio. Giữ ứng dụng Python Qt hoạt động độc lập.
 - [ ] Ghi lại module và hàm đã đối chiếu, kết quả build, dữ liệu thử thật trên Release, phần chỉ kiểm tra qua mã và sai khác còn lại. Đề xuất cải tiến thêm đưa vào hàng chờ theo thứ tự.
@@ -17,6 +19,29 @@
 | 63 | 37 | 8 | 11 | 4 | 3 |
 
 [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223) · [Hàng chờ 224](#thay-doi-224)
+
+<a id="auto-audit224"></a>
+## Auto · Rà soát mã và giao diện 224 · 31/12/2026
+
+Đối chiếu màn hình Rinachi 224 đang chạy ở 1920 × 1032 với giao diện SD Studio. Ảnh liên kết dưới đây là của SD Studio. Đọc mã 224 trong `Desktop\dichnguoc\studio_224\features\automation` và `v2`, từ thao tác trên màn hình đến dữ liệu đưa vào tiến trình xử lý.
+
+| Trạng thái | Phần đối chiếu | Kết quả |
+|---|---|---|
+| ✅ | [Quy trình](bin/ht224/desktop-home.png), [kho mẫu](bin/ht224/final-templates.png), [sơ đồ 8 khối](bin/ht224/desktop-editor.png) | Đối chiếu `page.GraphView`, `GraphScene.nearest_input_port`, `ui_icons`, `redesign.TemplateDialog`. Sửa icon, nhóm khối, kéo thả đúng vị trí, bắt cổng tương thích trong 34 px và Ctrl + lăn chuột để thu phóng. |
+| ✅ | [Hàng đợi](bin/ht224/queue-filled.png), [lịch](bin/ht224/plan-filled.png), [lịch sử](bin/ht224/history-filled.png) | Kiểm tra với dữ liệu mẫu và thanh cuộn. Đối chiếu `ui.Controller.tick/enqueue/save_plan`, `scheduling.identity/due/mark` và `page.AutomationWorkspace._schedule_config`. Sửa lịch [định kỳ](bin/ht224/inspect-schedule-0.png), [ngày](bin/ht224/inspect-schedule-1.png), [tuần](bin/ht224/inspect-schedule-2.png), [tùy chọn](bin/ht224/inspect-schedule-3.png). Đổi vị trí khối không làm mất nhận diện lịch. Thử một mốc đến hạn rồi kiểm tra lại, chỉ chạy một lần. |
+| ✅ | Luồng dữ liệu của 36 mẫu | Đối chiếu `templates.make_recipe`, `validation.runnable_graph`, `engine.execute_workflow`, `operations.task_profile`. Kiểm tra cấu trúc cả 36 mẫu. Sửa nhánh kích hoạt, gom kết quả nhánh điều kiện, nguồn bộ/tập, ưu tiên SRT sẵn có và tương thích dữ liệu cũ. Chưa chạy xuyên suốt cả 36 mẫu với dịch vụ thật. |
+| ✅ | [Video đầu vào](bin/ht224/final-video.png), [lồng tiếng](bin/ht224/final-dub.png), [kết xuất](bin/ht224/final-render.png) | Đối chiếu `configuration.configure`, `workflow._transcode/_render_projects`, `library_sources`, `library_output`. Sửa thứ tự tự nhiên, ghép SRT theo tên, tắt tiếng gốc ở mức 0, thông số giọng đọc, phụ đề ghi lên hình, định dạng và thư mục xuất. |
+| ✅ | [Kiểm thử Release](bin/ht224/auto224-final.log) · [Media](bin/ht224/auto224-media.log) · [Tích hợp](bin/ht224/auto224-desk.log) | Đạt 224/224 bài kiểm thử hồi quy liên quan, gồm Auto và các mô-đun dùng chung. Chạy mô-đun Qt lấy từ EXE qua chương trình thử và worker thật. Chạy hai video + SRT đảo thứ tự, kiểm tra hai kết quả khi bỏ qua STT, xuất và giải mã MP4/MOV/MKV/WebM. Chạy thêm Kho → dự án → xuất → lưu Kho, STT âm thanh thật và lồng tiếng tạo MP4 có AAC. |
+| 🧪 | [Đăng video](bin/ht224/final-youtube.png) và máy khác | YouTube, Facebook, TikTok và API ở chế độ thử. Chưa xác thực OAuth hoặc đăng công khai. SD yêu cầu xác nhận riêng khi đăng thật, chưa hỗ trợ đăng thật theo lịch. Chưa thử Windows thứ hai. |
+| ✅ | [Chờ lượt tiếp theo](bin/ht224/waiting224.png) | Đối chiếu `ui.Controller.toggle_mode/run_current/tick/finished/stop_mode` và `ActiveView.finish`. Bật Auto từ sơ đồ xử lý khối Bắt đầu, giữ khóa chỉnh sửa và chờ lịch hoặc hàng đợi. Bài thử thêm việc sau lượt đầu, kiểm tra thực thi đúng một lượt rồi tắt và mở khóa. Khi đến hạn trong lúc bận, lịch vào hàng đợi đúng một lần. |
+| ✅ | [Giọng và hồ sơ clone](bin/ht224/profile224.png) | Đối chiếu `configuration.configure/save_voice` và `operations.task_profile`. Chọn nguồn, ngôn ngữ, giọng hoặc nhập mã. Hồ sơ chọn theo mã cục bộ, không lưu đường dẫn máy vào sơ đồ. Kế thừa Thiết lập chung khi không tùy chỉnh. Kiểm tra ba khối TTS, Lồng tiếng, Review, đầu vào hồ sơ bị thiếu và đổi nguồn. [Thử VieNeu](bin/ht224/auto224-profile.log) với mẫu Windows tổng hợp dài 6,04 giây, xuất WAV mono 24 kHz 16 bit dài 3,20 giây. |
+
+### Đề xuất sau Auto · Chưa triển khai
+
+| Ưu tiên | Ý tưởng khác Rinachi | Lý do và cách kiểm chứng nếu được duyệt |
+|---|---|---|
+| 1 | [ ] Xem trước các mốc chạy tiếp theo khi sửa lịch | Giúp phát hiện trùng giờ và nhầm ngày trước khi bật. So từng mốc hiển thị với nhật ký chạy thử theo ngày, tuần và danh sách ngày riêng. |
+| 2 | [ ] Xem trước danh sách ghép video và SRT trước khi đưa vào hàng đợi | Giúp nhận ra tập thiếu phụ đề hoặc nhiều tệp trùng tên. Thử với tập 2, tập 10, tệp trùng và tệp thiếu. |
 
 <a id="auto-layout224"></a>
 ## Auto · Đối chiếu bố cục và thanh cuộn 224 · 31/12/2026
@@ -424,7 +449,7 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 
 | Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
 |---|---|---|---|
-| AU01 | ✅ | Lịch và nhật ký Auto | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
+| AU01 | ✅ | [Lịch và nhật ký Auto](#auto-audit224) | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
 | AU02 | ✅ | [Auto nhiều nguồn](#ht-au224) | Chọn Kho và tập theo bộ, ghép phụ đề theo tên, đăng ký kết quả, theo dõi lời thoại và khóa thao tác khi chạy. Đăng mạng thuộc AU03 |
 | AU03 | 🧪 | [Đăng video](#anh-au03-224) · [Bố cục và thanh cuộn Auto](#auto-layout224) | Đã thử truyền tệp, bìa, chia khối và tiếp tục YouTube trên máy chủ thử. Còn xác thực và đăng thật trên tài khoản được phép. |
 | AU04 | 🧪 | [Chạy máy khác](#portable-223) | Đã thử bản di động không có Python trên PATH. Còn kiểm tra lịch cũ và Windows máy thứ hai |

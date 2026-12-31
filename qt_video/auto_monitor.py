@@ -89,6 +89,10 @@ QFrame#autoSpeechMonitor QPlainTextEdit {background:#121d2b;border:1px solid #34
     def start(self,graph):
         self.nodes={node["id"]:node for node in graph["nodes"]}
         self.log.clear()
+        self.file.clear()
+        self.title.setText("Tiến độ tệp / bước")
+        self.graph.hide()
+        self.status.setText("Đang chuẩn bị")
         self.key=""
         self.bar.setValue(0)
         self.show()

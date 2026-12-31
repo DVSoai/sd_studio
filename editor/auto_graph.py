@@ -66,7 +66,9 @@ def uid():
     return uuid4().hex
 
 def node(kind,index):
-    return dict(id=uid(),kind=kind,x=80+420*(index%4),y=80+300*(index//4),inputs={},value="",options=schedule_options() if kind=="schedule" else {})
+    options=schedule_options() if kind=="schedule" else {}
+    if kind=="convert":options.update(quality="Cân bằng",burn_subtitles=False,use_external_audio=True)
+    return dict(id=uid(),kind=kind,x=80+420*(index%4),y=80+300*(index//4),inputs={},value="",options=options)
 
 def graph(title="Quy trình mới",recipe=""):
     nodes=[]

@@ -12,6 +12,20 @@ from auto_publish import upload
 
 
 class Extensions(unittest.TestCase):
+    def test_shared_speech_settings(self):
+        from auto_worker import block_options
+        n=node("dub",0)
+        n["options"]=dict(custom=False,engine="edge",speed=62,original_volume=24)
+        prefs={"voiceover-speed":"127","voiceover-translation":"none","voiceover-gap-ms":"250"}
+        with patch("auto_worker.preference",side_effect=prefs.get):
+            shared=block_options(n)
+            self.assertEqual((shared["speed"],shared["gap"],shared["original_volume"]),(127,250,24))
+            self.assertFalse(shared["translate"])
+            self.assertNotIn("engine",shared)
+            n["options"]["custom"]=True
+            self.assertEqual(block_options(n)["speed"],62)
+            self.assertEqual(block_options(n)["engine"],"edge")
+
     def test_split(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

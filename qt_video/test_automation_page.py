@@ -39,6 +39,68 @@ class AutoTest(unittest.TestCase):
         self.app.processEvents()
         self.tmp.cleanup()
 
+    def test_voice_options_224(self):
+        from PySide6.QtWidgets import QComboBox
+        import voice_profiles
+        from unittest.mock import patch
+        from auto_worker import block_options
+        import json
+        p=self.page
+        root=Path(self.tmp.name)/"SD Studio"/"TTS"/"create voice"
+        sample=root/"test-01"/"reference.wav"
+        sample.parent.mkdir(parents=True)
+        sample.touch()
+        sample.with_name("profile.json").write_text(json.dumps(dict(name="Test",created_at="2026",duration_seconds=5)))
+        with patch.object(voice_profiles,"ROOT",root),patch.dict(os.environ,LOCALAPPDATA=self.tmp.name):
+            for kind in ("dub","tts","review-ai"):
+                g=graph("test","text tts" if kind=="tts" else "video "+kind)
+                g["nodes"][2]["options"]["custom"]=True
+                p.edit(g)
+                n=p.g["nodes"][2]
+                p.inspect(n)
+                def combo(name):
+                    return next(p.props.itemAt(i).widget() for i in range(p.props.count()) if isinstance(p.props.itemAt(i).widget(),QComboBox) and p.props.itemAt(i).widget().objectName()==name)
+                source=combo("autoVoiceSource")
+                voice=combo("autoVoiceProfile")
+                source.setCurrentText("vieneu")
+                voice.setCurrentIndex(voice.count()-1)
+                self.assertEqual(n["options"]["clone_id"],"test-01")
+                self.assertEqual(block_options(n)["_reference"],str(sample.resolve()))
+                source.setCurrentText("capcut")
+                self.assertNotIn("clone_id",n["options"])
+                self.assertGreater(voice.count(),1)
+                voice.setCurrentIndex(1)
+                self.assertEqual(n["options"]["Voice" if kind=="review-ai" else "voice"],voice.itemData(1)[0])
+                voice.setEditText("test-manual")
+                self.assertEqual(n["options"]["Voice" if kind=="review-ai" else "voice"],"test-manual")
+                n["options"].update(Engine="vieneu",engine="vieneu",clone_id="removed-profile")
+                with self.assertRaisesRegex(ValueError,"Thiếu hồ sơ"):block_options(n)
+                n["options"].update(Engine="vieneu",engine="vieneu",clone_id="../bad")
+                with self.assertRaises(ValueError):block_options(n)
+
+    @unittest.skipUnless(os.getenv("SD_AUTO_SAMPLE"),"Requires local video")
+    def test_auto_watches_after_manual_run(self):
+        p=self.page
+        g=graph("test","video convert")
+        g["nodes"][1]["value"]=str(Path(os.environ["SD_AUTO_SAMPLE"]).resolve())
+        p.edit(g)
+        p.run_current()
+        self.assertEqual(self.wait()["status"],"Hoàn tất")
+        self.assertTrue(p.enabled and p.guard.locked and p.stop.isVisible())
+        self.assertFalse(p.stack.widget(4).isEnabled())
+        self.assertEqual(p.stack.currentIndex(),5)
+        p.db["queue"].append(dict(graph=g,output=""))
+        p.tick()
+        self.assertTrue(p.active)
+        self.assertEqual(self.wait()["status"],"Hoàn tất")
+        self.assertEqual(len(p.db["history"]),2)
+        p.tick()
+        self.assertIsNone(p.active)
+        p.stop.click()
+        self.assertFalse(p.enabled or p.guard.locked)
+        self.assertTrue(p.stack.widget(4).isEnabled())
+        self.assertEqual(p.stack.currentIndex(),4)
+
     def test_activity_layout_224(self):
         from PySide6.QtWidgets import QScrollArea,QTableWidget,QSpinBox,QCheckBox
         p=self.page
@@ -181,6 +243,140 @@ class AutoTest(unittest.TestCase):
         grid.cellDoubleClicked.emit(0,0)
         self.assertEqual(captured,[event["message"]])
         self.assertEqual(p.chosen(3),record)
+
+    def test_recipe_dataflow(self):
+        from auto_graph import executable_graph
+        from auto_worker import join, expand
+        paths=[]
+        for name in ("Tập 2","Tập 10"):
+            base=Path(self.tmp.name)/name
+            for ext in (".mp4",".srt"):base.with_suffix(ext).write_bytes(b"test")
+            paths.append(str(base))
+        for _,title,recipe in RECIPES:
+            g=graph(title,recipe)
+            for n in g["nodes"]:
+                if n["kind"] in ("video","library","audio","srt","text","download-urls","project","current-project","episodes","folder"):
+                    n["value"]={"episodes":"1234","folder":self.tmp.name}.get(n["kind"],paths[0]+".mp4")
+            self.assertTrue(ordered(executable_graph(g)))
+        g=graph("Đối chiếu","video srt edit")
+        _,v,s,task,end=g["nodes"]
+        self.assertEqual(v["inputs"],s["inputs"])
+        self.assertEqual(task["inputs"],{"v":v["id"],"s":s["id"]})
+        source={v["id"]:[dict(v=f+".mp4") for f in paths],s["id"]:[dict(s=f+".srt") for f in reversed(paths)]}
+        matched=join(task,source)
+        self.assertEqual([r["s"] for r in matched],[f+".srt" for f in paths])
+        s["inputs"]={"f":v["id"]}
+        task["inputs"]={"s":s["id"]}
+        restored=executable_graph(g)
+        self.assertEqual(restored["nodes"][3]["inputs"],{"v":v["id"],"s":s["id"]})
+        self.assertEqual(s["inputs"],{"f":v["id"]})
+        folder=graph("Xếp tập","folder convert")["nodes"][1]
+        folder["value"]=self.tmp.name
+        self.assertEqual([row["_src"] for row in expand(folder,[{}])],[p+".mp4" for p in paths])
+
+    def test_trigger_isolation(self):
+        from auto_graph import node,executable_graph,plan_time,mark_schedule
+        from copy import deepcopy
+        p=self.page
+        g=graph("Nhiều nguồn","text save")
+        g["nodes"][1]["value"]="Thủ công"
+        clock=node("schedule",4)
+        clock["options"].update(Mode="interval",unit="minutes",Minutes=5,start_at="2026-12-26T10:00:00")
+        text=node("text",5)
+        text.update(value="Hẹn giờ",inputs={"f":clock["id"]})
+        save=node("save",6)
+        save["inputs"]={"t":text["id"]}
+        g["nodes"].extend([clock,text,save])
+        p.edit(g)
+        p.enqueue(2)
+        self.assertEqual(len(p.db["plans"]),1,p.status.text())
+        p.enqueue(2)
+        self.assertEqual(len(p.db["plans"]),1)
+        p.db["plans"].append(deepcopy(p.db["plans"][0]))
+        self.assertFalse(p.db["schedule"])
+        now=datetime(2026,12,26,10)
+        p.queue_due(now)
+        p.queue_due(now)
+        self.assertEqual(len(p.db["queue"]),1)
+        branch=p.db["queue"][0]["graph"]
+        self.assertEqual([n["kind"] for n in branch["nodes"]],["schedule","text","save"])
+        self.assertEqual(branch["nodes"][1]["value"],"Hẹn giờ")
+        self.assertEqual([n["kind"] for n in executable_graph(g,[g["nodes"][0]["id"]])["nodes"]],["start","text","save","done"])
+        p.queue_due(datetime(2026,12,26,10,5))
+        self.assertEqual(len(p.db["queue"]),1)
+        self.assertEqual(p.db["plans"][0]["next"],"2026-12-26 10:10:00")
+        options=dict(Mode="dates",runs=["2026-12-26 09:00","2026-12-26 09:05","2026-12-29 10:00"])
+        self.assertLess(plan_time(options,now),now)
+        mark_schedule(options,now)
+        self.assertEqual(len(options["completed_runs"]),2)
+        self.assertEqual(plan_time(options,now),datetime(2026,12,29,10))
+
+    def test_schedule_while_busy_224(self):
+        from unittest.mock import patch
+        p=self.page
+        g=graph("Hẹn giờ","text save")
+        start=g["nodes"][0]
+        start.update(kind="schedule",options={"Mode":"dates","runs":["2024-01-01 09:00"]})
+        g["nodes"][1]["value"]="Mốc đến hạn trong lúc bận"
+        p.edit(g)
+        p.db["schedule"]=True
+        p.enabled=True
+        p.active={"graph":g}
+        try:
+            with patch.object(p,"start") as launch:
+                p.tick()
+                p.tick()
+                launch.assert_not_called()
+                self.assertEqual(len(p.db["queue"]),1)
+                p.active=None
+                p.tick()
+                p.tick()
+                launch.assert_called_once()
+                self.assertFalse(p.db["queue"])
+        finally:
+            p.active=None
+            p.enabled=False
+            p.sync_mode()
+
+    def test_drop_and_snap(self):
+        from PySide6.QtCore import QPointF
+        p=self.page
+        p.edit(graph("Cổng","video convert"))
+        p.canvas.dropped.emit("schedule",QPointF(450,640))
+        self.app.processEvents()
+        self.assertEqual(p.selected["kind"],"schedule")
+        self.assertEqual(len(p.g["nodes"]),5)
+        self.assertEqual(p.selected["x"],300)
+        src,dst=[p.canvas.blocks[n["id"]] for n in p.g["nodes"][1:3]]
+        for scale in (.25,.75,1.4):
+            p.canvas.resetTransform()
+            p.canvas.scale(scale,scale)
+            point=dst.pos()+dst.port(0,"v")
+            self.assertEqual(p.canvas.nearest(src,"v",point+QPointF(31/scale,0)),(dst,"v"))
+            self.assertNotEqual(p.canvas.nearest(src,"v",point+QPointF(36/scale,0)),(dst,"v"))
+
+    def test_schedule_inspector(self):
+        from PySide6.QtWidgets import QComboBox,QTableWidget,QPushButton
+        p=self.page
+        p.edit(graph("Lịch","text save"))
+        p.add_node("schedule")
+        p.split.setSizes([200,900,245])
+        body=p.props.parentWidget()
+        for i in (0,1,2,3):
+            for _ in range(4):self.app.processEvents()
+            combo=next(c for c in body.findChildren(QComboBox) if c.isVisible() and c.findData("dates")>=0)
+            combo.setCurrentIndex(i)
+            for _ in range(4):self.app.processEvents()
+            self.assertLessEqual(body.width(),body.parentWidget().width(),i)
+        def click(label):
+            next(b for b in body.findChildren(QPushButton) if b.text()==label and b.isVisible()).click()
+        click("Thêm mốc")
+        click("Thêm mốc")
+        table=next(t for t in body.findChildren(QTableWidget) if t.isVisible())
+        self.assertEqual(table.rowCount(),1)
+        table.selectRow(0)
+        click("Xóa mốc đã chọn")
+        self.assertEqual(table.rowCount(),0)
 
     def test_catalog(self):
         self.assertEqual(len(RECIPES),36)
