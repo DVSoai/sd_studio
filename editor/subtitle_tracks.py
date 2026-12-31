@@ -82,7 +82,7 @@ def export_srt(path, clips, *, replace=False):
         write_cues(path, rows)
 
 
-def publish_srt(path, cues, *, expected=...):
+def publish_srt(path, cues, *, expected=..., register=True):
     """Write user exports beside the destination. Internal jobs still use exclusive write_cues."""
     from tempfile import TemporaryDirectory
     from pathlib import Path
@@ -98,6 +98,8 @@ def publish_srt(path, cues, *, expected=...):
         if expected is not ... and file_state(path) != expected:
             raise ValueError("Tệp phụ đề đã thay đổi trong lúc xử lý. Hãy chọn lại nơi lưu.")
         stage.replace(path)
+    if not register:
+        return
     try:
         from media_picker import remember
         remember(3,[path])

@@ -425,13 +425,7 @@ class Catalog:
                 if len(data)<=2097152 and not any(k in data.lower() for k in (b"token=",b"signature=",b"cookie",b"authorization",b".m3u8")):
                     directory.mkdir(parents=True,exist_ok=True)
                     atomic(path,data)
-                    entries=sorted(directory.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
-                    try:budget=max(1,min(4096,int((self.root/"catalog-cache-mb.txt").read_text("utf-8-sig"))))*1048576
-                    except (ValueError,OSError):budget=200*1048576
-                    used=0
-                    for i,entry in enumerate(entries):
-                        used+=entry.stat().st_size
-                        if i>=128 or used>budget:entry.unlink(missing_ok=True)
+                    prune_catalog(self.root)
             except OSError:pass
         return obj
 
@@ -560,6 +554,20 @@ class Catalog:
             for x in rows:
                 x["title"]=cache.get(x["title"]) or x["title"]
         return data
+
+
+def prune_catalog(root):
+    directory=root/"catalog-v1"
+    try:
+        entries=sorted(directory.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+        try:budget=max(1,min(4096,int((root/"catalog-cache-mb.txt").read_text("utf-8-sig"))))*1048576
+        except (ValueError,OSError):budget=200*1048576
+        used=0
+        for i,entry in enumerate(entries):
+            used+=entry.stat().st_size
+            if i>=128 or used>budget:entry.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def direct_mp4(url,dest,result,report):

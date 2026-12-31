@@ -1,10 +1,18 @@
 # SD Studio
 
-**Chuẩn đối chiếu hiện tại là Rinachi 1.0.0.216.**
+**Chuẩn đối chiếu hiện tại là Rinachi 1.0.0.224.**
 
-Giai đoạn 1 dùng Python/PySide6 cho EXE chính, cửa sổ và điều hướng. Mở `bin/Release/SD Studio.exe`. Giữ `SDStudioRuntime` và `SDStudio.Services.exe` cạnh EXE. Dịch vụ .NET còn xử lý dữ liệu và các hộp thoại cũ. Xem [kiến trúc và kiểm thử](DESKTOP-QT.md).
+Mở `bin/Release/SD Studio.exe`. Cửa sổ chính, điều hướng, các tiện ích hệ thống và thiết lập chạy bằng Python/PySide6. Giữ thư mục `SDStudioRuntime` và tài nguyên đi kèm. Xem [kiến trúc và kiểm thử](DESKTOP-QT.md).
 
-Mã nguồn chính nằm trong src, giao diện tải video Qt trong qt_video, trình biên tập trong editor. Giữ nguyên cấu trúc assets, AI và tools để ứng dụng tìm thấy tài nguyên.
+Mã Qt nằm trong `qt_video`, trình biên tập và các bộ xử lý trong `editor`. Giữ nguyên cấu trúc assets, AI, src/Tools và tools để ứng dụng tìm thấy tài nguyên.
+
+## Soạn lời thoại và biên tập SRT thủ công
+
+Nhấp phải **Phụ đề** trên thanh bên để mở một trong hai công cụ. Nhấp trái vẫn vào trình chỉnh phụ đề theo timeline.
+
+- **Soạn lời thoại** mở video hoặc âm thanh bằng ứng dụng mặc định. Nghe, nhập lời và lưu TXT.
+- **Biên tập SRT đa ngôn ngữ** giữ mốc của tệp gốc. Chọn ngôn ngữ đích, nhấp đúp từng hàng để điền bản dịch rồi chọn **Lưu bản biên tập**. **Lưu các bản SRT** chỉ xuất những ngôn ngữ đã có đủ câu. Bỏ trống thư mục lưu để xuất cạnh tệp gốc.
+- Bản nháp chỉ tồn tại trong phiên làm việc. Nếu đổi tệp gốc mà số câu bằng nhau, hãy kiểm tra lại nội dung bản nháp trước khi xuất.
 
 ## Dịch truyện Qt · DESIRES
 
@@ -79,7 +87,7 @@ Mở `bin/Release/SD Studio.exe` → Tải video → Douyin. Giao diện dùng Q
 
 ## Build trên Windows
 
-Cần .NET Framework 4.8, Windows PowerShell và Python. Chạy từ thư mục dự án.
+Cần PowerShell và Python có các phụ thuộc của dự án. Chạy từ thư mục dự án.
 
 ```powershell
 python -m pip install -r editor/requirements.txt pyinstaller

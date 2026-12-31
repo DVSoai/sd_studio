@@ -46,7 +46,9 @@ class WebCases(unittest.TestCase):
                 prompts=list(map(str,range(17)))
                 self.assertEqual(web.reply(self.profile,web.GEM,prompts,self.root),prompts)
                 self.assertEqual(len({c.args[0] for c in m.call_args_list}),2)
-                self.assertEqual(sum(c.args[4] for c in m.call_args_list),8)
+                self.assertEqual(sum(c.args[4] for c in m.call_args_list),len(prompts))
+                self.assertLessEqual(m.call_args_list[0].args[4],4)
+                for call in m.call_args_list:self.assertLessEqual(len(call.args[3]),call.args[4])
 
     def test_challenge_blocks_replay(self):
         with patch("web_sessions.run_lane",return_value=[("verify","")]) as m:
@@ -66,7 +68,7 @@ class WebCases(unittest.TestCase):
                 web._health(state,n,"network")
                 self.assertEqual(state.value(f"until/{n}"),0)
                 web._health(state,n,"network")
-                self.assertEqual(state.value(f"until/{n}"),10000+(60 if n else 15))
+                self.assertEqual(state.value(f"until/{n}"),10000+(90 if n else 15))
 
     def test_login_and_logout(self):
         a,b=[web.folder(self.profile,web.CHAT,n) for n in (1,2)]

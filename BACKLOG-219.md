@@ -16,9 +16,90 @@
 
 | Tổng mục | ✅ Đã xử lý | 🟨 Một phần | 🧪 Cần kiểm tra | ⬜ Chưa xử lý | ⏸ Tạm hoãn |
 |---:|---:|---:|---:|---:|---:|
-| 63 | 37 | 8 | 11 | 4 | 3 |
+| 63 | 34 | 7 | 15 | 4 | 3 |
 
-[Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Thay đổi 223 để sau](#thay-doi-223) · [Hàng chờ 224](#thay-doi-224)
+[Kết quả FE và Web 224](#fe-web-224) · [Rà soát trước HT04](#ra-soat-ht04) · [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Drawer 223](#thay-doi-223) · [Thay đổi 224](#thay-doi-224)
+
+<a id="fe-web-224"></a>
+## FE09, FE11, drawer và dịch Web · 31/12/2026
+
+Bản Release 10:15:26, SD Studio.exe SHA-256 `F68AB95B591D351627C6B6018E9AB64AA81D199DD5D11625E79BAF985B423E17`. So mã biên dịch 160 module có nguồn trực tiếp trong editor và qt_video, bỏ đường dẫn biên dịch, khớp 160/160. Đã đọc mã 224 tại `Desktop\dichnguoc\studio_224` và phần speech_to_text đã được người dùng cung cấp ở dạng Python. Lượt này đối chiếu theo mã, không chạy Rinachi song song. Các nhận xét trong phần rà soát trước HT04 và đính chính HT04 ở dưới là trạng thái trước lượt sửa này.
+
+| Nhóm | Mã 224 và thay đổi trong SD | Kiểm tra |
+|---|---|---|
+| FE09 | film_review.profiles, settings, renderer._ask. Sửa catalog và chỉ dẫn theo phim, hình ảnh và ẩm thực. Hai ID visual_scenes và visual_video_review cùng dùng quan sát hình ảnh kể cả khi Fast Edit chuyển cảnh thành SRT. Làm mới phiên bản bộ nhớ đệm lời dẫn. | Kiểm tra prompt cuối với ba ID hình ảnh và thử viết Review, Review tóm tắt bằng Gemini Web. Chưa chấm lời dẫn trên mọi thể loại. |
+| FE11 | film_review.renderer._complete_narration và render_film_review. Tách ngưỡng chữ 115% khỏi ngưỡng giọng 118%. Bỏ đường hạ sàn 60%. Đo giọng đã tạo, thử rút lời và đọc lại tối đa hai lần khi vượt nhiều. Nhánh cho phép căn tốc độ vẫn có thể căn bản cuối. | Piper thật. Hệ số 1,115× cho đúng 3.680 ms. Với cửa sổ 2.792 ms, bản đầu 4,07 giây được rút còn câu kết và đọc lại thành 1.351 ms. Đây là thử giới hạn, chưa đánh giá khả năng giữ đủ ý trên phim dài. |
+| 223-01, 223-02 | fast_edit.page.layout_drawer, fast_edit.ui.build trong bản 224. Bảng phải dựa trên body và vùng xem trước căn giữa. | Qt Windows 45/45 trường hợp đúng chiều rộng và không tràn ngang bảng phải. Đo thêm 10/10 lần kéo video ngang, dọc đúng tọa độ. |
+| 224-02 đến 224-06 | web_health.failed, direct_voiceover.translate_direct, llm_translation.stage_requester, online_profiles.translate, online_parallel.AdaptiveWindow và ProviderGate.failed. Xem [bảng 224](#thay-doi-224). | Gemini Web khách thật 5/5 câu Anh → Việt. Giả lập mất kết nối, tài khoản vừa bị đưa vào thời gian chờ, hạn mức và giữ câu hợp lệ khi một tab lỗi. Chưa xác nhận nhịp từng tab và đăng nhập nhiều tài khoản thật. |
+
+**Kiểm thử EXE** với cùng video mẫu tự tạo 640 × 360, SRT 5 câu và giọng Piper vi_VN-vais1000-medium. Chạy riêng 3 lượt Gemini Web và 3 lượt cục bộ với SRT Việt. Cả 6 tệp có 528 khung H.264 ở 24 fps, dài 22 giây, AAC 22,023 giây. Mức đỉnh dưới đây do FFmpeg volumedetect đo trên MP4 cuối.
+
+| Lượt Gemini Web | Lời dẫn hoặc phụ đề | Đỉnh | Tệp trong bin/ht224/real224/exports |
+|---|---|---|---|
+| Review | 16,159 giây | −3,9 dB | train - Fast Edit.mp4 |
+| Review tóm tắt | 13,974 giây | −3,7 dB | train - Fast Edit (1).mp4 |
+| Lồng tiếng | spoken.srt đủ 5 câu, giữ mốc bắt đầu, kết thúc theo giọng | −3,9 dB | train - Fast Edit (2).mp4 |
+
+**Nhật ký** trong bin/ht224. fe224b.log và revision224final.log ghi 78 + 39 kiểm tra đạt. frozen224.log ghi 36 bài chạy lại bằng mã trích từ EXE, không cộng trùng. Xem thêm ui224b.log, drag224.log, pace224.log, live224.log và local224.log.
+
+<a id="ra-soat-ht04"></a>
+## Rà soát trước HT04 · Rinachi 224 · 31/12/2026
+
+Dấu ✅ xác nhận phần việc đã nêu trong từng dòng. Chỉ so sánh giao diện hoặc đọc mã chưa đủ để kết luận mọi trường hợp đều giống nhau. Các hàng 222, 223 và 224 là bảng chi tiết, không cộng lặp vào tổng 63 mục.
+
+| Mã | Kết luận sau khi đọc lại |
+|---|---|
+| EV04 | Đúng về giới hạn nhập. Mã `rnv.py` và `edit_project_key.py` cần khóa được cung cấp hoặc lưu trước. Hai lần mở thành công trên máy đã cấu hình không chứng minh máy sạch tự mở được. Không gắn khóa của ứng dụng khác vào SD. EV05 vẫn hoãn. |
+| FE09, FE11 | Đúng một phần. SD dùng ngưỡng 1,05 / 1,15 và hạ sàn tới 60% trong một số lần thử. `render_review_passages` vẫn kiểm tra giọng thật và căn tốc độ. `film_review.renderer._complete_narration` của 224 đo thời lượng, kiểm tra đuôi im lặng, thử rút lời và có đường trả văn bản sau khi hết lượt. Mã 224 tại dòng 32, 365 và 710 cho phép tỷ lệ 1,18 và truyền preserve_narration_pace=False. Nhánh khóa tốc độ mới truyền allow_speedup=False vào voiceover.renderer._fit_duration và báo ReviewPaceError khi vượt mốc. SD cũng có 1,18 ở bước căn âm. Không nhầm với 1,05 / 1,15 ở bước giới hạn chữ. |
+| ST04, AI01 | Đúng về khác biệt với 224. SD đã giữ câu đúng và thử lại câu thiếu trong `dialogue_translation.py`. Còn kiểm tra và xử lý theo từng mục [224-02 đến 224-06](#thay-doi-224). Không áp quy tắc 90/180/300 giây cho mọi loại lỗi vì `WebHealth.failed` còn các nhánh khác. |
+| FE04, FE05 | Bảng phải SD còn dùng 270 px hoặc một phần ba chiều rộng, tối đa 500 px. Bản 224 kế thừa 24% vùng body, giới hạn 270–340 px, mặc định 300 px. Còn thử căn preview, tọa độ kéo. [Chi tiết 223](#thay-doi-223). |
+| MA04, MA05, EV02 | Giữ bằng chứng lần thử trước. Chưa thử lại MangaKatana, đo lại nét chữ truyện hoặc đo lại sai số màu chuyển cảnh trong đợt rà soát này. EV02 vẫn 🟨. |
+| FE08, 222 | Có ghép lời theo khoảng nghỉ và giới hạn 600 ký tự, xử lý âm bằng khối 480 mẫu, ghi spoken.srt, lọc lời hát, kiểm tra nhiều cửa sổ, gói lời dẫn và chống lặp. Công cụ đo có đọc spoken.srt và .review-timing.json. 222-02 vẫn cần WAV đối chứng. Không tính đây là phép thử phim mới. |
+| HT03 | Nhận xét còn WinForms đã cũ. Bản Release đã bỏ tiến trình dịch vụ, mở thử trực tiếp và qua 234 bài kiểm tra. Phần máy chủ thuộc HT06. |
+| Hàng chờ | 223-01…03 và 224-02…06 chưa triển khai đầy đủ. TV05…08 là đề xuất sau TV04. Giữ các mục thử thực tế và mục tạm hoãn theo bảng bên dưới. |
+| HT04 | [Đã kiểm thử bản Release](#ht04-224). Đã chụp giao diện Phụ đề đang hoạt động của 224. Hai module `transcript.page` và `srt.workspace` có trong bản 224 nhưng không được đăng ký trong `StudioHub._build_pages` hoặc `navigate`. Không nhầm với nút dịch tự động trong Auto. |
+
+### Đối chiếu bản đính chính sau khi hoàn thành HT04
+
+| Hạng mục | Kết luận và căn cứ |
+|---|---|
+| Bản Release | Nhận xét lúc 09:07 đã cũ. Sau khi build HT04 lúc 09:50:29, so 160 module Python có trong gói và có tệp nguồn trực tiếp ở editor hoặc qt_video. Cả 160 trùng sau khi bỏ đường dẫn biên dịch. Kiểm tra này không bao gồm mọi tài nguyên ngoài EXE. |
+| FE09 · Hồ sơ | Đúng về khác biệt. Catalog SD có 3 hồ sơ, ghi chú chinese_movie_story dài 199 ký tự. Mã 224 có hướng dẫn chung dài hơn trong film_review/profiles. Chưa thể suy ra chất lượng lời dẫn chỉ từ độ dài ghi chú. |
+| FE09 · Đọc cảnh | Đã xác nhận lệch ID trong review_direction. Edit Video đặt source=visual nên bỏ chỉ dẫn phim thoại. Fast Edit tạo visual-scenes.srt, gọi auto_worker.review rồi workflow_review.create với source=subtitle. Thử hàm trong EXE với visual_scenes trả 430 ký tự hướng dẫn phim thoại, với visual_video_review trả 0. Cần thống nhất ID và kiểm tra cả prompt cuối. Chưa sửa trong HT04. |
+| FE11 · Nhịp | Đối chiếu bytecode 224 tại film_review/renderer dòng 365, 705–713 và voiceover/renderer dòng 295–308. Không có quy tắc luôn khóa tốc độ trong luồng Review này. Ngưỡng 1,18 là điều kiện nhận thời lượng cùng kiểm tra kịch bản. Chưa kết luận thuật toán thử lại, giới hạn chữ và tốc độ cuối hai bên giống nhau. |
+| ST04 · Phục hồi câu | Thử unpack trong EXE với 2 câu. L002 giữ đúng vị trí thứ hai, ID trùng bị loại. Mảng JSON không ID được nhận khi đủ 2 phần tử, mảng thiếu bị loại. Kiểm tra chữ Hán chỉ áp dụng nguồn Trung/Nhật sang Việt, phát hiện sao chép tiếng Anh cần ít nhất 4 từ. translate_indices đưa câu lỗi lên đầu, sau ba lượt có thể tách nhóm rồi thử tiếp. Cần kiểm tra câu lỗi kéo dài có trì hoãn các lô sau hay không. |
+| AI01 · Phiên Web | Thử _health trong EXE với trạng thái giả. Bốn lỗi thường liên tiếp của tài khoản cho 0/60/60/60 giây, khách 0/15/15/15. Rinachi 224 cho tài khoản 0/90/180/300 theo WebHealth.failed dòng 139–149. Quota, xác minh và phiên khách có nhánh riêng. Chưa thử sự cố tài khoản thật. |
+| EV04 | verify-release-221.log ghi PASS cho LayersAB221.rnc và TestLayers221.rnc khi đã có khóa. Log còn lỗi ffprobe ở bước sau. Chỉ dùng hai dòng PASS để xác nhận mở dự án. |
+| MA04, MA05 | Không có kết luận mới về sai logic. Các ghi chú thử lại tải và chênh nét chữ là giới hạn của lần đo cũ, không dùng chúng làm bằng chứng lỗi triển khai. |
+
+<a id="ht04-224"></a>
+## HT04 · Soạn lời thoại và biên tập SRT thủ công · 31/12/2026
+
+| Phần | Đối chiếu Rinachi 224 và SD Studio |
+|---|---|
+| Đường mở | Thanh bên Rinachi 224 chỉ mở `features.subtitle_editor.page.SubtitleEditorPage` khi chọn Phụ đề. Không thấy hai trang thủ công được đăng ký ở `StudioHub._build_pages`, `StudioHub.navigate` hoặc nhập từ module khác. Đã chụp trang Phụ đề đang chạy, chưa có ảnh trực tiếp của hai trang ẩn trên Rinachi. SD giữ nhấp trái như trước, nhấp phải nút **Phụ đề** để chọn công cụ. Lối mở mới này dành riêng cho SD. |
+| Soạn lời thoại | Đọc `features.transcript.page.build`, `StudioHub._page`, `_card`, `open_local_file` và `save_text`. Chọn video hoặc âm thanh, yêu cầu trình phát mặc định mở tệp, nhập thủ công, kiểm tra nội dung và xuất TXT có BOM. SD giới hạn tệp mở bằng ứng dụng ngoài vào các đuôi media, không mở tệp thực thi. |
+| Biên tập SRT | Đọc `SubtitleWorkspace` từ khởi tạo, chọn đích, nạp nguồn, làm mới, sửa từng bản, chọn nơi lưu tới xuất và ghi Kho. Mặc định nguồn Trung, đích Việt. 16 ngôn ngữ, 5 loại nội dung. Hai lựa chọn nguồn và loại nội dung không tự gọi AI. Chỉ xuất các bản đủ câu, tên `<tên gốc>.<mã>.srt`, mặc định cạnh tệp gốc. Đăng ký Kho phụ đề. SD hỏi trước khi thay tệp đã có. |
+| Giao diện | Đối chiếu `tab_art.TabHero`, `studio_hub._field`, `_path_row`, `_button` và `_stamp`. Banner 178 px, icon chọn, phát, lưu 20 px. Hộp sửa 1040 × 660, hàng 62 px, cột đầu 175 và 365 px chỉ đọc, cột Bản dịch sửa được. Giữ bản nháp theo ngôn ngữ trong phiên làm việc. |
+| Mốc thời gian | Đọc `subtitles._seconds`, `import_srt`, `export_srt` và `SubtitleEditDialog.translated_lines`. Nhận dấu chấm hoặc phẩy, mốc mili giây, nội dung nhiều dòng. Không dùng ngưỡng 20 ms của trình chỉnh timeline. Xuất UTF-8 BOM theo thứ tự thời gian. |
+| Đề xuất để sau | Mã 224 chỉ xóa bản nháp khi số câu thay đổi. Đổi sang phim khác có cùng số câu có thể giữ nhầm bản dịch. SD giữ quy tắc này. Cân nhắc hỏi lại theo tệp và mốc thời gian ở đợt cải tiến sau. |
+| Bản đóng gói HT04 | Đã build bin/Release/SD Studio.exe lúc 09:50:29 ngày 31/12/2026, đối chiếu module và ảnh nền trong gói. Đã mở trang biên tập SRT qua menu chuột phải trên EXE. Đã kiểm tra cả hai trang với mã trích từ EXE ở 1730 × 943. 18 bài công cụ và điều hướng, 224 bài hồi quy đều đạt. Nhật ký trong bin/ht224 gồm ht04-final.log, ht04-regression.log và ht04desk.log. |
+| Dữ liệu thử | Đã xuất loi-thoai.txt UTF-8 BOM với WAV mẫu 6,06 giây. Hộp chọn tệp và lệnh gọi trình phát ngoài được mô phỏng, chưa nghe thủ công. Đã nhập lời dịch mẫu vào bảng Qt, xuất compare212.en.srt và compare212.ja.srt, bỏ qua bản Pháp thiếu câu, xác nhận lưu vào Kho thử. Giữ đúng 500–3500, 4000–5800 và 6500–9500 ms. Kiểm thử riêng cả 16 mã ngôn ngữ bằng dữ liệu kỹ thuật. Tệp và ảnh transcript.png, srt.png, dialog.png ở bin/ht224/ht04-check. |
+
+<a id="ht03-224"></a>
+## HT03 · Cửa sổ và tiện ích hệ thống Qt · 31/12/2026
+
+| Phần | Đối chiếu và phạm vi |
+|---|---|
+| Mẫu 224 | Mở trực tiếp Rinachi 1.0.0.224, chụp và xem Cập nhật, Lịch sử phiên bản, Hỗ trợ, Tài liệu hỗ trợ và Account. Đọc các hàm trong `studio_hub`, `bootstrap/update_monitor`, `features/system_tools/{support_dialog,account_dialog,sidebar,usage_panel}` và `system_metrics` từ `Desktop/dichnguoc/studio_224`. Không gọi dịch vụ của Rinachi trong SD Studio. |
+| Khung chính | `desktop_main.Desktop` tự khởi tạo trang, nhận lệnh, báo thay đổi thiết lập và chờ tác vụ khi đóng. Bỏ phụ thuộc tiến trình WinForms, bỏ biên dịch C# và bỏ tệp dịch vụ khỏi danh mục đóng gói mới. Giữ mã cũ để tra cứu. Các lệnh thử chuyên biệt của WinForms không còn được chuyển tiếp. |
+| Thanh bên | 190 px mở rộng, 64 px thu gọn, nút thu gọn rộng 44 px. Windows API đọc CPU, RAM, lưu lượng mạng mỗi 2 giây. GPU dùng PDH. Không tính tốc độ từ bộ đếm của card mới kết nối. |
+| Cập nhật | `UpdateDialog` 610 × 355, lịch sử 620 × 480. Đọc phiên bản của SD Studio, xem thông tin phát hành và kiểm tra lại. Danh mục phiên bản chỉ cung cấp thông tin. Chỉ trình cập nhật của bản cài SD có quyền áp dụng bản đã xác minh chữ ký. |
+| Hỗ trợ | `SupportDialog` 925 × 680, tối thiểu 660 × 480, tài liệu 820 × 620 có 3 tab, sao chép tab đang mở. Hỗ trợ tài liệu cục bộ và kênh HTTPS tùy chọn, tối đa 12 liên hệ, giới hạn phản hồi 384 KiB, chờ 6 giây, hủy khi đóng. |
+| Account | 660 × 650, rộng tối thiểu 510 px, hai thẻ Credit dùng dấu SD và bốn tab. Giữ lối vào Thiết lập chung từ hồ sơ cục bộ. HT06 đang hoãn nên số dư và quyền trực tuyến chưa xác định. Các nút liên quan giao dịch, đăng xuất và làm mới tài khoản bị vô hiệu hóa. |
+| Giới hạn | Chưa có máy chủ SD để đối chứng cập nhật có ký qua mạng, lịch sử phát hành, nội dung hỗ trợ trực tuyến và tài khoản thật. Không lấy phiên, số dư, logo hoặc địa chỉ máy chủ của Rinachi. Chưa chạy trên máy Windows thứ hai. |
+| Kiểm thử HT03 | Đã so mã đóng gói với nguồn, chuyển dịch vụ cũ từ Release sang `bin/ht224/retired-ht03` để có thể khôi phục, chạy EXE trực tiếp và mở cả ba cửa sổ. 10 bài kiểm thử HT03 và 224 bài hồi quy đạt. Kiểm tra các module từ EXE, gọi trực tiếp EXE với `--test-update`, `--download`, `--qt-video-query`. Tải clip MP4 từ máy chủ thử cục bộ, kiểm tra từng byte và giải mã FFmpeg. Thử lỗi tải, tải lại và hàng đợi song song bằng dữ liệu tạm. |
+| Bằng chứng | Trong `bin/ht224` có `ht03-final.log`, `ht03-regression.log`, `ht03-download.log`, `ht03desk.log` cùng ảnh Qt Windows của các cửa sổ `update-ht03.png`, `support-ht03.png`, `documents-ht03.png`, `account-ht03.png`. Kiểm tra nút không chồng nhau ở kích thước nhỏ. Qt offscreen trên máy này thiếu phông, chỉ dùng ảnh Windows để đối chiếu. |
 
 <a id="auto-audit224"></a>
 ## Auto · Rà soát mã và giao diện 224 · 31/12/2026
@@ -65,7 +146,7 @@ Bản Release 08:36:42 đã đối chiếu mã đóng gói của 22 mô-đun v�
 | Phần | Đã đối chiếu và triển khai | Kiểm tra còn lại |
 |---|---|---|
 | Sửa ảnh | Mở bản gốc, xem bố cục, nhóm nút, thanh công cụ và lớp. Đọc MiniImageEditorDialog, _CanvasSizeDialog, ImageEditorCanvas, LayerDocument, ImageLayer, apply_adjustments, tách nền và SnapshotPreviewDialog trong mã 224. SD có trình Python Qt riêng ở thanh trên, Kho ảnh và ảnh chụp từ Fast Edit, Edit Video. | Chưa so từng pixel, từng mẫu chữ hoặc độ chính xác tách nền trên ảnh tóc và nền phức tạp. |
-| Công cụ | Di chuyển, chọn vùng, cọ, tẩy, sao chép, tách nền, chữ, cắt, màu và bộ lọc, hình và làm mờ. Kéo, đổi kích thước, khóa, ẩn, đổi thứ tự, trộn lớp, hoàn tác và làm lại. Lưu PNG, JPEG, WebP và thêm vào Kho. | Còn hai công cụ riêng của HT04 là Soạn lời thoại và SRT đa ngôn ngữ. |
+| Công cụ | Di chuyển, chọn vùng, cọ, tẩy, sao chép, tách nền, chữ, cắt, màu và bộ lọc, hình và làm mờ. Kéo, đổi kích thước, khóa, ẩn, đổi thứ tự, trộn lớp, hoàn tác và làm lại. Lưu PNG, JPEG, WebP và thêm vào Kho. | Đã bổ sung [Soạn lời thoại và SRT đa ngôn ngữ](#ht04-224). |
 | Đăng video | So giao diện Auto và bảng YouTube trên Rinachi 224. Đọc AutomationWorkspace._youtube_config, _social_publish_config, publishing_help, cover_upload, YouTubeConnectWorker.run, upload_video, upload_tiktok và upload_facebook_reels. Bổ sung hướng dẫn 5 tab, chọn ảnh từ đĩa hoặc Kho, lưu thông tin đăng nhập trong kho bảo mật Windows, tách khỏi tệp chia sẻ quy trình. | Chưa xác thực kênh thật hoặc tạo bài đăng trên các nền tảng. |
 | YouTube | Chọn kênh, quyền xem, hẹn giờ, thẻ, trẻ em, nội dung AI và ảnh bìa. Thử gián đoạn HTTP 503 sau 8 MiB, tiếp tục theo vị trí máy chủ đã nhận, kiểm tra nguyên vẹn video, chỉ khởi tạo một phiên. | Hai kênh OAuth dùng dữ liệu mô phỏng. Chưa thử hết hạn phiên tải thật. |
 | TikTok | Lấy quyền xem theo tài khoản, bật tắt tương tác, nội dung thương mại, AI và thời điểm bìa. Thử mốc 505 ms, từ chối mốc cuối video. Tệp không quá 64 MiB gửi một khối. Mẫu lớn hơn 64 MiB gửi 7 khối, đối chiếu toàn bộ dữ liệu. | Cần đối chứng trạng thái xử lý thực tế sau khi nền tảng nhận video. |
@@ -197,7 +278,7 @@ Release 31/12 lúc 07:14. Đã kiểm tra 9 module đóng gói khớp mã nguồ
 | ✅ | Fast Edit, Auto và Kho | Python nhúng, FFmpeg, FFprobe. EXE di động xuất H.264 + AAC 8,023 s và 8,000 s, tạo và đọc lại .rnv hai nguồn. |
 | ✅ | Giọng, dịch, OCR | Đã tạo tệp WAV bằng Piper và VieNeu, dịch Anh → Việt bằng M2M100 CT2, thử RapidOCR, kiểm tra Manga CPU. Whisper Base nhận được lời nhưng sai một số từ và OCR nhầm chữ O với số 0 trên mẫu. |
 | ✅ | Kiểm tra | 56 bài trên module đóng gói, kiểm thử dịch vụ và kiểm thử Qt bảy trang trên bản di động. Thử hồ sơ trống, PATH chỉ có Windows, không dùng Python hệ thống cho tiến trình ứng dụng. |
-| 🟨 | WinForms | Bỏ giao diện trùng trong dịch vụ, tám tệp nguồn nghỉ dùng được loại trong build.ps1. Bản di động không kèm trình nhúng SDVideoQt và WebLive cũ. Vẫn cần SDStudio.Services.exe cho một số tiện ích hệ thống và trao đổi trạng thái. |
+| ✅ | WinForms | [HT03](#ht03-224) đã bỏ dịch vụ WinForms trong bản build mới. Không cần tiến trình C# để trao đổi trạng thái. |
 | 🧪 | Chưa kiểm trên máy thứ hai | Windows x64 khác, driver NVIDIA/AMD/Intel, lịch Auto cũ, tài khoản thật, cơ chế đăng nhập lại, thiết bị ghi âm và bộ giọng Windows. Không mang theo tài khoản, khóa, driver hay dữ liệu dự án. |
 
 **Hướng phát hành đã chốt** — Chỉ gửi một `SD Studio Setup.exe` khi ứng dụng hoàn thiện. Chưa cài trên máy khác. Không dựng lại bản Portable 14,17 GiB mặc định. Không đưa model, tài khoản, khóa hay các gói cài lên Git.
@@ -343,28 +424,28 @@ Vị trí đọc SD dùng QSettings theo thư mục chương và tỷ lệ trong
 - Kiểm thử Qt với mã từ EXE và Kho tạm đã tìm, chọn, tải DESIRES, mở từ Kho, đọc tiếp và xuất CBZ. Thử nhiều thư mục và đổi zoom trên dữ liệu mô phỏng. Kho SD mặc định trên máy đang trống. Không nhập lịch sử hoặc ảnh từ Kho Rinachi. Không tải lại 5 chương bằng Rinachi để so từng tệp.
 
 <a id="thay-doi-224"></a>
-### Thay đổi 224 · Chờ đến lượt sau các mục đã xếp trước
+### Thay đổi 224 · Đã triển khai và kiểm tra trong lượt FE và Web
 
 Đối chiếu ngày 30/12/2026 với `Desktop\dichnguoc\analysis\224_vs_223_diff.txt`, `studio_224` và `decompiled_224\features\speech_to_text`. Tổng 634 module, 6 thay đổi, không thêm hoặc xóa. 27 tệp mã AI MCP giống hệt bản 223. Bảng này là hàng chờ bổ sung, chưa cộng vào 63 mục chính. Chưa triển khai các thay đổi STT dưới đây trong lượt AI04.
 
 | Thứ tự | Trạng thái | Module | Phần cần làm và kiểm tra |
 |---|---|---|---|
 | 224-01 | ✅ Đã ghi nhận | `studio_hub` | Chỉ tăng phiên bản tham chiếu từ 1.0.0.223 lên 1.0.0.224. SD Studio dùng phiên bản riêng. |
-| 224-02 | ⬜ | `web_health.WebHealth.failed` | Chờ 90 giây cho lỗi thứ nhất và thứ hai, 180 giây cho lỗi thứ ba, 300 giây từ lỗi thứ tư. Kiểm tra việc đặt lại bộ đếm sau khi thành công. |
-| 224-03 | ⬜ | `direct_voiceover.translate_direct` | Bỏ adaptive_limit tại lời gọi này, truyền validate và validate_item. Giữ câu đúng, chỉ gửi lại câu sai ngôn ngữ. Câu vẫn lỗi chuyển sang tự sửa từng câu, ghi số lượng và tránh chặn lô khác. |
-| 224-04 | ⬜ | `llm_translation` | Truyền validation_partial xuyên suốt stage_requester, ask, ask_cached và request. Thử lô đúng một phần, thứ tự ID và bộ nhớ đệm với 224-03. |
-| 224-05 | ⬜ | `online_profiles` | Kiểm tra available_sources trước khi lấy hồ sơ, loại nguồn đã thử và nguồn vừa bị tạm ngưng. Xử lý _StaleWebSource bằng cách chọn lại. Ghi challenged_sessions khi bị chặn, thử nguồn khác khi WebProviderSkipped, phiên khách cuối cùng nếu được phép. Giữ nguyên tài khoản. Ghi nhận OSError và shutil.Error theo thư mục hồ sơ. |
-| 224-06 | ⬜ | `online_parallel` | AdaptiveWindow khởi tạo web bằng min(4, ceiling), giữ nguyên API và TTS. ProviderGate.failed bỏ qua lỗi cô lập nguồn để không làm giảm đồng thời hoặc tăng thời gian chờ toàn bộ. Kiểm thử đồng thời khi một nguồn hết hạn mức. |
+| 224-02 | ✅ | web_health.WebHealth.failed | Lỗi thường liên tiếp của tài khoản chờ 0/90/180/300 giây. Phiên khách, hạn mức và yêu cầu xác minh có thời gian riêng. Kiểm thử với đồng hồ giả, xóa chuỗi lỗi sau thành công. |
+| 224-03 | ✅ | direct_voiceover.translate_direct | Giữ câu đúng theo ID, thử lại phần sai, chuyển câu lỗi kéo dài sang cuối đợt. Không giảm cỡ lô lồng tiếng chỉ vì một câu sai ngôn ngữ. |
+| 224-04 | ✅ | llm_translation | SD truyền phần đã nhận qua completed_prompts và nhật ký từng câu của Dialogue. Đã thử mất kết nối khi đang sửa và một tab hết hạn mức sau khi tab khác hoàn tất. Nguồn dự phòng chỉ nhận phần thiếu. |
+| 224-05 | 🧪 | online_profiles | Chọn lại nguồn nếu vừa phải chờ, loại nguồn đã thử, khách sau cùng, dừng khi cần xác minh. Ghi lỗi trình duyệt kèm đường dẫn. Đã giả lập thay đổi nguồn, lỗi sao chép và hạn mức. Chưa thử nhiều tài khoản thật. |
+| 224-06 | ✅ | online_parallel | Web bắt đầu ở min(4, trần), tăng 4 → 6 → 8, giảm khi lỗi kết nối chung. Lỗi cô lập không giảm toàn bộ. SD giãn thời điểm khởi chạy theo nhóm tab của từng trình duyệt. Chưa đo khoảng cách từng yêu cầu trên mạng. |
 
 <a id="thay-doi-223"></a>
-### Rinachi 223 · Ghi nhận để xử lý sau KH03
+### Rinachi 223 · Bảng công cụ Fast Edit
 
 Theo mô tả đối chiếu 222 → 223 người dùng cung cấp ngày 30/12/2026. Theo dõi riêng, chưa tính vào 63 mục. Không áp dụng các thay đổi dưới đây trong bản KH03.
 
 | Mã | Trạng thái | Thay đổi cần đối chiếu và kiểm thử |
 |---|---|---|
-| 223-01 | ⬜ | `features.fast_edit.page.FastEditPage.layout_drawer` (1064 → 502 byte). Khi `body.width() > 0`, đặt chiều rộng bảng phải bằng `max(270, min(340, round(body.width() * 0.24)))`, nếu chưa có chiều rộng thì dùng 300 px. Bỏ phụ thuộc vào tỉ lệ khung, kích thước preview, viewport và hàng đợi. Thử thu phóng cửa sổ, phim ngang, dọc và khi chưa có video. |
-| 223-02 | ⬜ | `features.fast_edit.ui.build` (34406 → 34366 byte). Bỏ ép `page.preview.setAlignment(Qt.AlignLeft \| Qt.AlignVCenter)`. Kiểm tra vị trí preview, vùng trống và tọa độ kéo lớp sau khi thay đổi chiều rộng. |
+| 223-01 | ✅ | FastEditPage.layout_drawer. Bảng phải bằng max(270, min(340, round(body.width() × 0,24))), dự phòng 300 px. Đo 9 tab ở 5 kích thước, sửa tràn 7 px của Bộ lọc. |
+| 223-02 | ✅ | Không ép preview sang trái. Đã đo tâm canvas và kiểm tra tọa độ sau khi kéo lớp video trên 10 tổ hợp khung ngang và dọc. |
 | 223-03 | ⬜ | `studio_hub` đổi chuỗi phiên bản tham chiếu từ `1.0.0.222` sang `1.0.0.223`. Kiểm tra nhãn phiên bản khi nâng mốc đối chiếu, giữ số phiên bản phát hành của SD Studio độc lập. |
 
 ### Để đối chiếu sau do lỗi tương ứng trên Rinachi
@@ -381,7 +462,7 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | Mã | Trạng thái | Công việc | Điều kiện hoàn tất |
 |---|---|---|---|
 | FE01 | ✅ | Xuất toàn phim với prompt mới, 11 phần giọng mới | Cả hai MP4 có 33.894 khung, 30 FPS, −12,1 LUFS. [So từng phần](bin/phase8/long219/chinese219/Compare-clockfinal221/Review-parts.csv) |
-| FE11 | 🟨 | Độ dài lời Review | Đã chặn phản hồi từ chối, xuất lại với 11 đoạn giọng, 598 trang phụ đề và lớp chữ vàng theo cấu hình 221. Khác lời do Gemini, chưa duyệt tay từng câu. |
+| FE11 | 🧪 | Độ dài lời Review | Đã sửa phép đo WAV, rút lời, tổng hợp lại và căn giọng. Cần đối chứng phim dài 11 phần với bản 224 sau thay đổi. [Lượt 224](#fe-web-224) |
 | FE02 | 🟨 | Tên riêng và diễn giải sai | Soát tên theo OCR, nghe lại đoạn nghi ngờ, kiểm tra trên phim khác |
 | FE03 | 🧪 | Khôi phục phiên AI thật | Kiểm tra đăng nhập lại, xoay tài khoản và chạy tiếp phần thiếu khi được phép |
 | EV01 | 🧪 | Spin, Camera Roll, Snap Zoom, Spin Zoom và Blur In | SD đã xuất được. Cần video gốc hợp lệ cho từng hiệu ứng để so từng khung |
@@ -393,14 +474,14 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 
 | Mã | Trạng thái | Hạng mục | Đã kiểm tra hoặc còn phải làm |
 |---|---|---|---|
-| FE04 | ✅ | Ba chế độ Fast Edit | Đã xuất phim dài ở cả ba chế độ. [Số liệu và giới hạn](FAST-EDIT-219-AUDIT.md) |
-| FE05 | ✅ | Hàng đợi và timeline | Đã kiểm tra cờ video và âm lồng khi nhập .rnc, lớp chữ độc lập, chặn xuất timeline rỗng. [Đo trên EXE](#audit-fe-ev-221) |
+| FE04 | ✅ | Ba chế độ Fast Edit | Đã xuất thử cả ba và đo bảng phải theo chiều rộng vùng làm việc. [Lượt 224](#fe-web-224) |
+| FE05 | ✅ | Hàng đợi và timeline | Giữ các kiểm tra hàng đợi, âm lồng và lớp chữ. Kiểm tra thêm căn giữa và kéo lớp video ở khung ngang, dọc. [Lượt 224](#fe-web-224) |
 | FE06 | ✅ | Lưu tiến độ và xuất lại | Dùng lại kết quả hợp lệ, kiểm tra WAV hỏng, tiếp tục từ phần đã lưu |
 | FE07 | ✅ | Tổng hàng đợi và nhật ký | Tính theo trọng số từng bước, log từng lượt viết và tạo giọng, thử hàng hai video |
 | FE08 | ✅ | Phụ đề Lồng tiếng | Mốc từng từ, tách và ghép câu theo khoảng nghỉ, mốc cuối theo giọng thực |
-| FE09 | ✅ | Review phim | Prompt theo thể loại, ngữ cảnh, hạn chế lặp, tốc độ đọc, ghép và làm mượt điểm nối |
+| FE09 | 🧪 | Review phim | Đã sửa hướng dẫn theo hồ sơ và phân nhánh dữ liệu hình ảnh, thống nhất hai ID. Cần duyệt thêm nội dung nhiều phần theo từng thể loại. [Lượt 224](#fe-web-224) |
 | FE10 | 🧪 | So sánh cả ba chế độ sau mọi lần sửa | Cần đồng nhất phụ đề đầu vào, nguồn AI và cấu hình giọng. Không dùng thời gian chạy lại để so tốc độ nhận dạng |
-| EV04 | ✅ | Mở .rnc độc lập | Đã mở 2 dự án Edit Video và FastVoice.rnc của Fast Edit, nhập thành bản sao độc lập. [Thử khôi phục 4 mốc](#kiem-tra-cuoi-222) |
+| EV04 | 🟨 | Nhập .rnc độc lập | JSON mở trực tiếp. RNCX cần khóa hợp lệ do chủ dự án cung cấp. Máy sạch chưa có khóa sẽ hỏi lại. Chưa ghi ngược .rnc. [Rà soát](#ra-soat-ht04) |
 | EV05 | ⏸ | Khóa riêng của SD Studio | Thiết kế khi chốt định dạng lưu. Không đóng gói khóa của ứng dụng khác |
 | EV06 | ✅ | Keyframe và preview | Đường cong Bézier, đảo easing, proxy khi lỗi phát, lớp sóng âm |
 | EV07 | ✅ | Che phụ đề và OCR | Dò dải chữ, lưu khoảng nguồn, quản lý giọng theo vai và lịch sử |
@@ -423,8 +504,8 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | TV04 | ✅ | Danh mục và tìm kiếm | 11 nguồn, 9 từ khóa, chủ đề và phân trang. [Kết quả và chênh lệch với 223](#tv04-223) |
 | MA02 | ✅ | Review Manga 221 | Hộp thoại gộp, OCR khi thiếu chữ, viết theo lô, tạo giọng, xuất 24 trang DESIRES |
 | MA03 | ✅ | Cuộn và chuyển cảnh | Cuộn liền hoặc từng trang, hai hướng, tốc độ, 8 chuyển cảnh và hoàn tác |
-| MA04 | ✅ | [Tải manga và Kho manga](#ma04-223) | Cache, tiến trình riêng, tải 4 trang song song, nhiều thư mục, đọc tiếp. EXE tải 102 trang từ 5 nguồn. MangaKatana cần thử lại một lần |
-| MA05 | ✅ | [Đọc và sửa truyện](#ma05-223) | Kiểm tra cuộn, neo trang, chương, lớp ảnh, cọ, zoom và phục hồi. DESIRES 24 trang, 117 vùng thoại. Khác nét chữ trong vùng thoại |
+| MA04 | 🧪 | [Tải manga và Kho manga](#ma04-223) | Đã tải 102 trang từ 5 nguồn. Cần kiểm tra lại tính ổn định của MangaKatana vì đã phải thử lại. [Rà soát](#ra-soat-ht04) |
+| MA05 | 🟨 | [Đọc và sửa truyện](#ma05-223) | Đã thử 24 trang DESIRES, 117 vùng thoại. Còn chênh nét chữ trong vùng thoại. [Rà soát](#ra-soat-ht04) |
 | MA06 | ✅ | [Sản xuất truyện](#ma06-223) | DESIRES 24 trang, 48 clip, kiểm tra camera, SRT và xuất MP4 1080p từ Release |
 
 ### Giọng đọc, nhận dạng, phụ đề và AI
@@ -437,10 +518,10 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | ST01 | ✅ | Nhận dạng | Đồng bộ 16 kHz, chọn CUDA theo VRAM, dự phòng CPU, lọc lời hát theo thiết lập |
 | ST02 | ✅ | [Phần cứng STT](#st02-223) | CUDA thật với Base, CPU với Small và Medium. Đã thử thiếu VRAM và chạy từ thư mục mới |
 | ST03 | ⏸ | Dịch sau nhận dạng | Theo yêu cầu tạm hoãn. So nội dung và thời gian từng câu cho tất cả nguồn |
-| ST04 | ✅ | [Dịch hội thoại dài](#st04-223) | Gemini Web 51/51, M2M100 102/102. Đã kiểm mốc SRT, sửa theo mã câu và thử tiếp tục sau lỗi mô phỏng |
+| ST04 | ✅ | [Dịch hội thoại dài](#st04-223) | Lượt cũ 51/51 Gemini Web và 102/102 M2M100. Lượt 224 giữ đúng vị trí, ghi từng câu đạt, thử lại riêng phần lỗi. [Phạm vi kiểm thử](#fe-web-224) |
 | SU01 | ✅ | Phụ đề Qt | Đọc và chỉnh SRT, chuẩn hóa mốc thời gian, kiểm thử trang phụ đề |
 | SU02 | ✅ | [Xuất phụ đề](#su02-224) | Đã thử ghi đè và thay đuôi, lọc logo, nối câu, 1–3 dòng. SRT và ASS mẫu trùng Rinachi 224 từng byte. Đã xuất WAV Piper |
-| AI01 | ✅ | Cấu hình AI | Ưu tiên nguồn, giới hạn 2 × 4, lô Web/API 20/50, điều chỉnh khi lỗi và chuyển cấu hình cũ |
+| AI01 | 🧪 | Cấu hình AI | Đã cập nhật chờ, xoay nguồn và cửa sổ Web. Đã thử khách thật, còn thiếu đối chứng nhiều tài khoản đăng nhập thật. [Lượt 224](#fe-web-224) |
 | AI02 | 🧪 | [Phiên Web](#ai02-224) | Gemini khách dùng chung trình duyệt đạt. ChatGPT cần xác minh, gửi ảnh cần đăng nhập. Chuyển tài khoản và phục hồi mới thử mô phỏng |
 | AI03 | 🧪 | [API đám mây thật](#ai03-224) | Đã thử danh mục công khai, lỗi 401 và EXE qua localhost. Cần khóa Claude và xAI Grok để xác nhận sinh nội dung thật |
 | AI04 | 🟨 | [AI MCP](#ai04-224) | Đã giữ hội thoại trong phiên, thêm tác vụ theo ID, áp phụ đề, sửa lớp, đồ thị Auto và Fast Edit. 173 bài đạt. Còn API thật và các thao tác ngoài phạm vi cho phép |
@@ -455,8 +536,8 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | AU04 | 🧪 | [Chạy máy khác](#portable-223) | Đã thử bản di động không có Python trên PATH. Còn kiểm tra lịch cũ và Windows máy thứ hai |
 | HT01 | ✅ | Khởi động và cấu hình | Cửa sổ chính Python Qt, Thiết lập chung, Trung tâm tài nguyên và dữ liệu đã có |
 | HT02 | ✅ | Dung lượng build | Dọn bản build cũ, giữ bản sao gần nhất. Ngày 29/12 giảm từ 41,21 xuống 13,53 GiB |
-| HT03 | 🟨 | Hoàn tất chuyển sang Qt | Giao diện và Dọn rác đã dùng Python Qt. Còn tiện ích khác và SDStudio.Services.exe |
-| HT04 | 🟨 | Công cụ sáng tạo | [Sửa ảnh đã tích hợp bằng Python Qt](#anh-au03-224). Còn Soạn lời thoại và biên tập SRT đa ngôn ngữ. |
+| HT03 | ✅ | [Hoàn tất chuyển khung desktop sang Qt](#ht03-224) | Khởi động, thiết lập, số liệu, Cập nhật, Hỗ trợ và Account chạy không cần SDStudio.Services.exe. Máy chủ riêng thuộc HT06. |
+| HT04 | ✅ | Công cụ sáng tạo | [Sửa ảnh](#anh-au03-224) và [Soạn lời thoại, biên tập SRT đa ngôn ngữ](#ht04-224) đã có trên Release. Nhấp phải Phụ đề để mở hai công cụ thủ công. |
 | HT05 | 🟨 | Hỗ trợ và vận hành | [Chủ đề và dọn theo nhóm đã làm](#ht-au224). Còn kiểm tra mạng, cảnh báo dung lượng, TLS, CPU và hộp thoại |
 | HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
 
@@ -666,8 +747,7 @@ Nguồn là bản rà soát người dùng gửi. Đối chiếu lại với mã
   WinForms C#), network diagnostics, cpu governor, dialog guard, cảnh báo dung lượng đĩa; chưa migrate
   registry/đường dẫn cũ Rinachi; TLS chưa thống nhất secure_http/CA/Windows trust store.
 
-  Ngoài các mảng trên, còn nguyên khối chưa có: Soạn lời thoại, SRT đa ngôn
-   ngữ, auth/credit/pricing, bootstrap/update/protocol ký, và việc gỡ dần WinForms/SDStudio.Services.exe.
+  Các mục còn lại thuộc auth/credit/pricing và bootstrap/update/protocol ký. Xem HT03 và [HT04](#ht04-224) để biết kết quả mới về WinForms và hai công cụ thủ công.
 
 
 ## Cập nhật 27/12/2026 15:05 · ưu tiên khi tiếp tục

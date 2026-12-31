@@ -1,4 +1,4 @@
-"""Opt-in desktop/service integration test. Requires the built Windows services."""
+"""Qt desktop integration with the local Release assets."""
 import sys
 import time
 import tempfile
@@ -7,10 +7,10 @@ from pathlib import Path
 import unittest
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
-from desktop_main import Desktop, SERVICE
+from desktop_main import Desktop, RELEASE
 
 
-@unittest.skipUnless(sys.platform == "win32" and SERVICE.exists(), "Build the services first")
+@unittest.skipUnless(sys.platform == "win32" and RELEASE.is_dir(), "Build the Qt release first")
 class DesktopTest(unittest.TestCase):
     def wait(self, predicate, timeout=15):
         deadline = time.monotonic() + timeout
@@ -47,7 +47,7 @@ class DesktopTest(unittest.TestCase):
             w.dispatch("maximize")
             self.assertFalse(w.isMaximized())
             w.fold()
-            self.assertEqual(w.side.width(), 57)
+            self.assertEqual(w.side.width(), 64)
             w.fold()
             self.assertEqual(w.side.width(), 190)
             w.open_settings()
@@ -55,7 +55,7 @@ class DesktopTest(unittest.TestCase):
             prefs=w.prefs
             with tempfile.TemporaryDirectory() as isolated:
                 original=w.web_checks.profile
-                w.web_checks.profile=Profile(SERVICE.parents[2],isolated)
+                w.web_checks.profile=Profile(RELEASE.parents[1],isolated)
                 try:
                     for provider in ("gemini-web","chatgpt-web"):
                         prefs.inspect_session(provider,"99")
@@ -76,7 +76,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(field[2](),"Thử giữ bản nháp")
             with tempfile.TemporaryDirectory() as temp:
                 saved=w.profile
-                w.profile=Profile(SERVICE.parents[2],temp)
+                w.profile=Profile(RELEASE.parents[1],temp)
                 w.profile.keys.update(saved.keys)
                 w.profile.providers=saved.providers
                 prefs.save.click()

@@ -123,6 +123,7 @@ def start_desktop(root,release_dir):
                 data={"answers":answer}
             except ValueError as exc:
                 data={"error":str(exc)}
+                if hasattr(exc,"completed_prompts"):data["completed_prompts"]=exc.completed_prompts
             except Exception:
                 data={"error":"Không kết nối được phiên Web."}
             try:client.send_bytes(json.dumps(data).encode())
@@ -154,5 +155,8 @@ def forward(key,prompts):
     with Client(address,family="AF_PIPE",authkey=bytes.fromhex(secret)) as client:
         client.send_bytes(json.dumps([key,prompts]).encode())
         result=json.loads(client.recv_bytes(32*1024*1024))
-    if "error" in result:raise ValueError(result["error"])
+    if "error" in result:
+        exc=ValueError(result["error"])
+        if "completed_prompts" in result:exc.completed_prompts=result["completed_prompts"]
+        raise exc
     return result["answers"]

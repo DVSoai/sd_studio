@@ -4,13 +4,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from threading import Thread
-from queue import SimpleQueue
 import sys
 
 FROZEN = getattr(sys, "frozen", False)
 RELEASE = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parents[1]/"bin"/"Release"
-SERVICE = RELEASE/"SDStudio.Services.exe"
 # Supply the bundled tools to child workers even on machines without FFmpeg.
 _media_tools=RELEASE/"HongguoBridge"
 if all((_media_tools/name).is_file() for name in ("ffmpeg.exe","ffprobe.exe")):
@@ -30,7 +27,7 @@ if FROZEN:
 
 def cli(args):
     # A windowed PyInstaller executable has no Python stdio even when the
-    # calling process redirected handles. Forward those pipes to the service.
+    # calling process redirected handles. Keep the handles available to CLI tasks.
     options = {}
     if sys.platform == "win32":
         import _winapi
@@ -200,7 +197,20 @@ def cli(args):
     if args[0] in ("--install-whisper-base","--task-resources"):
         from model_store import resource_cli
         return resource_cli(RELEASE.parent.parent, args, options.get("stdout"))
-    return subprocess.call([str(SERVICE), *args], **options)
+    if len(args)==2 and args[0]=="--test-update":
+        from system_dialogs import check_feed
+        return check_feed(args[1], RELEASE.parents[1])
+    if len(args)==3 and args[0]=="--download":
+        from video_sources import direct_mp4
+        try:
+            target=Path(args[2])
+            target.parent.mkdir(parents=True,exist_ok=True)
+            direct_mp4(args[1],target,target,lambda *_:None)
+            return 0
+        except Exception as exc:
+            if "stderr" in options:os.write(options["stderr"],str(exc).encode())
+            return 1
+    return 2
 
 
 if FROZEN and sys.platform == "win32":
@@ -287,7 +297,7 @@ from ai_api import PROVIDERS, Provider, order
 
 class Desktop(Workspace):
     packet = Signal(object)
-    exited = Signal(int)
+
     speech_packet = Signal(object)
 
     def __init__(self, project=None):
@@ -331,43 +341,28 @@ class Desktop(Workspace):
         self.project = project
         self.stopping = self.ended = False
         self.packet.connect(self.apply_state)
-        self.exited.connect(self.finished)
-        self.outbox = SimpleQueue()
         from edit_session import EditSession
         self.edit_session=EditSession(self,RELEASE/"SD Studio.exe")
         self.editor_panel.installEventFilter(self)
         QApplication.instance().desktop_command = self.dispatch
         self.stack.setCurrentWidget(self.projects)
         self.nav["Edit Video"].setChecked(True)
-        try:
-            self.service = subprocess.Popen(
-                [str(SERVICE), "--desktop-service", str(int(self.editor_panel.winId()))],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW)
-        except OSError:
-            QTimer.singleShot(0, lambda: self.finished(-1))
+        from desktop_metrics import Metrics
+        self.metrics = Metrics()
+        self.usage_timer = QTimer(self, interval=2000)
+        self.usage_timer.timeout.connect(self.refresh_usage)
+        QTimer.singleShot(0, self.initialize_workspace)
+
+    def initialize_workspace(self):
+        if self.stopping:
             return
-        Thread(target=self.receive, daemon=True).start()
-        Thread(target=self.transmit, daemon=True).start()
+        self.packet.emit(dict(page="Edit Video", editor=False, maximized=self.isMaximized(),
+                              assistant=self.profile.read("assistant-enabled")=="1"))
+        self.refresh_usage()
+        self.usage_timer.start()
 
-    def transmit(self):
-        try:
-            with self.service.stdin as stream:
-                while (command := self.outbox.get()) is not None:
-                    stream.write(("ui " + command + "\n").encode("utf8"))
-                    stream.flush()
-        except OSError:
-            pass
-
-    def receive(self):
-        with self.service.stdout as stream:
-            for line in stream:
-                if line.startswith(b"state "):
-                    self.packet.emit(json.loads(base64.b64decode(line[6:])))
-        self.outbox.put(None)
-        self.exited.emit(self.service.wait())
-
-
+    def refresh_usage(self):
+        self.receive_state(self.metrics.sample())
 
     def eventFilter(self, obj, event):
         if obj is getattr(self, "editor_panel", None) and event.type() in (QEvent.Resize, QEvent.Show):
@@ -376,12 +371,6 @@ class Desktop(Workspace):
 
     def viewport(self):
         self.edit_session.viewport()
-
-    def write(self, command):
-        if not self.view:
-            self.pending.append(command)
-        elif not self.ended:
-            self.outbox.put(command)
 
     def dispatch(self, command):
         if command in ("Giao diện","Dọn rác"):
@@ -394,16 +383,18 @@ class Desktop(Workspace):
             dlg.setAttribute(Qt.WA_DeleteOnClose)
             dlg.open()
             return
-        if command=="Cập nhật":
-            from worker_runtime import installed_launcher
-            launcher = installed_launcher(RELEASE.parents[1])
-            if launcher:
-                try:
-                    subprocess.Popen([str(launcher), "--check"], cwd=launcher.parent,
-                                     env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
-                except OSError as exc:
-                    QMessageBox.warning(self, "Cập nhật SD Studio", str(exc))
-                return
+        if command in ("Cập nhật","Hỗ trợ","Account"):
+            from system_dialogs import AccountDialog, SupportDialog, UpdateDialog
+            cls = {"Cập nhật":UpdateDialog, "Hỗ trợ":SupportDialog, "Account":AccountDialog}[command]
+            dialog = cls(self, RELEASE.parents[1])
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.open()
+            return
+        if command=="settings-get":
+            QTimer.singleShot(0, lambda:self.packet.emit(dict(
+                engineDefaults={},videoFolder=self.profile.defaults["video-download"],
+                mangaFolder=self.profile.defaults["manga-download"])))
+            return
         if command=="refresh":
             self.edit_session.refresh()
             return
@@ -441,7 +432,11 @@ class Desktop(Workspace):
             except (ValueError, OSError, TypeError) as exc:
                 self.packet.emit({"settingsError": str(exc)})
                 return
-            self.write("settings-applied " + ",".join(changes))
+            if "catalog-cache-mb" in changes:
+                from video_sources import prune_catalog
+                prune_catalog(self.profile.root)
+            QTimer.singleShot(0, lambda:self.packet.emit(dict(settingsSaved=True,
+                settingsAssistant=self.profile.read("assistant-enabled")=="1")))
         elif command in ("settings-resources", "settings-comic-resources"):
             self.open_resources(1 if command == "settings-comic-resources" else -1)
         elif command.startswith("resources "):
@@ -456,14 +451,11 @@ class Desktop(Workspace):
             self.windowHandle().startSystemMove()
         elif command == "fold":
             return
-        elif command == "Kho manga" or (command in self.nav and self.nav[command].isCheckable()):
+        elif command in ("Kho manga","Soạn lời thoại","Biên tập SRT đa ngôn ngữ") or (command in self.nav and self.nav[command].isCheckable()):
             if not self.view:
                 self.pending.append(command)
                 return
-            if command not in ("Auto","Edit Video","Fast Edit"):self.write("nav " + command)
             self.navigate(command)
-        else:
-            self.write(command)
 
     def navigate(self, name):
         if name!="Auto" and getattr(getattr(self,"automation",None),"active",None):return
@@ -531,16 +523,6 @@ class Desktop(Workspace):
                 self.stopping = False
             self.receive_state(data)
 
-    def finished(self, code):
-        if self.ended:
-            return
-        self.ended = True
-        if not self.stopping or code:
-            QMessageBox.critical(self, "SD Studio", "Dịch vụ SD Studio đã dừng. Hãy kiểm tra SDStudio.Services.exe.")
-            if self.view:
-                return
-        self.close()
-
     def closeEvent(self, event):
         from studio_storage import StorageDialog
         if any(d.task for d in self.findChildren(StorageDialog)):
@@ -560,21 +542,20 @@ class Desktop(Workspace):
             event.ignore()
             QTimer.singleShot(150,self.close)
             return
-        if not self.ended:
-            event.ignore()
-            if not self.stopping:
-                self.agent.gateway.cancel_own()
-                self.agent.invalidate()
-                self.stopping = True
-                self.write("close")
-            return
+        if not self.stopping:
+            self.agent.gateway.cancel_own()
+            self.agent.invalidate()
+            self.stopping = True
+            self.usage_timer.stop()
         if self.models.thread and self.models.thread.is_alive():
             self.models.stop.set()
             event.ignore()
             QTimer.singleShot(100, self.close)
             return
         super().closeEvent(event)
-        QApplication.quit()
+        if event.isAccepted():
+            self.ended = True
+            QApplication.quit()
 
 
 def main():
@@ -592,11 +573,10 @@ def main():
             loading.close()
             loading.timer.stop()
     window.packet.connect(lambda data:reveal() if "page" in data else None)
-    window.exited.connect(lambda *_:loading.close())
     def timeout():
         if loading.isVisible():
             loading.close()
-            QMessageBox.critical(None,"SD Studio","Không nhận được dữ liệu khởi động. Hãy kiểm tra dịch vụ SD Studio.")
+            QMessageBox.critical(None,"SD Studio","Không thể khởi tạo không gian làm việc.")
             window.close()
     QTimer.singleShot(45000,timeout)
     if window.view:reveal()

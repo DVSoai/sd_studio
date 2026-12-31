@@ -115,6 +115,24 @@ class Journal:
         except OSError:self.messages.append("Chưa dọn được bản lưu tiến độ.")
 
 
+def valid_translation(original,value,source,target):
+    """A valid response for one cue must not hide a bad neighbour."""
+    if not usable(value):return False
+    target=target.lower().split("-")[0]
+    if target not in ("zh","ja","ko") and re.search(r"[\u3400-\u9fff]",value):return False
+    if target!="ja" and re.search(r"[\u3041-\u30ff]",value):return False
+    if target!="ko" and re.search(r"[가-힣]",value):return False
+    if target=="vi" and source!="vi":
+        stripped=re.sub(r"^\[(?:NAM|NU)\]\s*","",value,flags=re.I)
+        words=re.findall(r"[^\W\d_]+",stripped.casefold())
+        if len(words)>=3 and stripped.isascii() and re.search(
+                r"\b(?:the|this|that|they|you|she|your|with|were|have|will|would|could|should|what|where|when|because|are|don't)\b",stripped,re.I):
+            return False
+        if source=="en" and len(original.split())>=4 and original.strip().casefold() in stripped.casefold():
+            return False
+    return True
+
+
 class Dialogue:
     def __init__(self,profile,job,release):
         import translation_engine
@@ -134,7 +152,7 @@ class Dialogue:
         self.messages=[]
         self.states={}
         self.api={}
-        self.journal=Journal(profile,dict(rev=2,texts=job["rows"],source=job.get("source"),target=self.target,
+        self.journal=Journal(profile,dict(rev=3,texts=job["rows"],source=job.get("source"),target=self.target,
             delivery=self.delivery,options=self.options,routes=self.routes,scope=job.get("scope",""),
             sizes=[job.get("apiSize"),job.get("webSize")]),self.messages)
         self.done=self.journal.data
@@ -240,7 +258,7 @@ class Dialogue:
         return task+'Chỉ trả JSON {"translations":[{"id":1,"text":"…"}]} đúng mã.\n'+encode(
             [dict(id=n,text=v) for n,v in enumerate(items,1)])
 
-    def batch(self,route,ids,revision,repair):
+    def batch(self,route,ids,revision,repair,answer=None):
         key=route["id"]
         texts=[self.parts[i] for i in ids]
         if key in PLAIN:
@@ -248,7 +266,8 @@ class Dialogue:
                     self.engine.google(texts,self.target,key=="google-public"))
             return dict(enumerate(self.engine.checked(values,len(ids))))
         question=self.question(route,ids,revision,repair)
-        parsed=unpack(self.ask(key,question,translation=True),len(ids))
+        if answer is None:answer=self.ask(key,question,translation=True)
+        parsed=unpack(answer,len(ids))
         accepted={}
         for n,text in parsed.items():
             if text.startswith(("[", "{")) and not text.startswith(("[NAM]", "[NU]")):
@@ -260,72 +279,119 @@ class Dialogue:
                     if not isinstance(pair,list) or len(pair)!=2 or pair[0]!=texts[n]:continue
                     if not usable(pair[1]) or pair[1].lstrip().startswith(('["', "{")):continue
                     text=" ".join(pair[1].split())
-            if self.target=="vi" and self.job.get("source") in ("zh","ja") and re.search(r"[一-鿿]",text):
-                continue
-            if self.target=="vi" and self.job.get("source")=="en" and (
-                len(texts[n].split())>=4 and texts[n].strip().casefold() in text.casefold()):
-                continue
-            accepted[n]=text
+            if valid_translation(texts[n],text,self.job.get("source"),self.target):
+                accepted[n]=text
         return accepted
 
     def translate_indices(self,indices,revision=False):
         prefix="final:" if revision else ""
-        pending=[i for i in indices if prefix+str(i) not in self.done]
+        def missing(indices):
+            return [i for i in indices if prefix+str(i) not in self.done]
         failures=[]
         for route in self.routes:
-            if not pending:break
+            pending=missing(indices)
+            if not pending:return
             key=route["id"]
             if revision and key in PLAIN:continue
             state,cap=self.capabilities(key)
-            retries={}
+            deferred=[]
+            def notify(message):
+                self.messages.append(message)
+                self.report(message)
+
+            def request(group,depth=0,final=False,values=None):
+                stage="Sửa câu lỗi" if depth else "Hoàn thiện lời thoại" if revision else "Đang dịch"
+                self.report(f"{stage} · {self.ids[group[0]]+1}–{self.ids[group[-1]]+1}/{len(self.job['rows'])}")
+                try:
+                    if values is None:values=self.batch(route,group,revision,bool(depth))
+                except (TimeoutError,ValueError) as exc:
+                    if key in PLAIN or not (isinstance(exc,TimeoutError) or "quá thời gian chờ" in str(exc).lower()):raise
+                    values={}
+                for n,text in values.items():
+                    self.done[prefix+str(group[n])]=text
+                if values:self.journal.save()
+                lost=missing(group)
+                if not depth and self.delivery!="voiceover" and (not lost or not values):
+                    before=state.limit
+                    state.record(not lost,len(group))
+                    if state.limit!=before:self.report(f"Điều chỉnh tối đa {state.limit} câu/lượt · giữ câu đã xong.")
+                if not lost or final:return
+                if depth>=3 or (len(group)==1 and depth):
+                    deferred.extend(lost)
+                    return
+                if values:
+                    notify(f"Giữ {len(values)} câu hợp lệ. Thử lại riêng {len(lost)} câu chưa đạt kiểm tra ngôn ngữ.")
+                    # Keep neighbouring runs together. Each prompt has its own 1-based IDs.
+                    runs=[]
+                    for i in lost:
+                        if not runs or i!=runs[-1][-1]+1:runs.append([])
+                        runs[-1].append(i)
+                    for run in runs:request(run,depth+1)
+                elif len(group)>1:
+                    mid=len(group)//2
+                    request(group[:mid],depth+1)
+                    request(group[mid:],depth+1)
+                else:
+                    deferred.extend(lost)
+
+            def next_group(rest):
+                group=[]
+                size=0
+                for i in rest:
+                    if group and i!=group[-1]+1:break
+                    n=len(self.parts[i])+(len(self.done[str(i)]) if revision else 0)
+                    if group and (size+n>cap or len(group)>=state.limit):break
+                    group.append(i)
+                    size+=n
+                if key not in PLAIN:
+                    while len(group)>1 and not fits(self.question(route,group,revision,False)):
+                        group=group[:len(group)//2]
+                return group
+
             try:
                 while pending:
-                    group=[]
-                    size=0
-                    repair=bool(retries.get(pending[0]))
-                    limit=min(state.limit,retries.get("limit",state.limit)) if repair else state.limit
-                    for i in pending:
-                        if group and (i!=group[-1]+1 or bool(retries.get(i))!=repair):break
-                        n=len(self.parts[i])+(len(self.done[str(i)]) if revision else 0)
-                        if group and (size+n>cap or len(group)>=limit):break
-                        group.append(i)
-                        size+=n
-                    if key not in PLAIN:
-                        while len(group)>1 and not fits(self.question(route,group,revision,repair)):
-                            group=group[:len(group)//2]
-                    stage="Sửa câu lỗi" if repair else "Hoàn thiện lời thoại" if revision else "Đang dịch"
-                    self.report(f"{stage} · {self.ids[group[0]]+1}–{self.ids[group[-1]]+1}/{len(self.job['rows'])}")
+                    groups=[]
+                    width=8 if key in WEB and self.delivery=="voiceover" else 1
+                    while pending and len(groups)<width:
+                        group=next_group(pending)
+                        groups.append(group)
+                        pending=pending[len(group):]
+                    if len(groups)==1:
+                        request(groups[0])
+                        continue
+                    prompts=[self.question(route,g,revision,False) for g in groups]
+                    if not all(map(fits,prompts)):raise ValueError("Hãy rút ngắn ngữ cảnh hoặc bảng tên và xưng hô.")
                     try:
-                        values=self.batch(route,group,revision,repair)
-                    except (TimeoutError,ValueError) as exc:
-                        if key in PLAIN or not (isinstance(exc,TimeoutError) or "quá thời gian chờ" in str(exc).lower()):raise
-                        values={}
-                    for n,text in values.items():
-                        self.done[prefix+str(group[n])]=text
-                    if values:self.journal.save()
-                    missing=[i for n,i in enumerate(group) if n not in values]
-                    old_limit=state.limit
-                    state.record(not missing,len(group))
-                    if old_limit!=state.limit:
-                        self.report(f"Điều chỉnh tối đa {state.limit} câu/lượt · giữ câu đã xong.")
-                    pending=missing+pending[len(group):]
-                    if missing:
-                        if len(missing)==len(group) and len(group)>state.limit:
-                            continue
-                        for i in missing:retries[i]=retries.get(i,0)+1
-                        if retries[missing[0]]>=3:
-                            if len(group)>1:
-                                # Retry a subrange, without lowering the next normal batch below its minimum.
-                                retries["limit"]=max(1,len(group)//2)
-                                for i in missing:retries[i]=1
-                            else:raise ValueError("AI trả thiếu câu hoặc lời thoại không rõ.")
-                        self.messages.append(f"Đang sửa riêng {len(missing)} câu lỗi.")
+                        answers=self.engine.reply(self.profile,key,prompts,self.release)
+                    except ValueError as exc:
+                        completed=getattr(exc,"completed_prompts",())
+                        if len(completed)==len(groups):
+                            for group,answer in zip(groups,completed):
+                                if not answer:continue
+                                values=self.batch(route,group,revision,False,answer)
+                                for n,text in values.items():self.done[prefix+str(group[n])]=text
+                            self.journal.save()
+                        raise
+                    # Commit every completed tab before starting any repair calls.
+                    gaps=[]
+                    for group,answer in zip(groups,answers,strict=True):
+                        values=self.batch(route,group,revision,False,answer)
+                        for n,text in values.items():self.done[prefix+str(group[n])]=text
+                        if values:self.journal.save()
+                        if len(values)!=len(group):gaps.append((group,values))
+                    for group,values in gaps:request(group,values=values)
+                if deferred:
+                    notify(f"Chuyển {len(deferred)} câu chưa đạt kiểm tra ngôn ngữ sang bước tự sửa câu lẻ.")
+                    for i in deferred:request([i],4,final=True)
+                if missing(indices):
+                    raise ValueError("AI trả thiếu câu hoặc lời thoại không rõ.")
                 if failures:
                     self.messages.append("Đã chuyển nguồn dịch sang "+key+".")
                     if key in PLAIN:self.fallback=True
+                return
             except Exception as exc:
                 failures.append(key+" · "+(str(exc) if isinstance(exc,ValueError) else "Không nhận được phản hồi."))
-        if pending:
+        if missing(indices):
             raise ValueError("\n".join(failures) or "Thiếu nguồn dịch hội thoại.")
 
     def run(self):
@@ -338,8 +404,11 @@ class Dialogue:
                 self.story=self.memory(ids,False)
             # ASR hands the translator windows of 50 original cues, even with a larger API limit.
             import itertools
-            for _,window in itertools.groupby(ids,key=lambda i:self.ids[i]//50):
-                self.translate_indices(list(window))
+            if self.delivery=="voiceover":
+                self.translate_indices(ids)
+            else:
+                for _,window in itertools.groupby(ids,key=lambda i:self.ids[i]//50):
+                    self.translate_indices(list(window))
             if self.fallback:review=False
             if review:
                 self.audit=self.memory(ids,True)

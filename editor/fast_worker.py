@@ -116,9 +116,10 @@ def process(job):
         report(0,"Đang đọc lời thoại")
         srt=Path(c["srt"]) if c.get("srt") else src.with_suffix(".srt")
         recognized=False
+        from review_guard import VISUAL_STYLES
         aligned=stages.restore("aligned","aligned.srt")
         if aligned:item["s"]=aligned
-        elif not dub and preference("review-style")=="visual_scenes":
+        elif not dub and preference("review-style") in VISUAL_STYLES:
             item["s"]=visual_captions(media,folder)
         elif srt.is_file() and not c.get('autoOnly'):
             rows=list(adjusted(parse_srt(srt),c,0))

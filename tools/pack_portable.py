@@ -6,7 +6,7 @@ import sys
 import tempfile
 from stage_workers import ROOT,probe
 
-RELEASE = ("SD Studio.exe","SDStudio.Services.exe","SDStudioRuntime","ComicOCR",
+RELEASE = ("SD Studio.exe","SDStudioRuntime","ComicOCR",
            "HongguoBridge","VideoPlugins","action-icons","sidebar-icons","platform-icons","assets",
            "SDGeminiQt","app-icon.ico","capcut-voice-catalog.json")
 MODELS = ("whisper-base","whisper-small","whisper-medium","piper-vi","kokoro","vieneu","chatterbox",

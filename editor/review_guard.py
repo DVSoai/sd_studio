@@ -65,8 +65,11 @@ def validate_part(text,language="",minimum=1):
                 raise ValueError("Lời dẫn lẫn câu tiếng Anh.")
     return " ".join(tokens)
 
+VISUAL_STYLES=frozenset(("visual_scenes","visual_video_review","street_food_south_asia"))
+
+
 def validate_visual(text,style):
-    if style not in {"visual_scenes","street_food_south_asia"}:return
+    if style not in VISUAL_STYLES:return
     if re.search(r"\b(?:trong (?:cảnh|khung hình|bức ảnh)|khung hình này|cảnh tiếp theo|theo mô tả|mô hình cục bộ|the (?:scene|frame|image) shows|according to the description)\b",text,re.I):
         raise ValueError("Viết lời kể tự nhiên, không đọc nhãn cảnh, khung hình hay mô tả của mô hình.")
 

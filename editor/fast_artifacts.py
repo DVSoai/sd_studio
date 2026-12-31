@@ -41,8 +41,8 @@ def fingerprint(job):
     engine,speaker=speech_source(c)
     settings.update(engine=engine,speaker=speaker)
     if c.get("mode","voiceover")=="voiceover":settings["speech_timing_revision"]=2
-    if c.get("mode")=="review":settings["review_pacing_revision"]=14
-    if c.get("mode")=="review_summary":settings["review_pacing_revision"]=13
+    if c.get("mode")=="review":settings["review_pacing_revision"]=16
+    if c.get("mode")=="review_summary":settings["review_pacing_revision"]=15
     prefs=["stt-model","stt-language","tts-reference","tts-use-reference","voice-name","ai-online-order"]
     if c.get("mode")=="voiceover":
         prefs+=["voiceover-online-source","voiceover-local-source","voiceover-dialogue-style","voiceover-adaptation","voiceover-context-first","voiceover-context-profiles","voiceover-context-name","voiceover-custom-prompt","voiceover-story-review","voiceover-translate-lyrics","voiceover-cast-presets","voiceover-context","voiceover-glossary","voiceover-speed","voiceover-translation","voiceover-target-language"]

@@ -43,7 +43,7 @@ class GpuMonitor(QThread):
                                          0, c.byref(counter)):
                 return
             pdh.PdhCollectQueryData(query)
-            while not self.done.wait(1):
+            while not self.done.wait(2):
                 self.usage.emit(None if pdh.PdhCollectQueryData(query)
                                 else self.read(pdh, counter))
         finally:

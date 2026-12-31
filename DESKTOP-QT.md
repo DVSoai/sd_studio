@@ -1,6 +1,6 @@
 # SD Studio · Khung ứng dụng Python Qt
 
-Chuẩn tham chiếu hiện tại là Rinachi 219. Giai đoạn 1 chuyển điểm khởi động, cửa sổ chính và chuyển trang. Chưa chuyển toàn bộ ứng dụng khỏi .NET.
+Chuẩn đối chiếu HT03 là Rinachi 224. Toàn bộ khung desktop dùng Python Qt. Các mốc kiểm thử cũ bên dưới mô tả kiến trúc tại thời điểm bàn giao.
 
 ## Lộ trình 9 giai đoạn theo kế hoạch ban đầu
 
@@ -16,11 +16,11 @@ Chuẩn tham chiếu hiện tại là Rinachi 219. Giai đoạn 1 chuyển đi�
 
 ## Khởi động
 
-- Chạy `bin/Release/SD Studio.exe`. Đây là ứng dụng Python/PySide6 được PyInstaller đóng gói từ `qt_video/desktop_main.py`. Cần giữ thư mục `SDStudioRuntime`, tệp `SDStudio.Services.exe` và tài nguyên đi kèm trong Release.
+- Chạy `bin/Release/SD Studio.exe`. Đây là ứng dụng Python/PySide6 được PyInstaller đóng gói từ `qt_video/desktop_main.py`. Cần giữ thư mục `SDStudioRuntime` và tài nguyên đi kèm trong Release.
 - Python tạo cửa sổ chính, quản lý thanh tiêu đề, phóng to, thu nhỏ, kéo, đổi kích thước, thu gọn thanh bên và chọn trang trong `studio_workspace.py`. Các trang dùng lại cùng đối tượng khi chuyển qua lại. Fast Edit có trang dự án riêng từ giai đoạn 8.
-- `SDStudio.Services.exe --desktop-service` nhận lệnh và gửi trạng thái qua hai luồng chuẩn. Tiến trình .NET chạy vòng lặp xử lý sự kiện ẩn cho các dịch vụ và hộp thoại cũ. Cửa sổ Qt không nằm trong cửa sổ WinForms. Đã bỏ cơ chế nhúng WinForms cũ và lệnh thử `--qt-video-embed-test`.
-- Trình biên tập video vẫn là tiến trình Python riêng. Qt quản lý việc mở, đóng và chuyển thông tin kích thước vùng hiển thị cho trình biên tập. Khi đóng, cửa sổ chính chờ dịch vụ xác nhận để trình biên tập và các hàng đợi giọng nói có cơ hội xử lý yêu cầu đóng.
-- `--open-project <đường dẫn tuyệt đối tới .rncclone>` đi vào cửa sổ Qt. Các lệnh dòng lệnh cũ được chuyển tiếp sang dịch vụ. Các thành phần nội bộ gọi trực tiếp dịch vụ để tránh khởi động giao diện cho mỗi truy vấn.
+- Khởi tạo trang, lấy và lưu thiết lập bằng tín hiệu Qt nội bộ. `desktop_metrics.py` đọc CPU, RAM và lưu lượng mạng bằng Windows API. `gpu_monitor.py` đo GPU qua PDH. Bảng sử dụng cập nhật mỗi hai giây.
+- Trình biên tập video vẫn là tiến trình Python riêng. Qt quản lý việc mở, đóng và chuyển thông tin kích thước vùng hiển thị cho trình biên tập. Khi đóng, cửa sổ chính cho phép xử lý dự án đang mở và chờ các tác vụ giọng nói, tài nguyên dừng.
+- Lệnh dòng lệnh chạy trực tiếp trên Python. `--test-update URL` trả về 0 khi có phiên bản mới, 2 khi không mới hơn, 3 khi danh mục lỗi. Các lệnh kiểm thử riêng của WinForms đã nghỉ dùng. Mã C# cũ trong src không tham gia build desktop.
 
 ## Build và kiểm tra
 
@@ -31,11 +31,11 @@ Chạy từ thư mục dự án. Đóng ứng dụng trước khi thay bản Rel
 python -X utf8 qt_video/test_desktop_live.py
 ```
 
-Dùng `-ServicesOnly` để dựng lại phần dịch vụ mà không thay EXE Qt. Khi chỉ thay tài nguyên hoặc cần đóng gói lại thủ công, dùng `qt_video/build_runtime.ps1` sau khi đã có đủ dịch vụ và tài nguyên. Thư mục `bin/QtRuntimeBuild/previous-*` chứa bản trước khi thay EXE Qt. Nếu khôi phục cần dùng đúng cặp EXE và thư mục runtime tương ứng.
+Khi chỉ đóng gói lại Qt và đã có các tài nguyên khác, dùng `qt_video/build_runtime.ps1`. Khi cần khôi phục, dùng đúng bộ EXE và thư mục runtime của cùng bản trong `bin/QtRuntimeBuild/previous-*`.
 
 ## Phần còn lại
 
-- Chuyển tiếp quản lý phiên AI Web, định tuyến dịch, TTS/STT, phụ đề, tải video và các hộp thoại cũ. Kho video, Hỗ trợ, Cập nhật, Giao diện, Account và Dọn rác vẫn dùng WinForms.
+- `system_dialogs.py` cung cấp Cập nhật, Hỗ trợ và Account. Kênh thông báo tùy chọn `SD_STUDIO_SUPPORT_URL` dùng HTTPS, hỗ trợ tài liệu cục bộ khi chưa cấu hình. `SD_STUDIO_UPDATE_URL` chỉ đọc thông tin phiên bản dạng JSON gồm version và notes. Việc cài bản mới chỉ qua trình cập nhật có xác minh chữ ký của SD Studio. Dịch vụ tài khoản và Credit đang chờ HT06.
 - Kiểm thử thêm chuyển màn hình có tỉ lệ hiển thị khác nhau, đóng trong khi tải hoặc khi có thay đổi chưa lưu, cài mới trên máy khác. Chưa kiểm thử lại toàn bộ nguồn, tác vụ dài hoặc xuất bản trong đợt đổi khung này.
 
 ## Kiểm tra bản chuyển giai đoạn 1
@@ -67,7 +67,7 @@ Dùng `-ServicesOnly` để dựng lại phần dịch vụ mà không thay EXE 
 
 ## Giai đoạn 3 tiếp theo · AI Web và dịch · đối chiếu 216
 
-- Chạy bin/Release/SD Studio.exe cùng SDStudio.Services.exe và SDGeminiQt trong cùng bản Release. Máy build cần PySide6, PyInstaller và websocket-client. Hồ sơ thật vẫn ở %LOCALAPPDATA%/Rinachi Studio-clone/AI-Web. Không đổi tên thư mục, không chép hồ sơ Chrome cá nhân. Khóa liên tiến trình QLockFile và trạng thái xoay riêng trong %LOCALAPPDATA%/SD Studio. Giữ nguyên phiên cũ khi tài khoản hết hạn mức.
+- Chạy bin/Release/SD Studio.exe cùng SDGeminiQt trong cùng bản Release. Máy build cần PySide6, PyInstaller và websocket-client. Hồ sơ thật vẫn ở %LOCALAPPDATA%/Rinachi Studio-clone/AI-Web. Không đổi tên thư mục, không chép hồ sơ Chrome cá nhân. Khóa liên tiến trình QLockFile và trạng thái xoay riêng trong %LOCALAPPDATA%/SD Studio. Giữ nguyên phiên cũ khi tài khoản hết hạn mức.
 - qt_video/web_sessions.py xử lý đăng nhập, kiểm tra trạng thái, xoay tài khoản đang dùng, bỏ qua tài khoản tạm ngưng, chờ 15 phút sau báo hết hạn mức rồi kiểm tra lại khi có tác vụ. Dùng khách cuối cùng. Khi có yêu cầu xác minh thì dừng. Khoảng chờ 15 phút là thiết lập tương thích SD, chưa xác nhận bằng tài khoản thật trên 216.
 - qt_video/translation_engine.py xử lý --translate-batch, gọi API hoặc Web, chia nhóm, kiểm tra số câu, đổi nguồn, M2M100, Google, thuật ngữ và rà soát lồng tiếng. C# vẫn giữ đầu vào dịch vụ, lọc cấu hình và tìm model, tích hợp STT, phụ đề, truyện, lồng tiếng, Review và cache tiêu đề. Chưa chuyển toàn bộ SDStudio.Services sang Python.
 - Đã đối chiếu các module liên quan trong hai bản xuất 212 và 216. Chưa kiểm chứng trực tiếp mọi tình huống trên giao diện 216. Chỉ thử tài khoản giả lập và khách thật. Chrome với máy chủ thử chạy bằng tools/AIWeb/web_sim.py và web_recovery.py. Chạy tools/AIWeb/web_live.py gemini-web sample để thử ba câu trên bản đóng gói trong thư mục khách tạm.
@@ -194,7 +194,7 @@ Mỗi nguồn một liên kết trong test_links_matrix_live.py. Các kích thư
 
 - Đối chiếu trực tiếp danh sách dự án, tiến trình mở dự án và bốn tab Auto. Dùng tín hiệu từ trình biên tập để cập nhật tiến độ. Lịch tự động có công tắc riêng, giữ trạng thái lịch cũ và không khóa hàng đợi thủ công.
 - Qt quản lý danh sách dự án, phiên trình biên tập, điều hướng và thông tin dự án cho MCP. Các lệnh --auto, --trim, --test-video-project, --timeline-dub-translate và --timeline-review-write do EXE Python nhận. Auto dùng cùng đường dịch lồng tiếng với Edit Video.
-- Giữ thư mục editor, Python/PySide6, FFmpeg, các tệp Release và SDStudio.Services.exe. Khung vẫn khởi chạy dịch vụ dùng chung. Không xóa dữ liệu AI, thiết lập hay dự án cũ.
+- Giữ thư mục editor, Python/PySide6, FFmpeg, các tệp Release. Khung vẫn khởi chạy dịch vụ dùng chung. Không xóa dữ liệu AI, thiết lập hay dự án cũ.
 - Kiểm thử bằng mẫu bin/phase7/sample.mp4 và hồ sơ tạm. Đặt SD_AUTO_SAMPLE trỏ tới mẫu khi chạy qt_video/test_automation_page.py. Chạy editor/test_auto_extensions.py, qt_video/test_desktop_live.py và python -X utf8 qt_video/test_phase7_live.py bin/phase7/sample.mp4 sau khi build.
 - Chưa xác nhận mọi tổ hợp hiệu ứng, model và tài khoản API. Mốc tiếp theo là Fast Edit và Review tóm tắt (8), sau đó tiện ích và bỏ phụ thuộc .NET (9).
 - Bản Release 27/12/2026 kiểm thử đạt 10 bài và tích hợp mở dự án cũ, bỏ qua tệp hỏng, Auto → Edit → xuất video. Nhật ký bin/phase7/{build,live,cli,final,queue,desk,ext}219.log. Mẫu lồng tiếng và Review AI tại bin/phase7/tmpezmyn9ls, mẫu từ dự án đang mở tại bin/phase7/tmpltqw1bft/output. Ba MP4 H.264/AAC dài 6,03 giây giải mã hết bằng FFmpeg. CLI dịch Google, viết lời dẫn Gemini Web, cắt và nhận dạng tại bin/phase7/tmp9yxnka68.

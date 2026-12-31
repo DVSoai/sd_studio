@@ -157,7 +157,7 @@ def translate(profile, job, release):
                     if not provider.ready:raise ValueError("Kiểm tra model và khóa API.")
                 while True:
                     size=state.limit
-                    wave=4 if key==GEM else 8 if web else 1
+                    wave=8 if web else 1
                     batch=rows[len(lines):len(lines)+size*wave]
                     groups=chunks(batch,size)
                     if key in ("google","google-public"):

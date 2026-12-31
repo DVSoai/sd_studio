@@ -373,7 +373,7 @@ def _health(state,slot,status):
     if status=="ok":errors=0
     elif status in ("challenge","verify","verification"):seconds=300 if slot else 120
     elif status in ("quota","expired","login"):seconds=300 if slot else 30
-    elif errors>=2:seconds=60 if slot else 15
+    elif errors>=2:seconds=(90 if errors==2 else 180 if errors==3 else 300) if slot else 15
     state.setValue(f"errors/{slot}",errors)
     state.setValue(f"reason/{slot}",status)
     state.setValue(f"until/{slot}",time.time()+seconds if seconds else 0)
@@ -395,6 +395,63 @@ def clear_session(profile,key,slot,delete=False):
                 path.rename(trash)
                 shutil.rmtree(trash)
             _health(state_file(profile,key),slot,"ok")
+
+
+class StaleWebSource(Exception):
+    """Another worker put the selected profile on hold before admission."""
+
+
+class WebWindow:
+    def __init__(self,ceiling):
+        self.ceiling=max(1,min(8,ceiling))
+        self.limit=min(4,self.ceiling)
+        self.successes=0
+        self.cooldown=self.recovery_until=self.next_start=0.
+        self.last_reduction=float("-inf")
+        self.lock=threading.Lock()
+
+    def admit(self):
+        with self.lock:
+            now=time.monotonic()
+            if self.cooldown>now:
+                raise ValueError("Nguồn Web đang tạm nghỉ. Vui lòng thử lại sau.")
+            start=max(now,self.next_start)
+            self.next_start=start+(.9 if start<self.recovery_until else .65)
+        if start>now:time.sleep(start-now)
+
+    def success(self):
+        if time.monotonic()<self.cooldown:return
+        self.successes+=1
+        if self.successes>=self.limit:
+            self.limit=min(self.ceiling,self.limit+(self.limit+1)//2)
+            self.successes=0
+
+    def failed(self,status,*,isolated=False,retry_after=0):
+        if isolated or status not in ("network","timeout","offline","quota"):return
+        now=time.monotonic()
+        if now-self.last_reduction>=1:
+            self.limit=max(1,self.limit//2)
+            self.successes=0
+            self.last_reduction=now
+        delay=retry_after or (300 if status=="quota" else 1)
+        self.cooldown=max(self.cooldown,now+max(1,delay))
+        self.recovery_until=self.cooldown+30
+
+
+# All changes to a provider window run under its profile's batch lock.
+_windows={}
+
+
+def available_sources(state,accounts,attempted):
+    state.sync()
+    now=time.time()
+    ready=lambda n:n not in attempted and float(state.value(f"until/{n}",0))<=now
+    cursor=int(state.value("last",0))
+    ordered=sorted((n for n in accounts if ready(n)),key=lambda n:(n<=cursor,n))
+    if ordered:return ordered
+    if any(state.value(f"reason/{n}") in ("challenge","verification","verify")
+           and float(state.value(f"until/{n}",0))>now for n in accounts):return []
+    return [0] if ready(0) else []
 
 
 def reply(profile, key, prompts, release, *, image_paths=()):
@@ -420,63 +477,94 @@ def reply(profile, key, prompts, release, *, image_paths=()):
     slots.difference_update(cfg.get("paused", []))
     with exclusive(root/(key+".batch.lock"), 180000):
         state = state_file(profile, key)
-        candidates = sorted(n for n in slots if lanes and isinstance(n,int) and 1 <= n <= 99
-                            and (folder(profile,key,n)/"Default").is_dir())
-        cursor = int(state.value("last", 0))
-        candidates.sort(key=lambda n: (n <= cursor, n))
-        blocked=candidates+[0]
-        candidates = [n for n in blocked if float(state.value(f"until/{n}",0)) <= time.time()]
-        if candidates==[0] and any(state.value(f"reason/{n}") in ("challenge","verification","verify") for n in blocked if n):
-            raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
-        output = [None]*len(prompts)
+        accounts=sorted(n for n in slots if lanes and type(n) is int and 1<=n<=99
+                        and (folder(profile,key,n)/"Default").is_dir())
+        ceiling=min(8,max(1,len(lanes))*tabs)
+        window=_windows.setdefault((str(root),key,ceiling),WebWindow(ceiling))
+        attempted=set()
+        output=[None]*len(prompts)
+        challenges=("challenge","verification","verify")
+        errors={"image_login":"Cần đăng nhập để đính kèm ảnh.","attachment":"Phiên Web không nhận được ảnh đính kèm.",
+                "invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
+                "timeout":"Quá thời gian chờ phản hồi.","offline":"Mất kết nối.","network":"Lỗi kết nối.",
+                "browser":"Không đồng bộ được hồ sơ Web.","expired":"Phiên đã hết hạn.","full":"Hội thoại đã đầy.",
+                "unexpected_login":"Hồ sơ khách đã đăng nhập.","quota":"Hết hạn mức AI Web. Vui lòng thử lại sau."}
+
         def work(job):
             slot,indices,lane=job
             path=folder(profile,key,slot) if slot else root/f"{key}-guest-{lane+1}"
-            capacity=min(tabs,8//size+int(lane<8%size))
-            return run_lane(path,key,slot,[prompts[i] for i in indices],capacity,release)
+            try:
+                window.admit()
+                local=state_file(profile,key)
+                if slot not in available_sources(local,accounts,attempted):
+                    raise StaleWebSource()
+                return run_lane(path,key,slot,[prompts[i] for i in indices],len(indices),release)
+            except StaleWebSource:
+                return [("stale","")]
+            except (OSError,ValueError) as exc:
+                if not isinstance(exc,OSError) and not isinstance(exc.__cause__,OSError):raise
+                return [("browser","")]
+
+        def incomplete(message):
+            exc=ValueError(message)
+            if any(output):exc.completed_prompts=list(output)
+            return exc
+
+        last_error=""
         while None in output:
+            candidates=available_sources(state,accounts,attempted)
             if not candidates:
-                if any(state.value(f"reason/{n}") in ("challenge","verification","verify") for n in blocked):
-                    raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
-                if state.value("reason/0")=="quota":
-                    raise ValueError("Hết hạn mức AI Web. Vui lòng thử lại sau.")
-                raise ValueError("Phiên Web tạm nghỉ. Vui lòng thử lại sau.")
-            pending = [i for i, value in enumerate(output) if value is None]
-            size = min(len(pending),len(lanes),sum(bool(n) for n in candidates)) or 1
-            wave, candidates = candidates[:size], candidates[size:]
-            if wave==[0]:
-                size=min(count,(min(len(pending),8)+tabs-1)//tabs)
+                if any(state.value(f"reason/{n}") in challenges and float(state.value(f"until/{n}",0))>time.time()
+                       for n in accounts+[0]):
+                    raise incomplete(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
+                reason=last_error or state.value("reason/0")
+                raise incomplete(errors.get(reason,"Phiên Web tạm nghỉ. Vui lòng thử lại sau."))
+            pending=[i for i,text in enumerate(output) if text is None][:window.limit]
+            if candidates==[0]:
+                size=min(max(1,len(lanes)),(len(pending)+tabs-1)//tabs)
                 wave=[0]*size
-            jobs = [(n,pending[i::size],i) for i,n in enumerate(wave)]
-            if wave[-1]:
-                state.setValue("last",wave[-1])
-                state.sync()
+            else:
+                wave=candidates[:min(len(lanes),len(pending))]
+                size=len(wave)
+            pending=pending[:size*tabs]
+            jobs=[(slot,pending[lane::size],lane) for lane,slot in enumerate(wave)]
             with ThreadPoolExecutor(size) as pool:
                 batches=list(pool.map(work,jobs))
-                if wave[0]==0:
-                    statuses={s for batch in batches for s,_ in batch}
-                    reason=next((v for v in ("challenge","verify","verification","quota","expired","login") if v in statuses),None)
-                    _health(state,0,reason or next((v for v in statuses if v!="ok"),"ok"))
-                for (slot, indices,_), results in zip(jobs,batches):
-                    if not results:
-                        raise ValueError("Phản hồi Web trống.")
-                    failure=next((status for status,_ in results if status in ("challenge","verification","verify")),None)
-                    failure=failure or next((status for status,_ in results if status!="ok"),"ok")
-                    if slot:_health(state,slot,failure)
-                    for index,(status,text) in zip(indices,results):
-                        if status == "ok" and text.strip():
-                            output[index] = text
-                        elif status=="quota" or slot and status in ("expired","login","network","offline","unknown","timeout"):
-                            continue
-                        elif status in ("challenge","verification","verify"):
-                            raise ValueError(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
-                        else:
-                            reason = {"image_login":"Cần đăng nhập để đính kèm ảnh.","attachment":"Phiên Web không nhận được ảnh đính kèm.","invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
-                                      "timeout":"Quá thời gian chờ phản hồi.",
-                                      "offline":"Mất kết nối.", "network":"Lỗi kết nối.",
-                                      "expired":"Phiên đã hết hạn.", "full":"Hội thoại đã đầy.",
-                                      "unexpected_login":"Hồ sơ khách đã đăng nhập."}
-                            raise ValueError(PROVIDERS[key][0]+" · "+reason.get(status,"Kiểm tra phiên và kết nối."))
+            failures={}
+            completed=0
+            for (slot,indices,lane),results in zip(jobs,batches):
+                if not results or len(results)>len(indices):raise incomplete("Phản hồi Web trống hoặc sai số lượng.")
+                if len(results)<len(indices) and all(status=="ok" for status,_ in results):
+                    raise incomplete("Thiếu phản hồi Web.")
+                for index,(status,text) in zip(indices,results):
+                    if status=="ok" and text.strip():
+                        output[index]=text
+                        completed+=1
+                        continue
+                    if status=="ok":status="invalid_response"
+                    if status in challenges or slot not in failures:failures[slot]=status
+                    if status=="browser":
+                        path=folder(profile,key,slot) if slot else root/f"{key}-guest-{lane+1}"
+                        state.setValue(f"profile_dir/{slot}",str(path))
+            if wave[-1]:state.setValue("last",wave[-1])
+            state.sync()
+            for slot in set(wave):
+                failure=failures.get(slot,"ok")
+                if failure!="stale":
+                    if failure!="ok" or float(state.value(f"until/{slot}",0))<=time.time():
+                        _health(state,slot,failure)
+                if failure!="ok":attempted.add(slot)
+            if any(f in challenges for f in failures.values()):
+                raise incomplete(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
+            for slot,status in failures.items():
+                if status=="stale":continue
+                last_error=status
+                others=available_sources(state,accounts,attempted)
+                # A quota scoped to one account (or the guest) does not disable fresh logins.
+                window.failed(status,isolated=bool(others) or status=="quota")
+                if status not in ("quota","expired","login","network","offline","unknown","timeout","browser","not_ready"):
+                    raise incomplete(PROVIDERS[key][0]+" · "+errors.get(status,"Kiểm tra phiên và kết nối."))
+            for _ in range(completed):window.success()
         return output
 
 

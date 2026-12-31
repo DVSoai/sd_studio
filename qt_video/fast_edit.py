@@ -587,8 +587,9 @@ class FastEdit(QStackedWidget,Tools):
             w.setFixedHeight(32)
             if not w.text():w.setFixedWidth(30);w.setStyleSheet("padding:0")
             h.addWidget(w)
-        mid=box(None,0,True)
-        l.addLayout(mid,1)
+        self.body=QWidget()
+        mid=box(self.body,0,True)
+        l.addWidget(self.body,1)
         self.main=mid
         left=box(None,0)
         mid.addLayout(left)
@@ -982,13 +983,23 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             self.place_progress()
 
     def resize_tools(self):
-        width=270 if self.tool==0 else min(500,max(300,self.width()//3))
-        self.inspector.setFixedWidth(width)
+        body_width=self.body.width()
+        width=max(270,min(340,round(body_width*.24))) if body_width>0 else 300
+        if self.inspector.minimumWidth()!=width or self.inspector.maximumWidth()!=width:
+            self.inspector.setFixedWidth(width)
         self.drag_strip.sync()
+        if self.tool==6 and self.scroll.widget():
+            self.size_filter_tiles()
         if hasattr(self,"dub_button"):
             compact = self.width()-width<1020
             self.dub_button.setText("" if compact else "Sửa Sub/Lồng")
             self.dub_button.setFixedWidth(36 if compact else 122)
+
+    def size_filter_tiles(self):
+        # Keep both columns inside the narrowest drawer, including the scrollbar.
+        edge=min(112,(self.inspector.width()-58)//2)
+        for button in self.scroll.widget().findChildren(QToolButton,"filterTile"):
+            button.setIconSize(QSize(edge,round(edge*9/16)))
 
     def transform_presets(self):
         d=QDialog(self)
@@ -1013,6 +1024,8 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             if path:self.output.setText(path)
 
     def eventFilter(self,obj,event):
+        if event.type()==QEvent.Resize and obj is getattr(self,"body",None) and hasattr(self,"progress"):
+            self.resize_tools()
         if event.type()==QEvent.KeyPress and event.key()==Qt.Key_Space and not event.modifiers() and self.currentIndex()==1 and self.isVisible():
             from PySide6.QtWidgets import QApplication,QAbstractSpinBox,QAbstractButton,QTextEdit
             if QApplication.activeModalWidget() or QApplication.activePopupWidget():return False
@@ -1810,7 +1823,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 x,y=j%4,j//4
                 rect=[round(x*atlas.width()/4),round(y*atlas.height()/3),atlas.width()//4,atlas.height()//3]
                 w.setIcon(QIcon(atlas.copy(*rect)))
-                w.setIconSize(QSize(112,63))
+                w.setObjectName("filterTile")
                 w.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
                 w.setStyleSheet("QToolButton{min-height:89px;max-height:89px;padding:2px;font-size:11px}")
                 w.setCheckable(True)
@@ -1877,6 +1890,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             l.addWidget(QLabel("Dùng cùng bộ render thích nghi CPU/GPU của Edit Video.",wordWrap=True))
         l.addStretch()
         self.scroll.setWidget(page)
+        if i==6:self.size_filter_tiles()
         self.summary()
 
     def play_result(self,it):

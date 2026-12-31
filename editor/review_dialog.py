@@ -59,7 +59,8 @@ class ReviewDialog(QDialog):
         }
         self.tracks = project.tracks
         self.mode = "audio" if self.sources["audio"] and (not self.sources["subtitles"] or selected in self.sources["audio"]) else "subtitles"
-        self.visual_review = not dubbing and preference("review-style") in ("visual_scenes","street_food_south_asia")
+        from review_guard import VISUAL_STYLES
+        self.visual_review = not dubbing and preference("review-style") in VISUAL_STYLES
         if self.visual_review:
             self.sources["visual"] = [c for c in project.clips if c.kind=="video"]
             self.mode = "visual"

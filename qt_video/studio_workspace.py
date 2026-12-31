@@ -528,6 +528,10 @@ class Workspace(QWidget):
             ("STT","sidebar/outline/stt-ear","#83d6fc"),("Phụ đề","sidebar/outline/subs","#c8a9ff"),
             ("Auto","sidebar/outline/auto","#dab6ff"),("Giọng clone","sidebar/outline/voice-face","#eea3c6")]:
             add(*entry)
+        captions = self.nav["Phụ đề"]
+        captions.setContextMenuPolicy(Qt.CustomContextMenu)
+        captions.customContextMenuRequested.connect(self.subtitle_menu)
+        captions.setToolTip("Phụ đề · Nhấp phải để soạn lời thoại hoặc biên tập SRT đa ngôn ngữ")
         self.clones=None
         layout.addStretch()
         self.usage = QWidget()
@@ -571,18 +575,27 @@ class Workspace(QWidget):
 
     def fold(self):
         self.folded = not self.folded
-        self.side.setFixedWidth(57 if self.folded else 190)
+        self.side.setFixedWidth(64 if self.folded else 190)
         self.toggle.setIcon(self.icon("sidebar-expand" if self.folded else "sidebar-collapse"))
         self.usage.setVisible(not self.folded)
         for section in self.sections:section.setVisible(not self.folded)
         for text,b in self.nav.items():
             b.setText("" if self.folded else text)
-            b.setFixedWidth(37 if self.folded else 170)
+            b.setFixedWidth(44 if self.folded else 170)
             b.setStyleSheet("padding:0" if self.folded else "padding-left:10px")
             b.setProperty("folded",self.folded)
             b.style().unpolish(b)
             b.style().polish(b)
         send("fold")
+
+    def subtitle_menu(self,point):
+        from manual_subtitles import TRANSCRIPT, MULTILINGUAL
+        owner = self.nav["Phụ đề"]
+        menu = QMenu(owner)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        for name,icon in ((TRANSCRIPT,"transcript"),(MULTILINGUAL,"sidebar/outline/subs")):
+            menu.addAction(self.icon(icon),name,lambda checked=False,n=name:self.select(n))
+        menu.popup(owner.mapToGlobal(point))
 
     def select(self,name):
         send(name)
@@ -783,6 +796,17 @@ class Workspace(QWidget):
             page="Tải manga"
         for name,b in self.nav.items():b.setChecked(page==name)
         self.heading.setText(page)
+        if page in ("Soạn lời thoại","Biên tập SRT đa ngôn ngữ"):
+            from manual_subtitles import TRANSCRIPT, TranscriptPage, SubtitleWorkspace
+            self.nav["Phụ đề"].setChecked(True)
+            key = "transcript_page" if page==TRANSCRIPT else "manual_srt"
+            if not hasattr(self,key):
+                cls = TranscriptPage if page==TRANSCRIPT else SubtitleWorkspace
+                widget = cls(self.profile.root/"Output")
+                setattr(self,key,widget)
+                self.stack.addWidget(widget)
+            self.stack.setCurrentWidget(getattr(self,key))
+            return
         if page=="Giọng clone":
             if self.clones is None:
                 from voice_profiles import VoiceLibrary
