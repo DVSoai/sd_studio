@@ -14,7 +14,7 @@ GROUPS = {
     "ĐIỀU KHIỂN": "condition done note",
 }
 NAMES = dict(zip(" ".join(GROUPS.values()).split(),
-    ("Bắt đầu|Lịch chạy|Lấy từ Kho video|Dự án đang mở|Soạn văn bản|Chọn bộ và tập|STT · Tạo phụ đề|Dịch cục bộ|TTS · Tạo giọng|Đưa vào Edit|Dịch bằng nguồn AI|Lồng tiếng phim|Review phim AI|Tạo dự án Edit|Video đầu vào|Thư mục video|SRT / TXT đầu vào|Âm thanh đầu vào|Dự án Edit đầu vào|Tải nhiều video|Tải tập đã chọn|Dịch SRT đa ngôn ngữ|Chuyển mã video|Kết xuất dự án Edit|Lưu tệp đầu ra|Lưu video vào Kho|Lấy kết quả vừa lưu từ Kho|Đăng YouTube|Đăng TikTok|Đăng Facebook|Đăng qua API|Điều kiện|Hoàn tất|Ghi chú").split("|"), strict=True))
+    ("Bắt đầu|Lịch chạy|Lấy từ Kho video|Dự án đang mở|Soạn văn bản|Chọn bộ và tập|STT · Tạo phụ đề|Dịch cục bộ|TTS · Tạo giọng|Đưa vào Edit|Dịch bằng nguồn AI|Lồng tiếng phim|Review phim AI|Tạo dự án Edit|Video đầu vào|Thư mục video|SRT / TXT đầu vào|Âm thanh đầu vào|Dự án Edit đầu vào|Tải nhiều video|Tải tập đã chọn|Dịch SRT đa ngôn ngữ|Chuyển mã video|Kết xuất dự án Edit|Lưu tệp đầu ra|Lưu video vào Kho|Lấy kết quả vừa lưu từ Kho|Đăng YouTube (Đang phát triển)|Đăng TikTok (Đang phát triển)|Đăng Facebook|Đăng qua API|Điều kiện|Hoàn tất|Ghi chú").split("|"), strict=True))
 PUBLISH = GROUPS["XUẤT BẢN"].split()
 FILES = dict(video="v",library="v",episodes="v",audio="a",srt="st",project="p",folder="v")
 FILES["current-project"]="p"
@@ -34,6 +34,7 @@ IO["download-episodes"]=("ef","v")
 CATEGORIES=["Lồng tiếng","Review AI","Phụ đề","Giọng đọc","Dựng và xuất","Tải và lưu","Xuất bản"]
 RECIPES=[]
 for k,title in zip(PUBLISH[:3],["YouTube","TikTok","Facebook"]):
+    if k!="facebook":continue
     RECIPES.append((6,"A–Z · Kho / đĩa → lồng tiếng → Kho → "+title,"video dub render library-save library-last "+k))
 for group,k,title in [(0,"dub","lồng tiếng"),(1,"review-ai","review AI")]:
     RECIPES.extend([(group,"Kho video → "+title+" → MP4","library "+k+" render save"),
@@ -59,6 +60,7 @@ RECIPES.extend([
  (5,"Danh sách URL → tải → lưu","download-urls save"),
  (5,"Bộ phim → tải khoảng tập","episodes download-episodes save")])
 for k,name in zip(PUBLISH,["YouTube riêng tư","TikTok chỉ mình tôi","Facebook Reels","API lưu trữ của bạn"]):
+    if k in ("youtube","tiktok"):continue
     for source,title in [("video","Từ đĩa"),("library","Từ kho")]:
         RECIPES.append((6,title+" → "+name,source+" "+k))
 
@@ -67,6 +69,7 @@ def uid():
 
 def node(kind,index):
     options=schedule_options() if kind=="schedule" else {}
+    if kind=="facebook":options.update(api_version="v27.0",compose_post_id="")
     if kind=="convert":options.update(quality="Cân bằng",burn_subtitles=False,use_external_audio=True)
     return dict(id=uid(),kind=kind,x=80+420*(index%4),y=80+300*(index//4),inputs={},value="",options=options)
 
@@ -240,16 +243,33 @@ def next_time(o,now=None):
     if mode=="once":return datetime.strptime(o["At"],"%Y-%m-%d %H:%M")
     t=now.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(minutes=o.get("MinuteOfDay",540))
     for i in range(8):
-        if t>now and (mode=="daily" or o.get("Days",62)&(1<<((t.weekday()+1)%7))):return t
+        if t>now and (mode=="daily" or o.get("Days",127)&(1<<((t.weekday()+1)%7))):return t
         t+=timedelta(days=1)
     raise ValueError("Chọn ngày chạy.")
 
+def _schedule_date(value):
+    try:
+        stamp=datetime.fromisoformat(str(value))
+        if stamp.tzinfo is not None:
+            stamp=stamp.astimezone().replace(tzinfo=None)
+        return stamp
+    except (ValueError,TypeError,OverflowError,OSError):
+        return None
+
+
 def plan_time(o,now):
     """Return the first unconsumed trigger, including missed times on the same day."""
+    if not o.get("enabled",True):return None
     mode=o.get("Mode","daily")
+    if mode=="interval":
+        last=_schedule_date(o.get("last_run_at"))
+        if last is None:
+            return _schedule_date(o.get("start_at")) or now
+        return next_time(dict(o,last_run_at=last.isoformat()),now)
     if mode=="dates":
-        return min((datetime.fromisoformat(v) for v in o.get("runs",[])
-                    if v not in o.get("completed_runs",[])),default=None)
+        done=set(o.get("completed_runs",[]))
+        return min((stamp for v in o.get("runs",[]) if v not in done
+                    and (stamp:=_schedule_date(v)) is not None),default=None)
     if mode in ("daily","weekly"):
         minute=o.get("MinuteOfDay",540)
         today=now.replace(hour=minute//60,minute=minute%60,second=0,microsecond=0)
@@ -263,7 +283,7 @@ def mark_schedule(o,now):
         o["last_run_at"]=now.isoformat(timespec="seconds")
     elif o.get("Mode")=="dates":
         done=set(o.get("completed_runs",[]))
-        done.update(v for v in o["runs"] if datetime.fromisoformat(v)<=now)
+        done.update(v for v in o["runs"] if (stamp:=_schedule_date(v)) is not None and stamp<=now)
         o["completed_runs"]=sorted(done)
     else:
         o["last_run_date"]=str(now.date())

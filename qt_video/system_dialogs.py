@@ -96,6 +96,9 @@ class Feed(QNetworkAccessManager):
             return
         limit = 393216 if support else 16384
         request = QNetworkRequest(url)
+        if url.scheme()=="https":
+            from studio_transport import verified_qt_configuration
+            request.setSslConfiguration(verified_qt_configuration())
         request.setRawHeader(b"Accept",b"application/json")
         request.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
         timeout = 6000 if support else 15000
@@ -117,7 +120,9 @@ class Feed(QNetworkAccessManager):
                     complete(LOCAL,"")
                     return
                 if reply.error().value or status!=200:
-                    raise ValueError()
+                    from studio_transport import qt_diagnostic
+                    complete({}, "Không tải được dữ liệu · "+qt_diagnostic(reply,status))
+                    return
                 raw = bytes(reply.readAll())
                 if len(raw)>limit:
                     raise ValueError()

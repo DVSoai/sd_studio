@@ -230,7 +230,23 @@ class Queue:
                     try:
                         audio = Audio(self.owner.root,self.owner.profile,self.stop,report)
                         audio.auto_speech_recovery=queued
-                        j["work"](audio)
+                        from system_limits import full_disk
+                        while True:
+                            if self.stop.is_set():
+                                raise Stopped("Tác vụ đã được dừng.")
+                            try:
+                                j["work"](audio)
+                                break
+                            except Exception as exc:
+                                ask=getattr(self.owner,"ask_space",None)
+                                if not ask or not full_disk(exc) or isinstance(exc,Stopped):
+                                    raise
+                                report("Tạm dừng · Hết dung lượng")
+                                directory=Path(j["output"]).parent if j["output"] else gettempdir()
+                                if not ask(directory,exc,self.stop):
+                                    self.stop.set()
+                                    raise Stopped("Đã dừng do thiếu dung lượng.") from exc
+                                report("Đã kiểm tra dung lượng · Thử lại tác vụ hiện tại")
                         j.update(state="Hoàn tất",work=None)
                         message = (("Đã tạo tệp: " if self.channel=="speech" else "Đã lưu tệp ")+j["output"] if j["output"] else "Đã phát câu mẫu.")
                     except Exception as exc:

@@ -229,8 +229,8 @@ def import_project(path,data,parent):
             for r in rec["regions"]:
                 box=rect(r["bounds"])
                 page["regions"].append(dict(rect=box,lines=[box.copy()],original=r.get("source",""),
-                    translated=r.get("text",""),hidden=not r.get("visible",True),size=round(r.get("font_size",18)),
-                    color=r.get("color","#000000"),font=r.get("font_family",r.get("font","Arial")),bold=r.get("bold",False),
+                    translated=r.get("text",""),hidden=not r.get("visible",True),size=max(4,int(r.get("font_size",18))),
+                    color=r.get("color","#191919"),font=r.get("font_family","Arial"),bold=False,
                     align=r.get("align","center"),imported_style=True,
                     panel_id=r.get("panel_id") or page["panels"][0]["id"],rotation=r.get("rotation",0)))
             panel=page["panels"][0]

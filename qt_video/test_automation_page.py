@@ -79,13 +79,18 @@ class AutoTest(unittest.TestCase):
                 with self.assertRaises(ValueError):block_options(n)
 
     @unittest.skipUnless(os.getenv("SD_AUTO_SAMPLE"),"Requires local video")
-    def test_auto_watches_after_manual_run(self):
+    def test_auto_stops_unless_scheduled_225(self):
         p=self.page
         g=graph("test","video convert")
         g["nodes"][1]["value"]=str(Path(os.environ["SD_AUTO_SAMPLE"]).resolve())
         p.edit(g)
         p.run_current()
         self.assertEqual(self.wait()["status"],"Hoàn tất")
+        self.assertFalse(p.enabled or p.guard.locked or p.stop.isVisible())
+        self.assertEqual(p.stack.currentIndex(),4)
+        p.db["plans"].append(dict(graph=g,enabled=True,next="2099",output="",options=dict(Mode="once")))
+        p.schedule.setChecked(True)
+        p.toggle()
         self.assertTrue(p.enabled and p.guard.locked and p.stop.isVisible())
         self.assertFalse(p.stack.widget(4).isEnabled())
         self.assertEqual(p.stack.currentIndex(),5)
@@ -119,6 +124,11 @@ class AutoTest(unittest.TestCase):
                     self.assertFalse(p.resume_btn.isEnabled())
                     self.assertFalse(p.folder_btn.isEnabled())
                     continue
+                if i==2:
+                    self.assertTrue(p.empty_plans.isVisible())
+                    self.assertFalse(t.isVisible())
+                    self.assertEqual(p.schedule_stats[0].text(),"0")
+                    continue
                 strip=tab.findChild(QScrollArea,"queueOptions")
                 self.assertEqual(strip.horizontalScrollBar().maximum(),0)
                 self.assertEqual(strip.verticalScrollBar().maximum(),0)
@@ -134,15 +144,128 @@ class AutoTest(unittest.TestCase):
                     self.assertTrue(strip.widget().rect().contains(w.geometry()),w.objectName())
                     self.assertGreaterEqual(w.width(),w.minimumSizeHint().width())
                 if width==1730:
-                    self.assertEqual(t.mapTo(p,t.rect().topLeft()).y(),184 if i==1 else 225)
+                    self.assertEqual(t.mapTo(p,t.rect().topLeft()).y(),184)
                     self.assertEqual(t.mapTo(p,t.rect().topLeft()).x(),24)
+
+    def test_225_platforms_presets_and_apply(self):
+        from auto225 import Connections
+        from auto_content import resolve,POST,post_mode
+        p=self.page
+        p.edit(graph("Demo","video facebook"))
+        p.show_tab(6)
+        c=p.compose
+        d=Connections(p)
+        d.setAttribute(Qt.WA_DontShowOnScreen)
+        d.show()
+        try:
+            for kind in ("youtube","tiktok","facebook"):
+                d.tabs[kind].click()
+                c.platform.setCurrentIndex(c.platform.findData(kind))
+                self.app.processEvents()
+                self.assertEqual(d.add.isVisible(),kind=="facebook")
+                self.assertEqual(c.apply_button.isEnabled(),kind=="facebook")
+                self.assertEqual(c.accounts.isEnabled(),kind=="facebook")
+                self.assertFalse(d.tabs[kind].icon().isNull())
+        finally:d.close()
+        c.title.setText("Mẫu {filename}")
+        self.assertTrue(c.save())
+        self.assertFalse(p.db["posts"])
+        self.assertNotEqual(POST["Title"],c.title.text())
+        self.assertFalse(c.remove_button.isEnabled())
+        o=p.g["nodes"][2]["options"]
+        self.assertEqual(post_mode(o),"default")
+        self.assertEqual(resolve(p.g,p.db)["nodes"][2]["options"]["Title"],"Mẫu {filename}")
+        o.update(compose_post_id="manual",Title="Tự nhập")
+        self.assertEqual(resolve(p.g,p.db)["nodes"][2]["options"]["Title"],"Tự nhập")
+        o["compose_post_id"]="removed"
+        with self.assertRaises(ValueError):resolve(p.g,p.db)
+        c.new(False)
+        c.name.setText("test")
+        c.apply()
+        c.apply()
+        self.assertEqual(len(p.db["posts"]),1)
+        self.assertEqual(p.g["nodes"][2]["options"]["compose_post_id"],c.key)
+
+    def test_225_disk_space_preflight(self):
+        from unittest.mock import patch
+        g=graph("Chạy thử","text save")
+        g["nodes"][1]["value"]="Nội dung thử"
+        for free,ok,warning in [(511,False,"512 MB"),(512,True,"5 GB"),(5120,True,"Sơ đồ hợp lệ")]:
+            with patch("shutil.disk_usage",return_value=SimpleNamespace(free=free*1024**2)):
+                self.assertEqual(self.page.check(g),ok)
+                self.assertIn(warning,self.page.status.text())
+
+    def test_225_compose_platform_and_account(self):
+        from auto_content import resolve
+        p=self.page
+        p.db["connections"]=[dict(id=k,name=k,kind="facebook",default=i==0,Target=str(101+i),credential="test"+k) for i,k in enumerate(("A","B"))]
+        p.edit(graph("Chọn trang","video facebook"))
+        p.show_tab(6)
+        c=p.compose
+        c.new(False)
+        c.accounts.setCurrentIndex(c.accounts.findData("B"))
+        c.apply()
+        self.assertEqual(resolve(p.g,p.db)["nodes"][2]["options"]["Target"],"102")
+        saved=p.db["connections"].pop()
+        with self.assertRaises(ValueError):resolve(p.g,p.db)
+        p.db["connections"].append(saved)
+        c.accounts.setCurrentIndex(0)
+        c.apply()
+        self.assertEqual(resolve(p.g,p.db)["nodes"][2]["options"]["Target"],"101")
+        c.platform.setCurrentIndex(c.platform.findData("tiktok"))
+        self.assertTrue(c.save())
+        with self.assertRaises(ValueError):resolve(p.g,p.db)
+
+    def test_225_duplicate_group(self):
+        p=self.page
+        p.edit(graph("demo","video convert"))
+        nodes=p.g["nodes"]
+        for n in nodes[1:3]:p.canvas.blocks[n["id"]].setSelected(True)
+        before=len(nodes)
+        p.duplicate_blocks()
+        self.assertEqual(len(p.g["nodes"]),before+2)
+        a,b=p.g["nodes"][-2:]
+        self.assertEqual(a["x"],nodes[1]["x"]+70)
+        self.assertFalse(a["inputs"])
+        self.assertIn(a["id"],b["inputs"].values())
+        self.assertNotIn(nodes[1]["id"],b["inputs"].values())
+
+    @unittest.skipUnless(os.getenv("SD_AUTO_SAMPLE"),"Requires local video")
+    def test_225_wait_for_confirmation_on_resume(self):
+        p=self.page
+        g=graph("Test","video convert")
+        g["nodes"][1]["value"]=str(Path(os.environ["SD_AUTO_SAMPLE"]).resolve())
+        p.edit(g)
+        p.run_current()
+        first=self.wait()
+        self.assertEqual(first["status"],"Hoàn tất",first.get("message"))
+        m=p.run_modal
+        self.assertEqual(m.bar.value(),100)
+        self.assertTrue(m.table.rowCount())
+        m.log_btn.click()
+        self.assertTrue(m.log.isVisible())
+        self.assertIn("Hoàn tất",m.log.toPlainText())
+        m.close()
+        p.show_tab(3)
+        p.tables[3][1].selectRow(0)
+        p.resume()
+        self.assertEqual(p.stack.currentIndex(),4)
+        self.assertIsNone(p.active)
+        self.assertEqual(len(p.db["history"]),1)
+        p.run_current()
+        self.assertTrue(p.active,p.status.text())
+        second=self.wait()
+        self.assertEqual(second["output"],first["output"])
+        self.assertEqual(second["status"],"Hoàn tất")
+        self.assertTrue(any(e["status"]=="Đã xử lý" for e in second["events"].values()))
 
     def test_inspector_and_scrollbars_224(self):
         from auto_graph import NAMES,node
         from PySide6.QtWidgets import QScrollBar
         p=self.page
         p.resize(1090,615)
-        p.edit(graph("Auto","video youtube"))
+        p.edit(graph("Auto","video facebook"))
+        p.g["nodes"][2]["options"]["compose_post_id"]="manual"
         for _ in range(4):self.app.processEvents()
         p.split.setSizes([200,900,245])
         for k in NAMES:
@@ -311,6 +434,22 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(len(options["completed_runs"]),2)
         self.assertEqual(plan_time(options,now),datetime(2026,12,29,10))
 
+    def test_missing_start_and_damaged_dates_224(self):
+        from datetime import datetime, timedelta
+        from auto_graph import plan_time,mark_schedule
+        now=datetime(2027,1,1,12)
+        options=dict(Mode="interval",unit="minutes",Minutes=3)
+        self.assertEqual(plan_time(options,now),now)
+        mark_schedule(options,now)
+        self.assertEqual(plan_time(options,now),now+timedelta(minutes=3))
+        self.assertIsNone(plan_time(dict(options,enabled=False),now))
+        dates=dict(Mode="dates",runs=["invalid","2027-01-01T11:00:00","2027-01-03T11:00:00"])
+        self.assertLess(plan_time(dates,now),now)
+        mark_schedule(dates,now)
+        self.assertEqual(dates["completed_runs"],["2027-01-01T11:00:00"])
+        self.assertEqual(plan_time(dates,now),datetime(2027,1,3,11))
+        self.assertEqual(plan_time(dict(Mode="weekly",last_run_date="2027-01-01"),now),datetime(2027,1,2,9))
+
     def test_schedule_while_busy_224(self):
         from unittest.mock import patch
         p=self.page
@@ -379,7 +518,8 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(table.rowCount(),0)
 
     def test_catalog(self):
-        self.assertEqual(len(RECIPES),36)
+        self.assertEqual(len(RECIPES),30)
+        self.assertIn("video dub render library-save library-last facebook",[r for _,_,r in RECIPES])
         for _,title,recipe in RECIPES:
             g=graph(title,recipe)
             self.assertEqual(len(ordered(g,False)),len(g["nodes"]))
@@ -434,7 +574,8 @@ class AutoTest(unittest.TestCase):
         self.assertIsNone(p.active)
         self.assertTrue(p.db["plans"][0]["enabled"])
         p.schedule.setChecked(True)
-        p.tick()
+        self.assertFalse(p.enabled)
+        p.toggle()
         second=self.wait()
         self.assertFalse(p.db["plans"][0]["enabled"])
         self.assertEqual(second["status"],"Hoàn tất",second["message"])
@@ -444,7 +585,7 @@ class AutoTest(unittest.TestCase):
         from PySide6.QtWidgets import QCheckBox
         p.stack.widget(2).findChild(QCheckBox,"skip").setChecked(True)
         p.db["plans"][0]["enabled"]=True
-        p.tick()
+        p.toggle()
         reused=self.wait()
         self.assertEqual(reused["files"],second["files"])
         Path(reused["files"][0]).write_bytes(b"damaged")
@@ -507,23 +648,17 @@ class AutoTest(unittest.TestCase):
             n=p.g["nodes"][2]
             p.inspect(n)
             self.app.processEvents()
-            secret=next(x for x in p.props.parentWidget().findChildren(QLineEdit)
-                        if x.isVisible() and x.echoMode()==QLineEdit.Password)
-            QTest.keyClicks(secret,"dummy224")
-            if kind=='tiktok':
-                rights=next(x for x in p.props.parentWidget().findChildren(QComboBox) if x.isVisible() and x.findData('SELF_ONLY')>=0)
-                self.assertFalse(rights.isEnabled())
-                self.assertEqual(rights.currentIndex(),-1)
-            self.assertTrue(n["options"]["connection_pending"])
-            self.assertNotIn("dummy224",json.dumps(p.g))
-            with patch.object(p,"check",return_value=True),patch.object(p,"info") as info, \
-                 patch("PySide6.QtWidgets.QMessageBox.question",side_effect=AssertionError):
+            self.assertFalse(any(x.isVisible() and x.echoMode()==QLineEdit.Password
+                                 for x in p.props.parentWidget().findChildren(QLineEdit)))
+            from PySide6.QtWidgets import QLabel
+            panel=p.props.parentWidget()
+            self.assertEqual(any(x.isVisible() and x.toolTip()=="Kết nối nền tảng"
+                                 for x in panel.findChildren(QPushButton)),kind=="facebook")
+            self.assertEqual(any(x.isVisible() and x.text()=="● Đang phát triển"
+                                 for x in panel.findChildren(QLabel)),kind=="tiktok")
+            n["options"]["connection_pending"]=True
+            with patch.object(p,"check",return_value=True),patch.object(p,"info") as info, patch("PySide6.QtWidgets.QMessageBox.question",side_effect=AssertionError):
                 p.start(p.g)
                 self.assertIn("chưa được lưu",info.call_args.args[0])
-            p.inspect(n)
-            self.app.processEvents()
-            next(x for x in p.props.parentWidget().findChildren(QPushButton)
-                 if x.isVisible() and x.text()=="Bỏ thay đổi kết nối").click()
-            self.assertFalse(n["options"]["connection_pending"])
 
 if __name__=="__main__":unittest.main()

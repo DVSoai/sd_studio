@@ -1,6 +1,7 @@
 """Model inventory, verified downloads and managed removal for the Qt desktop."""
 import hashlib
-import ssl
+from studio_transport import verified_context, network_diagnostic
+from urllib.error import URLError
 import json
 import os
 from pathlib import Path
@@ -146,7 +147,7 @@ class Models:
         path.parent.mkdir(parents=True,exist_ok=True)
         total=0
         digest=hashlib.sha256()
-        with urlopen(Request(url,headers={"User-Agent":"SD-Studio"}),timeout=30,context=ssl.create_default_context()) as response, path.open("xb") as out:
+        with urlopen(Request(url,headers={"User-Agent":"SD-Studio"}),timeout=30,context=verified_context()) as response, path.open("xb") as out:
             while True:
                 self.check()
                 chunk=response.read(256*1024)
@@ -290,8 +291,11 @@ class Models:
                     packages=[e for e in packages if not all(present(root/e["pkgFolder"]/f) for f in e["required"])]
                 else:
                     packages=[e for e in packages if not inspect(root,e,self.profile.ini.parent.parent)["ready"]]
-                if sum(e["pkgMaximum"] for e in packages)>shutil.disk_usage(root).free:
-                    raise OSError("Không đủ dung lượng trống để tải.")
+                required=sum(e["pkgMaximum"] for e in packages)
+                if required>shutil.disk_usage(root).free:
+                    error=OSError("Không đủ dung lượng trống để tải.")
+                    error.required_bytes=required
+                    raise error
             messages=[]
             for e in packages:
                 self.check()
@@ -320,7 +324,12 @@ class Models:
                     self.emit({"resourceState":dict(state,checking=True,entries=[inspect(root,e,local,True) for e in CATALOG])})
                 else:
                     state["message"]=self.execute(root,request)
+            except (URLError,ConnectionError,TimeoutError) as exc:
+                state["message"]="Không tải được tài nguyên · "+network_diagnostic(exc)
             except Exception as exc:
+                from system_limits import full_disk
+                if request.startswith("install ") and full_disk(exc) and not self.stop.is_set():
+                    state.update(spaceRetry=request,requiredBytes=getattr(exc,"required_bytes",0))
                 state["message"]=str(exc)
             try:
                 state["entries"]=[inspect(root,e,local) for e in CATALOG]

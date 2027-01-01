@@ -22,17 +22,30 @@ def master_pcm(pcm):
     return proc.stdout
 
 
+def leading_padding(src):
+    """Return removable PCM16 frames, leaving 10 ms before the first active block."""
+    import numpy as np
+    if src.getsampwidth() != 2:
+        return 0
+    rate=src.getframerate()
+    window=max(1,rate//100)
+    src.rewind()
+    samples=np.frombuffer(src.readframes(rate),dtype="<i2").astype(np.int32)
+    active=np.flatnonzero(np.abs(samples)>260)
+    if not active.size:
+        return 0
+    frame=int(active[0])//src.getnchannels()
+    return max(0,(frame//window-1)*window)
+
+
 def dialogue_filter(path, room_ms, speed):
     """Fast Edit fragments are normalized to mono PCM 24 kHz before fitting."""
     import wave
-    import numpy as np
     with wave.open(str(path), "rb") as src:
         if src.getparams()[:3] != (1,2,24000):
             raise ValueError("Cần âm thanh mono PCM 24 kHz.")
         count=src.getnframes()
-        samples=np.frombuffer(src.readframes(24000),dtype="<i2").astype(np.int32)
-    active=np.flatnonzero(np.abs(samples)>260)
-    trim=max(0,(int(active[0])//240-1)*240) if active.size else 0
+        trim=leading_padding(src)
     remaining=count-trim
     target=max(1,min(round(room_ms*24),round(remaining/speed)))
     ratio=remaining/target

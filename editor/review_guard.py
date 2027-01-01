@@ -68,18 +68,39 @@ def validate_part(text,language="",minimum=1):
 VISUAL_STYLES=frozenset(("visual_scenes","visual_video_review","street_food_south_asia"))
 
 
-def validate_visual(text,style):
-    if style not in VISUAL_STYLES:return
-    if re.search(r"\b(?:trong (?:cảnh|khung hình|bức ảnh)|khung hình này|cảnh tiếp theo|theo mô tả|mô hình cục bộ|the (?:scene|frame|image) shows|according to the description)\b",text,re.I):
-        raise ValueError("Viết lời kể tự nhiên, không đọc nhãn cảnh, khung hình hay mô tả của mô hình.")
+_VISUAL_LABEL = re.compile(
+    r"\b(?:cảnh (?:này|kia|tiếp theo|kế tiếp|đầu tiên|cuối cùng)|trong (?:cảnh|khung hình|bức ảnh)|"
+    r"ở (?:cảnh|khung hình)|khung hình (?:này|tiếp theo)|theo (?:mô tả|quan sát)|mô tả cho (?:thấy|biết)|"
+    r"model cục bộ|mô hình (?:AI|cục bộ)|(?:the|this|next) (?:scene|frame|image) (?:shows|depicts|contains)|"
+    r"(?:we|you) can see|according to (?:the )?(?:description|observations))\b", re.I)
+_VISUAL_REACTION = re.compile(
+    r"\?|trời|ghê|vãi|tò mò|thú vị|ấn tượng|đáng chú ý|bất ngờ thật|đúng là|hết hồn|ai dám|"
+    r"bạn|chúng ta|người xem|mình|tổ tiên|chạy toilet|không khỏi|thế này mà", re.I)
 
 
-def validate_script(script,language=""):
+class VisualNarrationError(ValueError):
+    """Only the affected visual narration section needs rewriting."""
+
+
+def validate_visual(text, style, language=""):
+    if style not in VISUAL_STYLES:
+        return
+    if _VISUAL_LABEL.search(text):
+        raise VisualNarrationError("Viết lại thành lời bình tự nhiên theo hồ sơ đã chọn. Không đọc nhãn cảnh, "
+                         "khung hình hay mô tả của mô hình. Không chỉ xóa nhãn hoặc thêm chi tiết suy đoán.")
+    if (language.lower().split("-")[0]=="vi" and style!="street_food_south_asia"
+            and not _VISUAL_REACTION.search(text)):
+        raise VisualNarrationError("Lời dẫn chỉ liệt kê hình ảnh. Viết lại với nhận xét, cảm nhận hoặc câu hỏi "
+                         "tự nhiên dựa trên hình ảnh và đúng phong cách đã chọn.")
+
+
+def validate_script(script,language="",style=""):
     parts=script.words.split("\n\n") if script.windows else [script.words]
     if script.windows and len(parts)!=len(script.windows):
         raise ValueError("Số đoạn lời dẫn không khớp mốc cảnh.")
     seen=set()
     for i,text in enumerate(parts):
+        validate_visual(text,style,language)
         window=script.windows[i] if script.windows else None
         key=validate_part(text,language,10 if window and window[1]-window[0]>=60000 and window[3]-window[2]>=5 and language.lower().startswith("vi") else 1)
         if key in seen:raise ValueError(f"Lời dẫn lặp ở phần {i+1}.")

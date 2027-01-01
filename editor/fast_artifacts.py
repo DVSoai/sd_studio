@@ -1,6 +1,7 @@
 """Fast Edit per-source generation identity, checkpoints and render-only readiness."""
 from pathlib import Path
 import hashlib,json,os,shutil,time
+from math import ceil
 from studio_preferences import preference
 
 INPUTS=set("ocrNames terms start end speed voice lyrics srt autoOnly plot character target language model engine speaker translate local rate mode density gap gender".split())
@@ -32,17 +33,22 @@ def fingerprint(job):
     settings={k:c[k] for k in INPUTS if k in c}
     if c.get("autoOnly") or not (c.get("srt") or source.with_suffix(".srt").is_file()):
         settings["recognition_revision"]=10
-        if c.get("ocrNames",True):
-            settings["ocr_revision"]=4
-            deps=Path(__file__).resolve().parents[1]/"bin/Release/ComicOCR/ocrdeps"
-            if getattr(__import__("sys"),"frozen",False):
-                deps=Path(__import__("sys").executable).parent/"ComicOCR/ocrdeps"
-            settings["ocr_available"]=[(deps/lib).exists() for lib in ("rapidocr_onnxruntime","pypinyin")]
+    if c.get("ocrNames","recognition_revision" in settings):
+        settings["ocr_revision"]=11 if "recognition_revision" in settings and c.get("terms") else 10
+        deps=Path(__file__).resolve().parents[1]/"bin/Release/ComicOCR/ocrdeps"
+        if getattr(__import__("sys"),"frozen",False):
+            deps=Path(__import__("sys").executable).parent/"ComicOCR/ocrdeps"
+        settings["ocr_available"]=[(deps/lib).exists() for lib in ("rapidocr_onnxruntime","pypinyin")]
     engine,speaker=speech_source(c)
     settings.update(engine=engine,speaker=speaker)
     if c.get("mode","voiceover")=="voiceover":settings["speech_timing_revision"]=2
-    if c.get("mode")=="review":settings["review_pacing_revision"]=16
-    if c.get("mode")=="review_summary":settings["review_pacing_revision"]=15
+    if c.get("mode") in ("review","review_summary"):
+        from review_guard import VISUAL_STYLES
+        settings["chapter_clock_revision"]=2
+        if preference("review-style") in VISUAL_STYLES:
+            settings.update(scene_revision=3, flipX=c.get("flipX",False), flipY=c.get("flipY",False))
+    if c.get("mode")=="review":settings["review_pacing_revision"]=18
+    if c.get("mode")=="review_summary":settings["review_pacing_revision"]=17
     prefs=["stt-model","stt-language","tts-reference","tts-use-reference","voice-name","ai-online-order"]
     if c.get("mode")=="voiceover":
         prefs+=["voiceover-online-source","voiceover-local-source","voiceover-dialogue-style","voiceover-adaptation","voiceover-context-first","voiceover-context-profiles","voiceover-context-name","voiceover-custom-prompt","voiceover-story-review","voiceover-translate-lyrics","voiceover-cast-presets","voiceover-context","voiceover-glossary","voiceover-speed","voiceover-translation","voiceover-target-language"]
@@ -90,6 +96,7 @@ class Stages:
         self.folder,self.emit,self.job=folder,emit,job
         self.key=fingerprint(job)
         self.done=[]
+        self.progress_floor={}
         self.previous=None
         self.restorable=set()
         record=job.get("artifact") or {}
@@ -137,9 +144,15 @@ class Stages:
                 tmp.replace(dest)
         return dest
 
+    def advanced(self,kind,completed):
+        # A replayed checkpoint must not restart the stall clock a second time.
+        self.progress_floor[kind]=max(completed,self.progress_floor.get(kind,0))
+
     def attempt(self,fn):
+        high=sum(self.progress_floor.values())
         started=time.monotonic()
-        for i in range(4):
+        i=0
+        while True:
             try:return fn()
             except Exception as e:
                 msg=str(e).lower()
@@ -150,11 +163,17 @@ class Stages:
                 auth=any(k in msg for k in ("xác minh","hạn mức","quota","sign in","captcha","challenge","session expired","đăng nhập","hết phiên","unauthorized","login required"))
                 if not auth and not any(k in msg for k in ("timeout","timed out","temporar","429","503","connection","web")):raise
                 web=any(k in msg for k in ("gemini web","chatgpt web","web ai","ai web","gemini-web","chatgpt-web"))
-                delay=max(min(60,10*2**i),float(getattr(e,"web_retry_after",0) or 0))
-                if auth or i>=(3 if web else 2) or time.monotonic()-started+delay>=600:
+                completed=sum(self.progress_floor.values())
+                if completed>high:
+                    high=completed
+                    i=0
+                    started=time.monotonic()
+                delay=max(min(60,10*2**i),ceil(float(getattr(e,"web_retry_after",0) or 0)))
+                if auth or i>=(3 if web else 2) or time.monotonic()-started>=600:
                     self.emit(waiting_for_ai=True,message="Đang chờ AI · Kiểm tra phiên và hạn mức trong Thiết lập chung")
                     raise
                 self.emit(message=f"AI tạm gián đoạn · Thử lại sau {delay:g} giây · giữ phần hoàn tất")
+                i+=1
                 time.sleep(delay)
 
 def import_record_audio(record, raw, base, imports):

@@ -335,12 +335,12 @@ def prepare(image,regions,clean=False,assets=None,page=None):
                 font.setHintingPreference(QFont.PreferNoHinting)
                 font.setStyleStrategy(QFont.PreferAntialias|QFont.NoSubpixelAntialias)
             font.setBold(r.get("bold",True))
-            if imported and min(rect.width(),rect.height())>4:rect=rect.adjusted(2,2,-2,-2)
+            if imported:rect=rect.adjusted(2,2,-2,-2)
             flags=int(Qt.TextWordWrap|Qt.AlignVCenter|{"left":Qt.AlignLeft,"right":Qt.AlignRight}.get(r.get("align"),Qt.AlignHCenter))
             size=min(300,r.get("size") or min(52,int(rect.height()+2)))
             while True:
                 font.setPixelSize(max(1,size))
-                bound=QFontMetrics(font).boundingRect(rect.toRect(),flags,r["translated"]) if imported else QFontMetricsF(font).boundingRect(rect,flags,r["translated"])
+                bound=QFontMetrics(font).boundingRect(rect.toRect(),int(Qt.TextWordWrap|Qt.AlignCenter),r["translated"]) if imported else QFontMetricsF(font).boundingRect(rect,flags,r["translated"])
                 if size<=4 or (bound.height()<=rect.height() and bound.width()<=rect.width()):break
                 size-=1
             color=QColor(r.get("color") or ("#101222" if sum(samples)/len(samples)>128 else "#ffffff"))
@@ -353,6 +353,7 @@ def prepare(image,regions,clean=False,assets=None,page=None):
 def draw_text(p,runs):
     p.save()
     p.setRenderHint(QPainter.TextAntialiasing)
+    p.setRenderHint(QPainter.Antialiasing)
     for rect,font,color,text,angle,flags,bounds in runs:
         p.save()
         if angle:

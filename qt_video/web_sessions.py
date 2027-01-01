@@ -85,14 +85,18 @@ def _safe_unlink(path):
 
 
 @contextmanager
-def browser(path):
+def browser(path,check_cancel=None):
     portfile = path / "DevToolsActivePort"
     _safe_unlink(portfile)
     proc = launch(path, "about:blank", True)
     control = None
     try:
         for _ in range(150):
+            if check_cancel:
+                check_cancel()
             if proc.poll() is not None:
+                if check_cancel:
+                    raise ValueError("Trình duyệt khách MangoTV đã đóng khi khởi động.")
                 raise ValueError("Hãy đóng cửa sổ hồ sơ trước khi dùng.")
             if portfile.exists():
                 lines = portfile.read_text().splitlines()
@@ -106,12 +110,14 @@ def browser(path):
     finally:
         if control:
             try:
+                if check_cancel:
+                    control.socket.settimeout(1)
                 control.call("Browser.close")
             except Exception:
                 pass
             control.socket.close()
         try:
-            proc.wait(5)
+            proc.wait(1.5 if check_cancel else 5)
         except subprocess.TimeoutExpired:
             proc.terminate()
             proc.wait(5)
@@ -372,7 +378,8 @@ def _health(state,slot,status):
     seconds=0
     if status=="ok":errors=0
     elif status in ("challenge","verify","verification"):seconds=300 if slot else 120
-    elif status in ("quota","expired","login"):seconds=300 if slot else 30
+    elif status in ("quota","login"):seconds=300 if slot else 30
+    elif slot and status in ("expired","session_expired"):seconds=300
     elif errors>=2:seconds=(90 if errors==2 else 180 if errors==3 else 300) if slot else 15
     state.setValue(f"errors/{slot}",errors)
     state.setValue(f"reason/{slot}",status)

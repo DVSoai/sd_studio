@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from collections import Counter
 
+SURNAMES=frozenset("汪翁宫赖欧毛龚贾颜武郝韦滕蒙樊赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳唐罗薛伍余米贝姚孟顾尹江钟徐邱高夏蔡田胡霍万卢莫房董丁陆林邓曾肖程傅戴宋叶崔郭刘梁甘白龙萧侯卓楚段易黎乔方于温任杜穆路陆冉阮齐萧舒凌唐贺殷顾梅邵尉蓝季欧石季景苏谭卢")
+
 def scan(video,flip_x=False,flip_y=False):
     import cv2
     import numpy as np
@@ -148,14 +150,21 @@ def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
     grams={}
     for a,b,text,q,_ in visible:
         if q<.62:continue
+        # At the start of a line, keep the whole two-syllable place name
+        # preceding 之城 etc. Require two different lines with that prefix.
+        if re.match(r"^[\u4e00-\u9fff]{2}之[城镇村国山]",text):
+            grams.setdefault(text[:4],set()).add(text)
         for n in (2,3):
             for i in range(len(text)-n+1):
                 word=text[i:i+n]
                 grams.setdefault(word,set()).add(text)
-    surnames=set("赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳唐罗薛伍余米贝姚孟顾尹江钟徐邱高夏蔡田胡霍万卢莫房董丁陆林邓曾肖程傅戴宋叶崔郭刘梁甘白龙萧侯卓楚段易黎乔方于温任杜穆路陆冉阮齐萧舒凌唐贺殷顾梅邵尉蓝季欧石季景苏谭卢")
+    surnames=SURNAMES
     words=[]
+    prefixes={word for word,lines in grams.items() if len(word)==4 and len(lines)>1}
     for word,contexts in sorted(grams.items(),key=lambda p:(-len(p[1]),-len(p[0]))):
         if len(contexts)<2 or any(word in name for name in words):continue
+        if len(word)<4 and any(word in full and all(line.startswith(full) for line in contexts)
+                               for full in prefixes):continue
         if ((word[0] in surnames and (len(word)==3 or word in contexts or word[-1] in "家氏少"))
             or word[-1] in "城镇巷村县府州山街国"):
             if len(set(word))>1 and word not in ("大家","国家","回家","人家","我们","什么","自己","时候","有人","今天","现在","怎么","小姐","少爷"):
@@ -181,7 +190,7 @@ def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
                 same=p==target
                 close=n>=3 and p[0]==target[0] and all(x==y or (len(x)>=2 and len(y)>=2 and
                       (x.startswith(y) or y.startswith(x) or SequenceMatcher(None,x,y).ratio()>=.8)) for x,y in zip(p,target))
-                if (same and (seen or name[-1] in "城镇巷县" or name[1:] in token)) or (close and seen):
+                if seen and (same or close):
                     text=text[:i]+name+text[i+n:]
                     break
         return text
@@ -242,7 +251,7 @@ def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
             changes.append([a,raw,""])
             continue
         local=[r for r in visible if r[0]<b+220 and r[1]>a-220]
-        evidence=" ".join(w for r in local for w in r[4])
+        evidence=" ".join(r[2] for r in local if r[3]>=.65)
         text=adjust(raw,evidence)
         candidates=buckets[i]
         if candidates:
@@ -266,6 +275,17 @@ def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
                 if len(w)==3 and w in text and w[1:] in line and w not in line:
                     k=line.index(w[1:])
                     if k>0:line=line[:k-1]+w+line[k+2:]
+            # One screen line can straddle two Whisper cues. When the first
+            # already contains just the name, only repair the spoken remainder.
+            # A second occurrence in the speech or on screen must survive.
+            if (len(candidates)==1 and result and i>0 and not buckets[i-1]
+                    and 0<=a-result[-1][1]<=450 and result[-1][1]>=x-220):
+                prefix=result[-1][2]
+                if prefix in words and line.startswith(prefix) and len(line)>len(prefix):
+                    suffix=line[len(prefix):]
+                    if (prefix not in text and sound(text)[:len(prefix)]!=sound(prefix)
+                            and SequenceMatcher(None,sound(text),sound(suffix)).ratio()>=.55):
+                        line=suffix
             name=any(w in line for w in words)
             if (name or q>=.84) and q>=.76 and y-x>=800 and len(candidates)==1:
                 if result and result[-1][0]>=x-180 and result[-1][1]<=y and result[-1][1]<=a and not buckets[i-1]:
@@ -304,11 +324,103 @@ def resolve(rows,cues,limit,skip_lyrics=True,vad=None):
     if not merged:return cues,[],[]
     return merged,words,changes
 
-def correct(video,cues,limit,folder,flip_x,flip_y,skip_lyrics):
+def imported_names(rows,cues,limit):
+    """Use timed, repeated screen evidence without resegmenting an imported SRT."""
+    _,words,_=resolve(rows,cues,limit,False)
+    # Only use a full name visible in independent lines. Never replace a
+    # phrase by context alone, add missing dialogue, or repair unrelated lyrics.
+    def repeated(word):
+        # Alternative OCR readings of the same shot are not separate witnesses.
+        sightings=[r for r in rows if r[0]<limit and r[5]>=.65 and word in r[4]]
+        return any(a[4]!=b[4] and a[1]<b[0] for a in sightings for b in sightings)
+    names=[w for w in words if len(w) in (3,4) and repeated(w)]
+    if not names:return cues,[],[]
+    try:
+        from pypinyin import lazy_pinyin
+    except ImportError:
+        return cues,[],[]
+    corrected=[]
+    changes=[]
+    confirmed=set()
+    aliases={}
+    for a,b,raw in cues:
+        choices=set()
+        for x,y,_,_,line,q,_ in rows:
+            if q<.65 or min(b,y+160)-max(a,x-100)<200:continue
+            for name in names:
+                if name not in line:continue
+                if name in raw:
+                    confirmed.add(name)
+                    continue
+                left,_,right=line.partition(name)
+                n=len(name)
+                for k in range(len(raw)-n+1):
+                    token=raw[k:k+n]
+                    if not re.fullmatch(r"[\u4e00-\u9fff]+",token):continue
+                    same=lazy_pinyin(token)==lazy_pinyin(name)
+                    aligned=(q>=.80 and len(left)+len(right)>=2 and
+                             raw[:k]==left and raw[k+n:]==right and
+                             lazy_pinyin(token[0])==lazy_pinyin(name[0]))
+                    if same or aligned:choices.add((k,name))
+        text=raw
+        if choices:
+            # Multiple names can appear in one line. Reject ambiguous
+            # overlaps and repeated tokens with multiple possible positions.
+            spans=sorted(choices)
+            if (all(i+len(first)<=j for (i,first),(j,_) in zip(spans,spans[1:]))
+                    and len({name for _,name in spans})==len(spans)):
+                for k,name in spans:
+                    confirmed.add(name)
+                    # A misheard first syllable can recur before a title. Learn
+                    # only from an aligned full name, never a bare OCR glyph.
+                    old=raw[k]
+                    if (len(name)==3 and name[0] in SURNAMES and old not in SURNAMES
+                            and lazy_pinyin(old)==lazy_pinyin(name[0])):
+                        aliases.setdefault(old,set()).add(name[0])
+                    text=text[:k]+name+text[k+len(name):]
+        corrected.append((a,b,text))
+    # Require independent evidence for the family and for the title
+    # in this cue. Never rewrite arbitrary homophones across the project.
+    for i,(a,b,text) in enumerate(corrected):
+        raw=cues[i][2]
+        match=re.match(r"^([一-鿿])(老爷子|老夫人|少爷|小姐|先生|太太|[一-鿿]两大家族)",raw)
+        if match and text==raw:
+            old,title=match.groups()
+            candidates=aliases.get(old,set())
+            if len(candidates)==1:
+                family=next(iter(candidates))
+                marker=title[1:] if title.endswith("两大家族") else title
+                nearby=[line for x,y,_,_,line,q,_ in rows if q>=.75 and marker in line
+                        and min(b,y+160)-max(a,x-100)>=150]
+                if (nearby and not any(old+title in line for line in nearby)
+                        and any(x<limit and q>=.8 and family+"家" in line for x,_,_,_,line,q,_ in rows)):
+                    text=family+text[1:]
+                    corrected[i]=(a,b,text)
+        if text!=raw:changes.append([a,raw,text])
+    return corrected,[w for w in names if w in confirmed],changes
+
+
+def reconcile(rows,cues,limit,lyrics,vad,*,imported=False):
+    if imported:
+        return imported_names(rows,cues,limit)
+    resolved,words,changes=resolve(rows,cues,limit,lyrics,vad)
+    if all(t for _,_,t in cues):
+        return resolved,words,changes
+    # The worker masks manually protected lines with empty strings. Do not
+    # accept merges, insertions or time shifts across those source boundaries.
+    # Still allow an exact one-to-one OCR repair on every other recognized line.
+    counts=Counter((a,b) for a,b,_ in cues)
+    hits={(a,b):t for a,b,t in resolved if t and counts[a,b]==1}
+    fixed=[(a,b,hits.get((a,b),t) if t else "") for a,b,t in cues]
+    edits=[[a,old,new] for (a,_,old),(_,_,new) in zip(cues,fixed) if old!=new]
+    return fixed,words,edits
+
+
+def correct(video,cues,limit,folder,flip_x,flip_y,skip_lyrics,*,imported=False):
     import subprocess
     path=folder/"ocr-request.json"
     out=folder/"ocr-names.json"
-    path.write_text(json.dumps([cues,limit,flip_x,flip_y,skip_lyrics]),"utf8")
+    path.write_text(json.dumps([cues,limit,flip_x,flip_y,skip_lyrics,imported]),"utf8")
     try:
         subprocess.run([sys.executable,"-B","-X","utf8",__file__,str(video),str(out),str(path)],
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
@@ -322,11 +434,11 @@ if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bin/Release/ComicOCR/ocrdeps"))
     rows=None
     if len(sys.argv)>3:
-        cues,limit,fx,fy,lyrics=json.loads(Path(sys.argv[3]).read_text("utf8"))
+        cues,limit,fx,fy,lyrics,*flags=json.loads(Path(sys.argv[3]).read_text("utf8"))
         rows=scan(sys.argv[1],fx,fy)
         path=Path(sys.argv[2]).with_name("speech-vad.json")
         vad=json.loads(path.read_text("utf8")) if lyrics and path.is_file() else None
-        result,words,changes=resolve(rows,cues,limit,lyrics,vad)
+        result,words,changes=reconcile(rows,cues,limit,lyrics,vad,imported=bool(flags and flags[0]))
         rows=dict(cues=result,words=words,changes=changes,lines=len(rows))
     else:rows=scan(sys.argv[1])
     Path(sys.argv[2]).write_text(json.dumps(rows,ensure_ascii=False),"utf8")

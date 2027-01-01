@@ -18,7 +18,7 @@ Mỗi lượt đăng thật cần xác nhận đích và quyền xem. Không đ�
 Chọn kênh, tiêu đề, mô tả, thẻ và khai báo đối tượng. Để phát hành sau, chọn Riêng tư và thời điểm tương lai theo giờ máy. Bìa JPG hoặc PNG tối đa 2 MB. Chờ YouTube xử lý video rồi mới gắn bìa.
 
 Nếu gián đoạn, mở Lịch sử và tiếp tục đúng lượt. Không tạo lượt mới khi chưa kiểm tra kênh.""",
-"TikTok":"""Dùng tài khoản có quyền Direct Post. Mỗi lượt chọn một video MP4, MOV hoặc WebM. Nhập access token khi chạy. Quyền xem phải có trong danh sách tài khoản cho phép. Thiết lập bình luận, Duet, Stitch và khai báo nội dung thương mại, AI trước khi đăng.
+"TikTok":"""Dùng tài khoản có quyền Direct Post. Mỗi lượt chọn một video MP4, MOV hoặc WebM. Chọn tài khoản trong Kết nối nền tảng. Quyền xem phải có trong danh sách tài khoản cho phép. Thiết lập bình luận, Duet, Stitch và khai báo nội dung thương mại, AI trước khi đăng.
 
 Chọn thời điểm nằm trong video để đặt ảnh bìa. Kiểm tra nhật ký để phân biệt đã tải, đang xử lý và cần hoàn tất trong hộp thư.""",
 "Facebook":"""Nhập Page ID dạng số và phiên bản Graph API. Cần Page Access Token có quyền đăng video lên Trang. Mặc định lưu bản nháp. Chọn Xuất bản để đăng.
@@ -60,134 +60,128 @@ def configure(page,l,node,field,update):
         b=badge(l,text)
         b.setWordWrap(True)
         b.setStyleSheet("color:#99abc6")
-    if kind=="youtube":
-        channels=page.db["channels"]
-        badge(l,"Kênh YouTube")
-        combo=QComboBox()
-        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(8)
-        combo.addItem("Chọn kênh trong Tài khoản…","")
-        for key,name in channels.items():combo.addItem(name,key)
-        combo.setCurrentIndex(max(0,combo.findData(o.get("channel",""))))
-        combo.currentIndexChanged.connect(lambda _:update("channel",combo.currentData()))
-        l.addWidget(combo)
-        badge(l,"Kết nối YouTube")
-        client=QLineEdit(placeholderText="OAuth Client ID (Desktop app)")
-        l.addWidget(client)
-        badge(l,"Client secret")
-        secret=QLineEdit(placeholderText="OAuth Client Secret",echoMode=QLineEdit.Password)
-        l.addWidget(secret)
-        def connect():
-            if not client.text().strip() or not secret.text().strip():
-                return page.info("Nhập OAuth Client ID và Client Secret loại Desktop.")
-            req=dict(action="connect",client=client.text().strip(),secret=secret.text().strip())
-            secret.clear()
-            account=helper(page,req)
-            if account:
-                channels[account["id"]]=account["name"]
-                update("channel",account["id"])
-                page.save_db()
-                page.inspect(node)
-        def remove():
-            key=combo.currentData()
-            if not key:return
-            if QMessageBox.question(page,"Ngắt kết nối","Ngắt kết nối "+combo.currentText()+"?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
-            if helper(page,dict(action="remove",id=key)).get("removed"):
-                channels.pop(key,None)
-                update("channel","")
-                page.save_db()
-                page.inspect(node)
-        page.btn(l,"Kết nối tài khoản YouTube",connect,"account")
-        disconnect=page.btn(l,"Ngắt kênh đã chọn",remove,"delete")
-        disconnect.setEnabled(bool(combo.currentData()))
-        combo.currentIndexChanged.connect(lambda _:disconnect.setEnabled(bool(combo.currentData())))
-    if kind in ("facebook","tiktok"):
-        tt=kind=="tiktok"
-        if not tt:field("Target","Facebook Page ID")
-        badge(l,"TikTok access token" if tt else "Page Access Token")
-        secret=QLineEdit(echoMode=QLineEdit.Password)
-        secret.setPlaceholderText("Đã lưu trên máy" if o.get("credential") else "Có thể nhập riêng khi chạy")
-        l.addWidget(secret)
-        def pending(value):
-            changed=bool(value.strip())
-            if tt:show_rights(changed)
-            if changed!=bool(o.get("connection_pending")):
-                update("connection_pending",changed)
-        secret.textEdited.connect(pending)
-        if o.get("connection_pending"):
-            hint("Mã mới chưa được lưu. Nhập lại mã để kết nối hoặc bỏ thay đổi.")
-            def cancel_change():
-                secret.clear()
-                update("connection_pending",False)
-                page.inspect(node)
-            page.btn(l,"Bỏ thay đổi kết nối",cancel_change,"delete")
-        def account(forget=False):
-            if not forget and not secret.text().strip() and not (tt and o.get("credential") and not o.get("connection_pending")):
-                return page.info("Nhập access token trước.")
-            if forget and QMessageBox.question(page,"Ngắt kết nối","Gỡ mã truy cập đã lưu trên máy?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
-            data=helper(page,dict(action="social",kind=kind,token=secret.text(),credential=o.get("credential",""),forget=forget))
-            if not data:return
-            secret.clear()
-            if tt:
-                options=data.get("choices",[])
-                update("creator",data.get("creator",""))
-                update("privacy_options",options)
-                if options and o.get("Privacy","SELF_ONLY") not in options:
-                    update("Privacy","SELF_ONLY" if "SELF_ONLY" in options else "")
-            update("credential",data.get("credential",""))
-            update("connection_pending",False)
+    if kind!="publish-api":
+        from auto225 import fill_connections
+        if kind in ("youtube","tiktok"):
+            from subtitle_page import card
+            panel=card(l)
+            panel.parentWidget().setStyleSheet("QFrame#card{background:#141c2c;border:1px dashed #405477;border-radius:9px}")
+            title="YouTube" if kind=="youtube" else "TikTok"
+            badge(panel,"● Đang phát triển").setStyleSheet("color:#ffcc7a;font-weight:600")
+            badge(panel,f"Đăng {title} đang được phát triển",14).setWordWrap(True)
+            detail=badge(panel,f"Tính năng kết nối và xuất bản tự động lên {title} đang được hoàn thiện. Hiện tại bạn có thể sử dụng Đăng Facebook Reels đã sẵn sàng.")
+            detail.setWordWrap(True)
+            detail.setStyleSheet("color:#99abc6")
+            return
+        from subtitle_page import card
+        from PySide6.QtWidgets import QSizePolicy
+        from auto_content import posts as saved_posts,post_mode
+        catalog=saved_posts(page.db)
+        pid=post_mode(o)
+        selected=next((c for c in catalog if c["id"]==pid),catalog[0] if pid=="default" else None)
+        cid=(selected or {}).get("connection_id") or o.get("connection_id","")
+        accounts=QComboBox()
+        accounts.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        accounts.setMinimumWidth(55)
+        fill_connections(page,accounts,kind,cid)
+        def manage():
+            page.connections(kind)
             page.inspect(node)
-        if not tt:page.btn(l,"Lưu kết nối trên máy",account,"account")
-        if o.get("credential"):page.btn(l,"Ngắt kết nối",lambda:account(True),"delete")
-        hint("Nút kết nối lưu mã trong kho thông tin đăng nhập trên máy. Tệp xuất quy trình không chứa mã.")
+        def select():
+            for key in ("connection_pending","credential","channel","creator","privacy_options","Target"):
+                o.pop(key,None)
+            update("connection_id",accounts.currentData())
+            page.inspect(node)
+        accounts.activated.connect(lambda _:select())
+        channels=[c for c in page.db["connections"] if c["kind"]==kind]
+        if not channels:
+            panel=card(l)
+            panel.parentWidget().setStyleSheet("QFrame#card{background:#181e30;border:1px dashed #4e5e8a;border-radius:10px}")
+            badge(panel,"Chưa có kết nối Facebook Page").setWordWrap(True)
+            desc=badge(panel,"Thêm tài khoản một lần tại Kết nối nền tảng — mọi khối đăng trong Auto sẽ tự nhận thông tin.")
+            desc.setWordWrap(True)
+            desc.setStyleSheet("color:#9bb0d1;font-size:11px")
+            page.btn(panel,"+ Kết nối Facebook Page…",manage,"account").setToolTip("Kết nối nền tảng")
+        else:
+            badge(l,"Tài khoản Facebook Page")
+            l.addWidget(accounts)
+            current=next((c for c in channels if (c["id"]==cid if cid else c.get("default"))),None)
+            if current:
+                panel=card(l)
+                panel.parentWidget().setStyleSheet("QFrame#card{background:#132234;border:1px solid #2a5b7a;border-radius:10px}")
+                active=badge(panel,"● Đang dùng: "+current["name"])
+                active.setStyleSheet("color:#6ee7c8;font-weight:700")
+                active.setWordWrap(True)
+                badge(panel,f'Page ID: {current.get("Target","")} · Graph {current.get("api_version","v27.0")} · Tự đồng bộ').setWordWrap(True)
+            page.btn(l,"Quản lý kết nối nền tảng…",manage,"account").setToolTip("Kết nối nền tảng")
+        if o.get("credential") and not o.get("connection_id"):
+            hint("Đang dùng kết nối cũ trên máy. Chọn kết nối để thay đổi.")
     if kind=="facebook":
-        field("api_version","Phiên bản Graph API","v26.0")
+        from auto_content import hashtag_sets,merge_hashtags
+        badge(l,"Bài đã soạn")
+        posts=QComboBox()
+        posts.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        posts.addItem("Tự động dùng bài mặc định ("+catalog[0]["name"]+")","default")
+        for post in catalog:
+            if post.get("platform","facebook")=="facebook":posts.addItem(post["name"],post["id"])
+        posts.addItem("Tự nhập nội dung cho khối này","manual")
+        if posts.findData(pid)<0:posts.addItem("Bài không còn khả dụng · chọn lại",pid)
+        posts.setCurrentIndex(posts.findData(pid))
+        l.addWidget(posts)
+        def select_post(index):
+            key=posts.itemData(index)
+            item=next((c for c in catalog if c["id"]==key),catalog[0] if key=="default" else None)
+            if item:
+                for field_name in ("Title","Description","hashtags","thumbnail_path","connection_id"):
+                    o[field_name]=item.get(field_name,"")
+                for old_key in ("credential","Target","connection_pending"):o.pop(old_key,None)
+            update("compose_post_id",key)
+            page.inspect(node)
+        posts.activated.connect(select_post)
+        page.btn(l,"Soạn bài",lambda:page.show_tab(6))
+        if selected and selected.get("connection_id"):
+            accounts.setEnabled(False)
+            hint("Kênh đăng được chọn trong bài soạn.")
+        if not selected and pid!="manual":hint("Hãy chọn lại bài đã soạn.")
     if kind=="publish-api":
         field("Target","URL dịch vụ HTTPS")
         field("Field","Trường tệp","file")
-    field("Title","Tiêu đề","{filename}").setPlaceholderText("Tiêu đề · dùng {filename}")
-    if kind!="tiktok":
-        badge(l,"Mô tả")
-        desc=QPlainTextEdit(o.get("Description",""))
-        desc.setFixedHeight(84)
-        l.addWidget(desc)
-        desc.textChanged.connect(lambda:update("Description",desc.toPlainText()))
-    if kind=="youtube":
-        field("Tags","Thẻ YouTube").setPlaceholderText("thẻ 1, thẻ 2")
-        field("Category","Mã danh mục","22")
-        field("made_for_kids","Dành cho trẻ em",False)
-        field("contains_synthetic_media","Nội dung đã chỉnh sửa / tổng hợp",False)
+    shown=(selected or o) if kind=="facebook" else o
+    title=field("Title","Tiêu đề · dùng {filename}","{filename}")
+    title.setText(shown.get("Title","{filename}"))
+    badge(l,"Mô tả")
+    desc=QPlainTextEdit(shown.get("Description",""))
+    desc.setPlaceholderText("Mô tả Reel · lời nhắn cho người xem")
+    desc.setFixedHeight(95)
+    l.addWidget(desc)
+    desc.textChanged.connect(lambda:update("Description",desc.toPlainText()))
+    if kind=="facebook":
+        tags=field("hashtags","Hashtag")
+        tags.setText(shown.get("hashtags",""))
+        tags.setPlaceholderText("#review #phimhay #reels")
+        sets=QComboBox()
+        sets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        sets.addItem("Chèn bộ Hashtag đã lưu…","")
+        for t in hashtag_sets(page.db):sets.addItem(t["name"],t["tags"])
+        def insert(index):
+            tags.setText(merge_hashtags(tags.text(),sets.itemData(index)))
+            update("hashtags",tags.text())
+            sets.setCurrentIndex(0)
+        sets.activated.connect(insert)
+        l.addWidget(sets)
+        if pid!="manual":
+            for w in (title,desc,tags):w.setReadOnly(True)
+            sets.setEnabled(False)
+        hint("Chọn sẵn bài từ tab Soạn bài để tự đồng bộ Tiêu đề, Mô tả, Hashtag và Ảnh bìa khi chạy quy trình.")
     if kind!="publish-api":
         badge(l,"Quyền riêng tư")
         privacy=QComboBox()
-        labels={"youtube":[("Riêng tư","private"),("Không công khai","unlisted"),("Công khai","public")],
-                "facebook":[("Bản nháp","DRAFT"),("Xuất bản","PUBLISHED")],
-                "tiktok":[("Chỉ mình tôi","SELF_ONLY"),("Công khai","PUBLIC_TO_EVERYONE"),
-                          ("Bạn bè","MUTUAL_FOLLOW_FRIENDS"),("Người theo dõi","FOLLOWER_OF_CREATOR")]}
-        allowed=o.get("privacy_options") if kind=="tiktok" else None
-        for name,key in labels[kind]:
-            if not allowed or key in allowed:privacy.addItem(name,key)
-        privacy.setPlaceholderText("Chọn quyền xem…")
-        privacy.setCurrentIndex(privacy.findData(o.get("Privacy",labels[kind][0][1])))
+        privacy.addItem("Bản nháp","DRAFT")
+        privacy.addItem("Xuất bản","PUBLISHED")
+        privacy.setCurrentIndex(privacy.findData(o.get("Privacy","DRAFT")))
         privacy.currentIndexChanged.connect(lambda _:update("Privacy",privacy.currentData()))
         l.addWidget(privacy)
-    if kind=="youtube":
-        schedule=QCheckBox("Hẹn giờ YouTube",checked=bool(o.get("PublishAt")))
-        l.addWidget(schedule)
-        badge(l,"Thời điểm phát hành")
-        dt=QDateTime.fromString(str(o.get("PublishAt","")).replace(" ","T"),Qt.ISODate)
-        when=QDateTimeEdit(dt.toLocalTime() if dt.isValid() else QDateTime.currentDateTime().addSecs(3600))
-        when.setDisplayFormat("yyyy-MM-dd HH:mm")
-        when.setCalendarPopup(True)
-        when.setEnabled(schedule.isChecked())
-        l.addWidget(when)
-        def change_time():
-            when.setEnabled(schedule.isChecked())
-            update("PublishAt",when.dateTime().toString("yyyy-MM-dd HH:mm") if schedule.isChecked() else "")
-        when.dateTimeChanged.connect(change_time)
-        schedule.toggled.connect(change_time)
-        hint("Hẹn phát hành cần quyền riêng tư Riêng tư. Khi chưa chọn kênh, nhập token riêng cho lượt chạy.")
-    if kind in ("youtube","facebook"):
+    if kind=="facebook" and pid=="manual":
         badge(l,"Ảnh bìa · JPG / PNG")
         path=QLineEdit(readOnly=True,placeholderText="Dùng ảnh bìa tự động")
         l.addWidget(path)
@@ -221,32 +215,6 @@ def configure(page,l,node,field,update):
         page.btn(r,"Bỏ",lambda:apply(""))
         l.addWidget(preview)
         apply(o.get("thumbnail_path",""),True)
-        hint("Ảnh áp dụng cho mọi video qua khối này. "+("Tối đa 2 MB, chờ xử lý video trước khi đặt bìa." if kind=="youtube" else "Tối đa 10 MB, cần quyền quản lý ảnh bìa của Trang."))
-    if kind=="tiktok":
-        status=QLabel(wordWrap=True)
-        status.setStyleSheet("color:#99abc6")
-        l.addWidget(status)
-        def show_rights(changed):
-            privacy.setEnabled(not changed)
-            privacy.blockSignals(True)
-            privacy.setCurrentIndex(-1 if changed else privacy.findData(o.get("Privacy","SELF_ONLY")))
-            privacy.blockSignals(False)
-            status.setText("Mã đã đổi. Hãy tải lại quyền riêng tư của tài khoản." if changed else
-                           ("Đã tải quyền xem của "+o["creator"] if o.get("creator") else "Chưa tải quyền riêng tư của tài khoản."))
-        show_rights(o.get("connection_pending",False))
-        page.btn(l,"Tải cài đặt tài khoản TikTok",account,"account")
-        for key,name in (("comment","bình luận"),("duet","Duet"),("stitch","Stitch")):field("disable_"+key,"Tắt "+name,True)
-        field("brand_content_toggle","Nội dung thương hiệu",False)
-        field("brand_organic_toggle","Quảng bá thương hiệu của tôi",False)
-        field("is_aigc","Nội dung do AI tạo",False)
-        use=QCheckBox("Chọn khung hình làm ảnh bìa",checked=o.get("cover_time_seconds") is not None)
-        l.addWidget(use)
-        badge(l,"Thời điểm ảnh bìa")
-        seconds=QDoubleSpinBox(minimum=0,maximum=86400,decimals=3,suffix=" giây",value=o.get("cover_time_seconds") or 0)
-        seconds.setEnabled(use.isChecked())
-        l.addWidget(seconds)
-        seconds.valueChanged.connect(lambda value:update("cover_time_seconds",value))
-        use.toggled.connect(lambda val:(seconds.setEnabled(val),update("cover_time_seconds",seconds.value() if val else None)))
-        hint("Thời điểm phải nhỏ hơn thời lượng video. Bỏ chọn để TikTok tự chọn.")
-    else:field("batch","Cho phép đăng nhiều video",False)
+        hint("Ảnh áp dụng cho mọi video qua khối này. Tối đa 10 MB, cần quyền quản lý ảnh bìa của Trang.")
+    field("batch","Cho phép đăng nhiều video",False)
     field("Live","Đăng thật · xác nhận từng lượt",False)

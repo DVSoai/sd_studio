@@ -258,20 +258,68 @@ def focus_in(image, strength):
         params={"radius":max(.1,9*strength)})],max_width=None)
 
 
-def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1, 0, 1)):
+def fitted_even_size(sw, sh, width, height, scale):
+    """FFmpeg scale: even bounding box, decrease aspect, force_divisible_by=2."""
+    w,h=max(2,int(width*scale/2)*2),max(2,int(height*scale/2)*2)
+    # Round the limiting dimension to a multiple of two, ties upward.
+    return (max(2,min(w,((h*sw+sh)//(2*sh))*2)),
+            max(2,min(h,((w*sh+sw)//(2*sw))*2)))
+
+
+def overlay_center(x, y, width, height, rotating):
+    # FFmpeg overlay truncates the top-left coordinates towards zero,
+    # including negative offsets when rotate expands the transparent canvas.
+    if rotating:
+        width=height=2*ceil(hypot(width,height)/2)
+    return int(x-width/2)+width/2,int(y-height/2)+height/2
+
+
+def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1, 0, 1), *, still_fps=None):
     if clip.kind == "audio":
         return
     local = position - clip.start
     x, y, scale, rotation, opacity = clip_transform(clip, local, motion)
+    if (still_fps and clip.kind=="image" and not clip.motions
+            and (clip.keys.get("rotation") or clip.keys.get("scale"))):
+        # Scale and rotate run before setpts=PTS-STARTPTS+start/TB.
+        # FFmpeg truncates the floating-point PTS. For example at 30 fps
+        # 66.600000/TB becomes 1997, even though the overlay starts at 1998.
+        # Keep x/y on the output clock, preserving fractional preview seeks.
+        origin=int((clip.start/1000)/(1./still_fps))
+        frame=round(position*still_fps/1000)
+        source_ms=max(0,frame-origin)*1000/still_fps
+        if clip.keys.get("rotation"):
+            rotation=property_value(clip,"rotation",source_ms)
+        if clip.keys.get("scale"):
+            scale=property_value(clip,"scale",source_ms)
     reveal=property_value(clip,"reveal",local)
     if opacity<=0.0001 or reveal<=0.0001:
         return
     rotation+=90*property_value(clip,"swirl",local)
+    still_rect=None
     painter.save()
     try:
-        painter.translate(x * width, y * height)
-        painter.rotate(rotation)
-        painter.scale(scale, scale)
+        if (still_fps and clip.kind=="image" and (clip.keys.get("scale") or clip.keys.get("rotation"))
+                and (not rotation or clip.keys.get("rotation")) and not clip.crop and not any(clip.crop_edges)
+                and not clip.motions and not clip.waveform):
+            # Uncropped layers are fitted before transparent padding. Padding
+            # around the centre does not stretch the inner image a second time.
+            frame=frame_at(clip,local)
+            if frame is None or frame.isNull():return
+            w,h=fitted_even_size(frame.width(),frame.height(),width,height,scale)
+            if clip.keys.get("scale"):
+                pad_w=max(w,2*ceil(h*width/(2*height)))
+                pad_h=max(h,2*ceil(w*height/(2*width)))
+            else:
+                pad_w=max(2,int(width*scale/2)*2)
+                pad_h=max(2,int(height*scale/2)*2)
+            painter.translate(*overlay_center(x*width,y*height,pad_w,pad_h,bool(clip.keys.get("rotation"))))
+            painter.rotate(rotation)
+            still_rect=QRectF(-w/2,-h/2,w,h)
+        else:
+            painter.translate(x * width, y * height)
+            painter.rotate(rotation)
+            painter.scale(scale, scale)
         painter.setOpacity(opacity)
         if clip.kind == "text":
             if reveal<1:
@@ -287,7 +335,8 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
             else:
                 paint_text(painter, clip, local, width, height)
         else:
-            frame = frame_at(clip, local)
+            if still_rect is None:
+                frame = frame_at(clip, local)
             if frame is None or frame.isNull():
                 return
             for anim in clip.motions:
@@ -296,7 +345,10 @@ def draw_clip(painter, clip, position, frame_at, width, height, motion=(0, 0, 1,
                     intensity = anim.params.get("intensity",1)
                     intensity *= t if anim.reverse else 1-t
                     frame = focus_in(frame,min(1,intensity))
-            source, visible = crop_rectangles(clip, frame.width(), frame.height(), width, height)
+            if still_rect is not None:
+                source,visible=QRectF(frame.rect()),still_rect
+            else:
+                source,visible=crop_rectangles(clip,frame.width(),frame.height(),width,height)
             if reveal<1:
                 painter.setClipRect(QRectF(visible.x(),visible.y(),visible.width()*reveal,visible.height()),Qt.IntersectClip)
             painter.drawImage(visible, frame, source)
@@ -580,7 +632,7 @@ def compose(project, position, frame_at, resolution=None, *, preview=False, lega
                     pts = incoming.start * project.fps // 1000
                     clock = pts * (1.0 / project.fps)
                     if clock <= previous.end / 1000:
-                        draw_clip(painter, previous, position, frame_at, width, height)
+                        draw_clip(painter, previous, position, frame_at, width, height, still_fps=project.fps)
                     if clock < incoming.start / 1000:
                         continue
             if legacy_offsets and not preview and round(position * project.fps / 1000) < legacy_offsets.get(clips[-1].id, 0):
@@ -623,7 +675,8 @@ def compose(project, position, frame_at, resolution=None, *, preview=False, lega
                     overlays.append(transition_overlay(edge,(position-left)/max(1,right-left),preview))
                 draw_transition(painter, outgoing, incoming, edge, position, frame_at, width, height, project.fps, exporting=not preview)
             else:
-                draw_clip(painter, clips[0], position, frame_at, width, height)
+                draw_clip(painter, clips[0], position, frame_at, width, height,
+                          still_fps=project.fps if project.imported_layers and not preview else None)
         # 221 overlays the completed composite, including text on higher tracks.
         for amount, name in ([max(overlays)] if preview and overlays else overlays):
             color=QColor(name)
@@ -700,10 +753,12 @@ def ffmpeg_process(executable, args, stdin=None, stdout=None):
     if read_stats:
         args = ["-progress", "pipe:1", "-nostats", *args]
         stdout = subprocess.PIPE
+    from system_limits import configure_encoder, ffmpeg_environment
     with TemporaryFile() as errors:
         process = subprocess.Popen([executable, "-hide_banner", "-loglevel", "error", "-nostdin", *args],
                                    stdin=stdin, stdout=stdout, stderr=errors,
-                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                                   creationflags=subprocess.CREATE_NO_WINDOW,env=ffmpeg_environment())
+        configure_encoder(process)
         finish = job.monitor(process, read_stats) if track else None
         try:
             yield process
@@ -755,6 +810,64 @@ def export_still(executable,clip,source):
     return out
 
 
+class TemporalStill:
+    """One FFmpeg stream per active image with time-dependent noise."""
+    def __init__(self, executable, project, clip, stack):
+        image=load_image(clip.path)
+        if image.isNull():
+            raise RuntimeError(f"Không đọc được ảnh {Path(clip.path).name}.")
+        raw=image.convertToFormat(QImage.Format_RGBA8888)
+        self.width,self.height=raw.width(),raw.height()
+        self.fps=project.fps
+        self.index=-1
+        self.frame=None
+        self.alpha=bytes(raw.constBits())[3::4] if image.hasAlphaChannel() else None
+        self.count=max(1,ceil(clip.duration*self.fps/1000))
+        self.process=stack.enter_context(ffmpeg_process(executable,[
+            "-filter_threads","1","-f","rawvideo","-pix_fmt","rgba",
+            "-s",f"{self.width}x{self.height}","-framerate",str(self.fps),"-i","pipe:0",
+            "-vf",f"loop=loop={self.count-1}:size=1:start=0,"+export_filter_chain(clip),
+            "-frames:v",str(self.count),
+            "-f","rawvideo","-threads","1","-pix_fmt","rgba","pipe:1",
+        ],stdin=subprocess.PIPE,stdout=subprocess.PIPE))
+        self.process.partial_read=True
+        stack.callback(self.close)
+        self.process.stdin.write(raw.constBits())
+        self.process.stdin.close()
+
+    def close(self):
+        # A Windows PATH entry may launch a child encoder via a wrapper.
+        # Reap the whole owned tree if the consumer stopped before EOF.
+        if self.process.poll() is not None:
+            return
+        if self.index+1>=self.count:
+            try:
+                self.process.wait(timeout=1)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        if os.name=="nt" and self.process.poll() is None:
+            try:
+                subprocess.run(["taskkill.exe","/T","/F","/PID",str(self.process.pid)],
+                               capture_output=True,timeout=5,creationflags=subprocess.CREATE_NO_WINDOW)
+            except (OSError,subprocess.TimeoutExpired):
+                pass
+
+    def read(self, local_ms, cover_active=True):
+        target=min(self.count-1,max(0,int(local_ms*self.fps/1000+1e-6)))
+        size=self.width*self.height*4
+        while self.index<target:
+            pixels=self.process.stdout.read(size)
+            if len(pixels)!=size:
+                raise RuntimeError("Thiếu khung hình sau khi tạo hiệu ứng hạt.")
+            self.index+=1
+            if self.index==target:
+                self.frame=QImage(pixels,self.width,self.height,self.width*4,QImage.Format_RGBA8888).copy()
+                if self.alpha is not None:
+                    self.frame.bits()[3::4]=self.alpha
+        return self.frame
+
+
 class Decoder:
     def __init__(self, executable, project, clip, stack):
         from timeline_project import probe
@@ -780,7 +893,7 @@ class Decoder:
             filters += "," + self.chain
         self.process = stack.enter_context(ffmpeg_process(executable, [
             "-ss", seconds(clip.trim), "-hwaccel", "none",
-            "-threads", str(max(2,min(4,(os.cpu_count() or 4)//2))), "-i", clip.path, "-map", "0:V:0", "-an",
+            "-threads", str(export_threads(project,decoder=True)), "-i", clip.path, "-map", "0:V:0", "-an",
             "-filter_threads", "1", "-vf", filters,
             "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "pipe:1",
         ], stdout=subprocess.PIPE))
@@ -815,7 +928,9 @@ def stream_composite(executable, project, command, cancel, first=0, last=None):
     def frame_at(clip, local):
         if clip.waveform is not None:
             return waveform_frame(project, clip, clip.start + local, spectrum)
-        if clip.kind == "image":
+        temporal=(clip.kind=="image" and ("film_grain" in clip.filters or "vhs" in clip.filters)
+                  and bool(export_filter_chain(clip)))
+        if clip.kind == "image" and not temporal:
             if clip.id not in stills:
                 source = load_image(clip.path)
                 if source.isNull():
@@ -825,7 +940,8 @@ def stream_composite(executable, project, command, cancel, first=0, last=None):
         if clip.id not in decoders:
             stack = ExitStack()
             try:
-                decoders[clip.id] = (Decoder(executable, project, clip, stack), stack)
+                factory=TemporalStill if temporal else Decoder
+                decoders[clip.id] = (factory(executable, project, clip, stack), stack)
             except BaseException:
                 stack.close()
                 raise
@@ -1106,10 +1222,9 @@ def direct_audio(executable, project, audible, directory, audio_codec, options, 
     return ["-i", str(mixed)], ["[0:a:0]" + (normalizer[-1] if normalizer else "anull") + "[out]"], flags
 
 
-def export_threads(project):
-    logical = os.cpu_count() or 2
-    reserved = 0 if logical <= 4 else min(2, max(1, logical // 10))
-    cpu = max(1, logical - reserved)
+def export_threads(project, *, decoder=False):
+    from system_limits import cpu_budget
+    _, cpu, _ = cpu_budget()
     usable = 512 * 1024**2
     if os.name == "nt":
         import ctypes
@@ -1119,8 +1234,10 @@ def export_threads(project):
             usable = max(256 * 1024**2, memory[2] - max(1024**3, int(memory[1] * .08)))
     frame = project.width * project.height * 4
     videos = min(3, max(1, sum(c.kind=="video" for c in project.clips)))
-    budget = int(usable * .45)
     minimum = 2 if cpu >= 4 else 1
+    if decoder:
+        return max(minimum,min(6,max(2,cpu//videos),max(2,int(usable*.25)//(frame*10*videos))))
+    budget = int(usable * .45)
     filters = max(minimum, min(cpu, (budget - frame * (videos * 3 + 8)) // (3 * frame)))
     threads = max(minimum, min(cpu, budget // (10 * frame)))
     return filters, threads

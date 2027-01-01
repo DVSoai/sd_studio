@@ -63,6 +63,26 @@ class FilmNames:
         if any(a<b for (_,b,_),(a,_,_) in zip(self.overrides,self.overrides[1:])):
             raise ValueError("Khoảng sửa lời thoại bị chồng nhau.")
         self.source, self.target = _matcher(source), _matcher(target)
+        self._confirmed=tuple(source)
+        self._set_hints(pairs)
+
+    def protected(self,text):
+        normalized=normalize("NFC",text).lower()
+        return any(alias in normalized for alias in self._confirmed)
+
+    def hints_for(self, texts, candidates, language):
+        # Do not feed the whole film's OCR vocabulary to an unrelated scene.
+        evidence="\n".join(texts)
+        present=list(dict.fromkeys(w for w in candidates if isinstance(w,str)
+                                    and re.fullmatch(r"[一-鿿]{2,4}",w)
+                                    and w in evidence and not self.protected(w)))[:24]
+        if not present:
+            return self.hint
+        reading=" Use Sino-Vietnamese readings, not pinyin." if language.lower().startswith("vi") else ""
+        return (self.hint+" Names observed in the current dialogue only: "+", ".join(present)+
+                ". Follow manual spellings first. Omit uncertain identities."+reading).strip()
+
+    def _set_hints(self,pairs):
         self.hint = ""
         if pairs:
             self.hint = "Use these exact spellings only when mentioned. Do not introduce new characters. " + "; ".join(

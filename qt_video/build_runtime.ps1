@@ -1,4 +1,4 @@
-﻿param([string]$Configuration='Release',[switch]$DeployOnly,[switch]$StageOnly)
+param([string]$Configuration='Release',[switch]$DeployOnly,[switch]$StageOnly)
 if($StageOnly -and $DeployOnly){throw 'Choose one build step.'}
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
@@ -54,6 +54,8 @@ foreach($name in 'title_presets.json','music_presets.json','review_context_catal
 if($LASTEXITCODE){throw 'Failed to stage portable Whisper runtime.'}
 & $python.Source -B -X utf8 (Join-Path $project 'tools/stage_workers.py')
 if($LASTEXITCODE){throw 'Failed to stage portable Python workers.'}
+& $python.Source -B -X utf8 (Join-Path $project "tools/verify_qt_build.py") (Join-Path $stage "SD Studio.exe")
+if($LASTEXITCODE){throw 'Qt inputs changed during packaging. Rebuild before deployment.'}
 if($StageOnly){Write-Output $stage;return}
 [IO.Directory]::CreateDirectory($output)|Out-Null
 $backup=Join-Path $work ('previous-'+[guid]::NewGuid().ToString('N'))
@@ -78,6 +80,11 @@ try {
     if(Test-Path -LiteralPath $guest){[IO.Directory]::Move($guest,$oldGuest)}
     [IO.Directory]::Move($stageGuest,$guest)
     [IO.Directory]::Move($stageRuntime,$runtime)
+    # Keep catalog result fields and the Node adapter on the same revision.
+    $bridge=Join-Path $output 'HongguoBridge'
+    if(Test-Path -LiteralPath $bridge -PathType Container){
+        Copy-Item -LiteralPath (Join-Path $project 'src/Tools/HongguoBridge/dramabox.cjs') -Destination (Join-Path $bridge 'dramabox.cjs') -Force
+    }
     [IO.File]::Move($stageExe,$exe)
 } catch {
     if(!(Test-Path -LiteralPath $stageGuest) -and (Test-Path -LiteralPath $guest)){

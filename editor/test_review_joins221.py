@@ -12,6 +12,21 @@ from timeline_render import transition_overlay
 
 
 class Review221(TestCase):
+    def test_boundary_before_rounding_and_skipped_intervals(self):
+        from timeline_review import narration_windows
+        import json
+        offsets=[]
+        # 165001 / 4 = 41250.25 ms. The 41250 cue still belongs to part one.
+        windows=narration_windows([(0,"a"),(41250,"b"),(41251,"c"),(130000,"d")],
+                                  165001,detailed=True,anchor_frames=offsets)
+        self.assertEqual(windows,[(0,41250,0,2),(41250,82500,2,3),(123751,165001,3,4)])
+        self.assertEqual(offsets,[0,990006,2970018])
+        with patch("review_joins.smooth_take",side_effect=lambda p,d,i,g:(p,g)):
+            self.assertEqual(arrange([0,1,2],windows,None,json.loads(json.dumps(offsets))),offsets)
+            expected=[a*24 for a,*_ in windows]
+            for bad in (None,[0,1],[-1,990006,2970018],[0,"bad",2970018],[0,990030,2970018]):
+                self.assertEqual(arrange([0,1,2],windows,None,bad),expected)
+
     def test_join_does_not_modify_cached_speech(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

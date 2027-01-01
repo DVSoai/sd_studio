@@ -96,6 +96,7 @@ def translate_checked(cues,run,target,steps=None,cast=False):
                 text=path.read_text("utf8").strip()
                 if valid(text):rows[i]=(a,b,text)
     # Retry only a failed multi-clause split, with the same cue boundaries.
+    completed=sum(row is not None for row in rows)
     split_retry=set()
     for attempt in range(4):
         missing=[i for i,row in enumerate(rows) if row is None and (attempt<3 or i in split_retry)]
@@ -127,6 +128,8 @@ def translate_checked(cues,run,target,steps=None,cast=False):
                     tmp=paths[i].with_suffix(".tmp")
                     tmp.write_text(text,"utf8")
                     tmp.replace(paths[i])
+                    completed+=1
+                    steps.advanced("dialogue",completed)
     failed=[str(i+1) for i,row in enumerate(rows) if row is None]
     if failed:raise ValueError("Nguồn dịch chưa trả về bản dịch hợp lệ cho câu "+", ".join(failed[:12])+". Hãy thử tiếp tục.")
     return rows
@@ -146,7 +149,8 @@ def translate(item,o,folder,local=False,*,dubbing=False):
                                language=source,dubbing_male=o.get("male",""),dubbing_female=o.get("female",""))
         rejected={}
         def run(batch):
-            hint="\n".join(filter(None,(names.hint if names else "",o.get("context","").strip())))
+            spellings=names.hints_for((t for _,_,t in batch),o.get("ocr_names",()),target) if names else ""
+            hint="\n".join(filter(None,(spellings,o.get("context","").strip())))
             if target.lower().startswith("vi") and any((a,b) in rejected for a,b,_ in batch):
                 hint+="\nLượt trước còn chữ nước ngoài. Hãy chuyển đủ từng dòng sang chữ Quốc ngữ. Dùng âm Hán Việt cho tên riêng và dịch cả danh từ chỉ địa điểm. Không ghi nguyên ngữ trong ngoặc."
             config.name_hint=hint
@@ -224,6 +228,7 @@ def speech(item,o,folder):
                     tmp=sound.with_suffix(".part.wav")
                     ff("-i",generated,"-ar",24000,"-ac",1,tmp)
                     tmp.replace(sound)
+                    steps.advanced("voice",index+1)
                 else:sound=generated
             length=float(command("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",sound))
             next_start=cues[index+1][0] if index+1<len(cues) else None
@@ -482,8 +487,20 @@ def execute(n,item,d,job):
             path.write_text(item["t"],encoding="utf8")
             item["txt"]=str(path)
     elif k=="library-save":
-        from auto_library import store
-        item["v"]=item["stored"]=store(item["v"],o.get("folder"),d.parent,n["id"])
+        from auto_library import destination,store
+        from system_limits import full_disk
+        target=destination(o.get("folder"))
+        while True:
+            try:
+                item["v"]=item["stored"]=store(item["v"],target,d.parent,n["id"])
+                break
+            except Exception as exc:
+                if not job.get("_space_pipe") or not full_disk(exc):
+                    raise
+                # Retry only the idempotent copy. Never replay an upload.
+                event(space_request=str(target),checkpoint=str(d.parent),failed_path=str(getattr(exc,"filename","") or ""))
+                if sys.stdin.buffer.readline().strip()!=b"resume":
+                    raise InterruptedError("Đã dừng lưu Kho do thiếu dung lượng.") from exc
     elif k=="library-last":
         from auto_library import verified
         if item.get("stored")!=item.get("v"):
@@ -504,14 +521,14 @@ def execute(n,item,d,job):
             result=upload(k,o,Path(item["v"]),token,folder=job["output"],digest=job["_upload_key"],
                           resume=job["_resume_upload"],notify=lambda msg,p:event(message=msg,phase="publish",percent=p))
             item["publication"]=result
-            event(message=result)
         else:
             from auto_publish import validate
             if k!="facebook" or o.get("Target"):validate(k,o,Path(item["v"]))
             elif o.get("thumbnail_path"):
                 from auto_publish import thumbnail
                 thumbnail(k,o["thumbnail_path"])
-            event(message="Chạy thử · Không đăng video")
+            # The final status event carries the result to the log and the progress table.
+            item["publication"]="Chạy thử · Không đăng video"
     return item
 
 def expand(n,rows):
@@ -753,6 +770,9 @@ def _run_steps(job,step,prior):
                     except OSError:pass
                     event(**info,status="Hoàn tất",outputs=outputs,message=result.get("publication","Chạy thử · Không đăng video") if k in PUBLISH else "")
                     break
+                except InterruptedError:
+                    step(key,"failed")
+                    raise
                 except Exception as exc:
                     if attempt<job["retry"] and k not in PUBLISH:continue
                     step(key,"failed")
@@ -784,7 +804,10 @@ if __name__=="__main__" and len(sys.argv)==3:
     cli(Path(sys.argv[1]),Path(sys.argv[2]))
 elif __name__=="__main__":
     try:
-        run(json.loads(sys.stdin.buffer.read()))
+        interactive=os.environ.pop("SD_AUTO_SPACE_PIPE","")=="1"
+        job=json.loads(sys.stdin.buffer.readline() if interactive else sys.stdin.buffer.read())
+        job["_space_pipe"]=interactive
+        run(job)
         event(done=True)
     except Exception as error:
         event(error=str(error))

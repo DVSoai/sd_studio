@@ -70,12 +70,17 @@ def import_edges(project,rows,warnings):
         gap = ms(before["start"])-left.end if "start" in before else 0
         end = c.end
         duration = ms(edge["pair_duration"]) if "pair_duration" in edge else ms(edge["duration"]+other["duration"])
-        paired = True
-        c.start = left.end - (duration // 2 if paired else 0)
-        c.duration = end - c.start
-        project.transitions.append(Transition(left.id,c.id,edge["effect_id"],duration,
-                                              edge.get("params") or {},True,max(0,gap),paired,
-                                              ms(edge.get("overlap_extension") or 0)))
+        native=edge.get("sd_native_edge")
+        centered=native!="full"
+        paired=native not in ("centered","full")
+        start=left.end-(0 if native=="centered" else duration//2)
+        if not paired and (c.start!=left.end-duration//2 or not centered and duration%2):
+            raise ValueError("Mốc chuyển cảnh của bản sao không nhất quán.")
+        c.start=start
+        c.duration=end-start
+        project.transitions.append(Transition(left.id,c.id,edge["effect_id"],duration if centered else duration//2,
+                                              edge.get("params") or {},centered,max(0,gap),paired,
+                                              ms(edge.get("overlap_extension") or 0) if paired else None))
     # 221 restores a single base snapshot per clip, preferring the incoming
     # transition. Restoring both would overwrite animation on shared clips.
     for item in project.clips:
@@ -149,6 +154,25 @@ def legacy_layers(data):
     return dict(data,tracks=tracks,items=items,media=media),edges,warnings
 
 
+def restore_scroll(project,state):
+    # The visible motion is in standard keyframes. Check the extra reset
+    # snapshot in isolation before allowing the user to undo a scroll.
+    from copy import deepcopy
+    restored=deepcopy(project)
+    images={c.id:c for c in restored.clips if c.kind=="image"}
+    fields=("track","duration","start","base","keys","crop","crop_edges")
+    if (not isinstance(state.get("images"),dict) or not isinstance(state.get("extra"),list)
+            or not set(state["extra"]).issubset({t.id for t in restored.tracks})):
+        raise ValueError("Trạng thái cuộn truyện không hợp lệ.")
+    for ident,before in state["images"].items():
+        clip=images[ident]
+        if set(before)!=set(fields):raise ValueError("Thiếu thông tin ảnh trước khi cuộn.")
+        before["crop_edges"]=tuple(before["crop_edges"])
+        for key in fields:setattr(clip,key,before[key])
+    restored.validate()
+    project.comic_scroll_state=state
+
+
 def read_project(path, *, key_file=None, key_loader=None):
     if path.stat().st_size > MAX_BYTES:
         raise ValueError("Tệp dự án vượt quá giới hạn.")
@@ -161,7 +185,10 @@ def read_project(path, *, key_file=None, key_loader=None):
             data,legacy_edges,legacy_warnings = legacy_layers(data)
         if data.get("version") not in (1,2) or not isinstance(data.get("items"),list):
             raise ValueError("Không hỗ trợ phiên bản dự án này.")
+        # Imported text overlays include the last frame. SD-native timelines
+        # use half-open intervals, including after a round trip through .rnc.
         project = TimelineProject(data.get("title") or path.stem,imported_layers=True,width=data.get("width",1920),
+                                  exclusive_text_end=data.get("sd_exclusive_text_end") is True,
                                   auto_canvas=data.get("auto_canvas") is True,
                                   height=data.get("height",1080),fps=data.get("fps",30))
         for name in ("brightness","contrast","saturation"):
@@ -208,6 +235,12 @@ def read_project(path, *, key_file=None, key_loader=None):
             c.keys = {k:v for k,v in row.get("keyframes",{}).items() if k in c.properties and v}
             if set(row.get("keyframes",{}))-set(c.properties):
                 warnings.add("keyframes")
+            saved = row.get("sd_muted_gain")
+            if c.has_audio and isinstance(saved,dict) and c.base.get("volume")==0 and not c.keys.get("volume"):
+                c.muted=True
+                c.base["volume"]=saved["volume"]
+                if saved.get("points"):
+                    c.keys["volume"]=saved["points"]
             c.speed = row.get("speed",1)
             c.link_group = row.get("link_group") or ""
             c.speaker_gender = row.get("speaker_gender") or ""
@@ -233,16 +266,34 @@ def read_project(path, *, key_file=None, key_loader=None):
                 if effects.keys()-c.text_effects.keys():
                     warnings.add("text_effects")
                 overlay(c,row.get("watermark"),path.parent,warnings,row.get("path",""))
+                if row.get("sd_no_style") is True and style=="plain":
+                    c.style=""
                 if not c.logo and not c.watermark:
                     # LayerItem defaults are points in the 1280-wide design space.
                     c.base.setdefault("font_weight",700)
                     c.base.setdefault("font_size",64)
-                    c.text_effects["imported_points"] = True
+                    if row.get("sd_pixel_text") is True:
+                        c.base["font_size"] /= .75
+                        for point in c.keys.get("font_size", []):
+                            point["value"] /= .75
+                    else:
+                        c.text_effects["imported_points"] = True
             if kind=="video":
                 c.cover = cover(overlays.get("subtitle_cover",row.get("subtitle_cover")))
                 c.watermark_removal = cover(overlays.get("watermark_removal",row.get("watermark_removal")))
             if kind in ("video","image"):
-                c.crop_edges = tuple(row.get("crop_"+k,0) for k in ("left","top","right","bottom"))
+                # 224 LayerItem stores normalized L/T/R/B. SD uses percentages
+                # in L/R/T/B order. Early SD JSON copies wrote raw percentages.
+                edges = tuple(row.get("crop_"+k,0) for k in ("left","top","right","bottom"))
+                if any(type(v) not in (int,float) or not 0<=v<=99 for v in edges):
+                    raise ValueError("Thông số cắt khung không hợp lệ.")
+                if max(edges)>1:
+                    c.crop_edges=edges
+                else:
+                    left,top,right,bottom=edges
+                    if max(left+right,top+bottom)>.950000001:
+                        raise ValueError("Vùng cắt .rnc phải giữ ít nhất 5% mỗi chiều.")
+                    c.crop_edges=tuple(round(v*100,10) for v in (left,right,top,bottom))
                 if row.get("chroma_enabled"):
                     c.chroma = dict(color=row["chroma_color"],threshold=row["chroma_similarity"],
                                     softness=row["chroma_blend"])
@@ -252,7 +303,7 @@ def read_project(path, *, key_file=None, key_loader=None):
             # Rinachi 221 bakes object effects into five property curves. Replaying
             # the same metadata on top would square scale and opacity.
             baked = all(c.keys.get(k) for k in ("opacity","scale","rotation","x","y"))
-            for fx in (() if baked else row.get("object_effects") or []):
+            for fx in (() if baked and "sd_motion_keys" not in row else row.get("object_effects") or []):
                 c.motions.append(Motion(fx["effect_id"],ms(fx.get("start",0)),ms(fx["duration"]),
                                         fx.get("params",{}),fx.get("reverse",False)))
             if c.has_audio:
@@ -275,6 +326,11 @@ def read_project(path, *, key_file=None, key_loader=None):
         import_edges(project,rows,warnings)
         for clip in project.clips:
             row = rows[clip.id]
+            if "sd_motion_keys" in row and clip.motions:
+                for name in ("x","y","scale","opacity","rotation"):
+                    clip.keys.pop(name,None)
+                    curve=row["sd_motion_keys"].get(name)
+                    if curve:clip.keys[name]=curve
             attack,release = (min(clip.duration//2,max(0,ms(row.get(k,0)))) for k in ("fade_in","fade_out"))
             if not (attack or release):
                 continue
@@ -301,6 +357,8 @@ def read_project(path, *, key_file=None, key_loader=None):
             file = local_path(row["path"],path.parent)
             project.media[file] = [row["kind"],max(1,ms(row.get("duration",1)))]
         project.validate()
+        if data.get("sd_scroll"):
+            restore_scroll(project,data["sd_scroll"])
         return project, sorted(warnings)
     except (zlib.error, KeyError, TypeError, AttributeError, OverflowError, RecursionError, IndexError) as error:
         raise ValueError("Không đọc được cấu trúc lớp của dự án Rinachi.") from error

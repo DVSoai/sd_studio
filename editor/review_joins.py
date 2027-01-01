@@ -36,7 +36,7 @@ def smooth_take(path, workspace, index, available):
     room = [((a+b)//2, 380*24-(b-a)) for a,b in spans
             if a > 0 and b < end and 85*24 <= b-a < 380*24]
     capacity = sum(size for _,size in room)
-    added = remaining = min(available-end-180*24, capacity)
+    added = remaining = min(round(available-180*24)-end, capacity)
     keep = min(length, end+75*24)
     if added or keep < length:
         path = workspace / f"join-{index}.wav"
@@ -55,10 +55,16 @@ def smooth_take(path, workspace, index, available):
     return path, min(available, end+added+180*24)
 
 
-def arrange(paths, windows, workspace):
+def arrange(paths, windows, workspace, anchor_frames=None):
     starts = [row[0]*24 for row in windows]
+    # Older checkpoints only carry integer milliseconds. Never trust unrelated
+    # offsets from an imported or subsequently edited project.
+    if (isinstance(anchor_frames, list) and len(anchor_frames)==len(starts)
+            and all(type(x) in (int,float) and x >= 0 and abs(x-ms)<=RATE//2000
+                    for x,ms in zip(anchor_frames, starts))):
+        starts = anchor_frames.copy()
     for i in range(len(paths)-1):
         if abs(windows[i][1]-windows[i+1][0]) <= 25:
             paths[i], delta = smooth_take(paths[i], workspace, i, starts[i+1]-starts[i])
             starts[i+1] = starts[i]+delta
-    return starts
+    return [round(value) for value in starts]

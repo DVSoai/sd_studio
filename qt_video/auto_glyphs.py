@@ -7,6 +7,8 @@ from PySide6.QtWidgets import QApplication,QPushButton
 from auto_canvas import MIME
 
 LINES={
+    "plug-connected":"M3 21l4-4m10-10 4-4M4 12l8 8m-7-7-1 1q-1 1 1 3l2 2q2 2 3 1l1-1M12 4l8 8m-7-7 1-1q1-1 3 1l2 2q2 2 1 3l-1 1M8 14l3-3m-1 5 3-3",
+    "upload":"M4 15v4q0 2 2 2h12q2 0 2-2v-4M12 16V3m-5 5 5-5 5 5",
     "grid":"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "automation":"M2 3h6v6H2z M2 15h6v6H2z M16 9h6v6h-6z M8 6h1q3 0 3 3v6q0 3-3 3H8 M12 12h4",
     "settings-auto":"M3 5h9m4 0h5M3 12h4m4 0h10M3 19h11m4 0h3 M12 3h4v4h-4z M7 10h4v4H7z M14 17h4v4h-4z",
@@ -39,6 +41,7 @@ def painted(key,tint):
     return QIcon(img)
 
 def glyph(host,key):
+    if key in ("facebook","youtube","tiktok"):return host.icon(key)
     tint=TINT.get(key,"#9abefa")
     return painted(key,tint) if key in LINES else host.icon(key,tint)
 

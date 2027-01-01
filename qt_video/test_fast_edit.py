@@ -72,6 +72,40 @@ class FastProjectTest(unittest.TestCase):
         w.lock(False)
         self.assertEqual(w.foot.height(),42)
 
+    def test_disk_retry_only_interrupted_video(self):
+        w=self.w
+        w.job=1
+        w.records[0].update(state="Hoàn tất",result="completed.mp4")
+        w.records[1].update(artifact={"directory":str(self.p.parent)},error="write failed")
+        with patch.object(w,"read"),patch("fast_edit.QTimer.singleShot") as schedule:
+            for resume in (True,False):
+                w.pending=[2]
+                w.busy=w.disk_full=True
+                w.cancelled=False
+                with patch("system_limits.prompt_space",return_value=resume) as prompt:
+                    w.finished(1)
+                    prompt.assert_called_once_with(w,w.output.text(),checkpoint=str(self.p.parent))
+                self.assertEqual(w.pending,[1,2] if resume else [])
+                self.assertEqual(w.cancelled,not resume)
+                self.assertEqual(w.records[0]["result"],"completed.mp4")
+                schedule.assert_called_once_with(0,w.next_job)
+                schedule.reset_mock()
+        w.busy=False
+
+    def test_login_after_both_web_sources_failed(self):
+        w=self.w
+        w.host.open_settings=lambda n:None
+        for provider in ("gemini-web","chatgpt-web"):
+            rec=w.records[1]
+            rec.update(waiting_for_ai=True,error="Gemini Web / ChatGPT Web",checked=True)
+            with patch.object(w,"begin") as begin:
+                w.resume_after_login(rec)
+                w.session_ready("unrelated")
+                begin.assert_not_called()
+                w.session_ready(provider)
+                w.session_ready(provider)
+                begin.assert_called_once_with([1])
+
     def test_explicit_login_resume_only_once(self):
         w=self.w
         rec=w.records[1]
@@ -217,7 +251,8 @@ class FastProjectTest(unittest.TestCase):
     def test_summary_strict_limit(self):
         from timeline_review import write_review,ReviewOptions
         opts=ReviewOptions("subtitle","","","","","vi","capcut",False,self.p.parent,writer_mode="online",review_mode="summary")
-        text=" ".join(["giọng"]*100)
+        # Isolate the 100-unit budget from the separate 34-unit sentence limit.
+        text=" ".join(" ".join(["giọng"]*25)+"." for _ in range(4))
         with patch("timeline_review._global_pace",return_value=.0042),patch(
                 "timeline_review.configured_narration",return_value=text) as writer:
             self.assertEqual(write_review([(0,"x")],opts,400,windows=[(0,25000,0,1)]),text)
@@ -288,7 +323,8 @@ class FastProjectTest(unittest.TestCase):
             self.assertEqual(write_review([(0,"x")],opts,400,done,[(0,25000,0,1)]),text)
             self.assertIn("target of 95 Vietnamese words",writer.call_args.args[1].context)
             self.assertEqual(writer.call_args.args[2],95)
-            self.assertEqual(messages,["Viết Review phần 1/1 · lượt 1","Đã nhận phản hồi Review phần 1/1"])
+            self.assertEqual(messages,["Review 1/1 · 1 câu nguồn · 25.000s · mục tiêu 95 tiếng",
+                                       "Viết Review phần 1/1 · lượt 1","Đã nhận phản hồi Review phần 1/1"])
 
     def test_summary_window_rewrites_over_budget(self):
         from timeline_review import write_review,ReviewOptions
@@ -297,7 +333,10 @@ class FastProjectTest(unittest.TestCase):
         lines=[(i*1000,str(i)) for i in range(12)]
         with patch("timeline_review.configured_narration",side_effect=[good*80,good]) as writer:
             result=write_review(lines,opts,400,windows=[(0,120000,0,12)])
-            self.assertLess(writer.call_args_list[1].args[2],writer.call_args_list[0].args[2])
+            _,revision,target=writer.call_args_list[1].args
+            self.assertEqual(target,writer.call_args_list[0].args[2])
+            self.assertEqual(revision.rewrite_cap,round(target*1.15))
+            self.assertTrue(revision.voice_to_rewrite)
         self.assertEqual(result,good)
         self.assertEqual(writer.call_count,2)
 

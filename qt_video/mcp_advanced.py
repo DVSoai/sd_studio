@@ -10,6 +10,19 @@ import time
 from PySide6.QtCore import QTimer
 
 
+# Only expose controls explicitly registered for the active page.
+PAGE_WIDGETS = {
+    "TTS": ("speech", dict(voice="voices",language="language",local_model="local",speech_text="editor")),
+    "STT": ("recognition", dict(language="language",target="target",provider="provider",seek="seek")),
+    "Fast Edit": ("fast_edit", dict(video="queue",apply_all="all",music_level="level",volume="volume")),
+    "Phụ đề": ("captions", dict(subtitle_tabs="tabs",cues="table",cue_text="text",font="font_box",
+                              font_size="size_box",outline="outline",margin="margin",bold="bold",speed="speed")),
+    "Tải manga": ("manga", dict(chapters="tree",books="books",titles="grid",featured="featured",
+                              genre="genre",sort="sort",manga_language="lang")),
+}
+ITEM_WIDGETS = ("video","cues","chapters","books","titles","featured")
+
+
 def extend(specs, add, plain, choice, number):
     flag = dict(type="boolean")
     val = dict(type=["number","string","boolean"])
@@ -40,6 +53,16 @@ def extend(specs, add, plain, choice, number):
             **({"translation_job_id":job} if translate else {}))
     alt("ui_choices","Tìm theo chuỗi và phân trang",target=specs["ui_choices"]["inputSchema"]["properties"]["target"],
         query=dict(type="string",maxLength=80,minLength=0),offset=number(0,100000))
+    controls=choice(*specs["ui_choices"]["inputSchema"]["properties"]["target"]["enum"],
+                    "subtitle_tabs","font","books","titles","featured","genre","sort","manga_language")
+    for fields in ({},{"query":dict(type="string",maxLength=80,minLength=0)},{"offset":number(0,100000)},
+                   {"query":dict(type="string",maxLength=80,minLength=0),"offset":number(0,100000)}):
+        alt("ui_choices","" if fields else "Dùng id để đọc tối đa 100 lựa chọn, chỉ số từ 0",id=controls,**fields)
+    alt("ui_set","Dùng id và value để nhập nhãn, số, trạng thái hoặc chỉ số từ 0",
+        id=choice(*dict.fromkeys(k for _,mapping in PAGE_WIDGETS.values() for k in mapping)),value=val)
+    for extra in ({},{"column":number(0,999)}):
+        alt("ui_item","" if extra else "Chọn hàng và cột từ 0 trong danh sách, bảng hoặc cây",id=choice(*ITEM_WIDGETS),row=number(0,99999),
+            action=choice("select","check","uncheck","double_click"),**extra)
     alt("library_list","Tìm theo tên tệp",kind=choice("video","audio","image","subtitle"),query=plain(120),offset=number(0,100000))
     alt("editor_info","Đọc theo trang",offset=number(0,100000),limit=number(1,200))
     alt("editor_add_text","Đặt mốc và thời lượng trên lớp mới",text=plain(1000),start_ms=ms,duration_ms=number(100,36000000))

@@ -117,7 +117,7 @@ class Transition:
     overlap_extension: int | None = None
 
     def sample_count(self):
-        return max(2, min(12, round((self.duration // 2) * .012)))
+        return max(2, min(12, round(self.duration / 2000 * 12)))
 
     def bounds(self, incoming):
         if self.paired:
@@ -256,6 +256,7 @@ class TimelineProject:
     auto_canvas: bool = False
     subtitles_visible: bool = True
     dubbing_history: dict = field(default_factory=dict)
+    exclusive_text_end: bool = False
 
     def show_clip(self, clip):
         if self.subtitles_visible or clip.kind != "text":
@@ -392,7 +393,7 @@ class TimelineProject:
     def presentation_tracks(self, position, *, exporting=False):
         active = {track.id: (clips, self.transition_into(clips[-1]) if len(clips) == 2 else None)
                   for track, clips in self.active_tracks(position)}
-        if exporting and self.imported_layers and position == int(position):
+        if exporting and self.imported_layers and not self.exclusive_text_end and position == int(position):
             # Isolated text overlays are still inputs with inclusive end PTS.
             # Keep the next cue exclusive when the same track is reused.
             pts = round(position * self.fps / 1000)
@@ -667,7 +668,7 @@ class TimelineProject:
     def validate(self):
         if type(self.subtitles_visible) is not bool or not isinstance(self.dubbing_history,dict):
             raise ValueError("Thông tin phụ đề không hợp lệ.")
-        if type(self.imported_layers) is not bool or type(self.auto_canvas) is not bool:
+        if type(self.imported_layers) is not bool or type(self.auto_canvas) is not bool or type(self.exclusive_text_end) is not bool:
             raise ValueError("Nguồn dự án không hợp lệ.")
         if self.subtitle_cover is not None:
             self.subtitle_cover.validate()

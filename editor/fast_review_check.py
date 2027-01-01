@@ -8,7 +8,7 @@ def check_review(folder,final=False):
     saved=json.loads((folder/".review-script.json").read_text("utf8"))
     script=SimpleNamespace(**saved)
     from studio_preferences import preference
-    validate_script(script,preference("review-online-language") or "vi-VN")
+    validate_script(script,preference("review-online-language") or "vi-VN",preference("review-style"))
     text=(folder/"Loi-dan.txt").read_text("utf-8-sig").strip()
     if text!=script.words.strip():raise ValueError("Lời dẫn không khớp kịch bản.")
     rows=parse_srt(folder/("Fast Edit.srt" if final else "Review-phim.srt"))

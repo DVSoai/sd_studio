@@ -60,7 +60,9 @@ class WebCases(unittest.TestCase):
     def test_health(self):
         state=web.state_file(self.profile,web.GEM)
         with patch("web_sessions.time.time",return_value=10000):
-            for slot,status,wait in [(0,"expired",30),(1,"quota",300),(1,"verify",300),(0,"challenge",120)]:
+            web._health(state,0,"expired")
+            self.assertEqual(state.value("until/0"),0)
+            for slot,status,wait in [(0,"expired",15),(0,"login",30),(1,"expired",300),(1,"quota",300),(1,"verify",300),(0,"challenge",120)]:
                 web._health(state,slot,status)
                 self.assertEqual(state.value(f"until/{slot}"),10000+wait)
             for n in (0,1):

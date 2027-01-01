@@ -5,7 +5,8 @@ import json
 import os
 from urllib.error import HTTPError
 import re
-from urllib.parse import urlencode
+import zlib
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from ai_catalog import fetch
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -26,6 +27,82 @@ PROVIDERS = {
     "ollama":("Ollama","OLLAMA_API_KEY","http://127.0.0.1:11434/v1"),
 }
 LIMIT=1024*1024
+
+
+def normalize_openai_endpoint(url):
+    raw=url.strip()
+    validate_url(raw)
+    parts=urlsplit(raw)
+    path=parts.path.rstrip("/").removesuffix("/models") or "/v1"
+    if not path.endswith("/chat/completions"):path+="/chat/completions"
+    return urlunsplit(parts._replace(path=path))
+
+
+class SameOriginRedirect(HTTPRedirectHandler):
+    @staticmethod
+    def origin(url):
+        u=urlsplit(url)
+        if u.username is not None or u.scheme not in ("http","https") or not u.hostname:
+            raise ValueError("Địa chỉ chuyển hướng API không hợp lệ.")
+        return u.scheme,u.hostname,u.port if u.port is not None else (443 if u.scheme=="https" else 80)
+
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if self.origin(req.full_url)!=self.origin(newurl):
+            raise ValueError("API chuyển hướng sang máy chủ khác. Kiểm tra URL dịch vụ.")
+        if req.data is not None and code in (301,302,307,308):
+            return Request(newurl,req.data,dict(req.header_items()),method=req.get_method())
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+
+def decode_body(response,size):
+    data=response.read(size+1)
+    if len(data)>size:raise ValueError("Phản hồi vượt giới hạn.")
+    encoding=(getattr(response,"headers",{}) or {}).get("Content-Encoding","").lower()
+    if encoding in ("gzip","deflate","zlib") or data.startswith(b"\x1f\x8b"):
+        try:
+            decoder=zlib.decompressobj(47)
+            try:out=decoder.decompress(data,size+1)
+            except zlib.error:
+                if encoding!="deflate":raise
+                decoder=zlib.decompressobj(-15)
+                out=decoder.decompress(data,size+1)
+        except zlib.error:
+            raise ValueError("Không giải nén được phản hồi API.") from None
+        if len(out)>size:raise ValueError("Phản hồi vượt giới hạn.")
+        if not decoder.eof:raise ValueError("Phản hồi nén chưa hoàn tất.")
+        data=out
+    return data.decode("utf-8-sig","replace").strip()
+
+
+def parse_sse_chat(text):
+    parts=[]
+    tools={}
+    reason=None
+    model=""
+    for line in text.splitlines():
+        line=line.strip()
+        if not line.startswith("data:"):continue
+        payload=line[5:].strip()
+        if payload=="[DONE]":break
+        if not payload:continue
+        record=json.loads(payload)
+        if not isinstance(record,dict) or record.get("error"):raise ValueError("Lỗi dữ liệu SSE từ API.")
+        if not model and isinstance(record.get("model"),str):
+            model=record["model"]
+        for choice in record.get("choices") or []:
+            if choice.get("index",0)!=0:continue
+            delta=choice.get("delta") or choice.get("message") or {}
+            reason=choice.get("finish_reason") or reason
+            if isinstance(delta.get("content"),str):parts.append(delta["content"])
+            for call in delta.get("tool_calls") or []:
+                item=tools.setdefault(int(call.get("index",0)),dict(type="function",function=dict(name="",arguments="")))
+                if call.get("id"):item["id"]=call["id"]
+                for field in ("name","arguments"):
+                    item["function"][field]+=(call.get("function") or {}).get(field) or ""
+    message=dict(role="assistant",content="".join(parts))
+    if tools:message["tool_calls"]=[tools[i] for i in sorted(tools)]
+    if not parts and not tools:raise ValueError("API không trả nội dung SSE.")
+    return dict(model=model,choices=[dict(index=0,message=message,finish_reason=reason or "stop")])
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -55,7 +132,8 @@ def request(url,headers,body=None,timeout=20,*,params=None):
     if params:url+="?"+urlencode(params)
     data=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
     try:
-        return build_opener(NoRedirect).open(Request(url,data,{"Content-Type":"application/json",**headers}),timeout=timeout)
+        return build_opener(SameOriginRedirect).open(Request(url,data,{"Content-Type":"application/json",
+            "Accept-Encoding":"identity","User-Agent":"SDStudio/1.0",**headers}),timeout=timeout)
     except HTTPError as exc:
         with exc:raw=exc.read(16384)
         if exc.code in (400,404,422) and body and body.get("tools") and any(
@@ -70,10 +148,10 @@ def request(url,headers,body=None,timeout=20,*,params=None):
 
 def decode(response,*,catalog=False):
     size=16*LIMIT if catalog else LIMIT
-    data=response.read(size+1)
-    if len(data)>size:
-        raise ValueError("Phản hồi vượt giới hạn.")
-    obj=json.loads(data)
+    text=decode_body(response,size)
+    if text.lower().startswith(("<!doctype","<html")):
+        raise ValueError("Địa chỉ API trả về trang web (HTML). Kiểm tra URL dịch vụ, ví dụ https://…/v1.")
+    obj=parse_sse_chat(text) if re.search(r"(?m)^[ \t]*data:",text) else json.loads(text)
     if catalog and isinstance(obj,list):return obj
     if not isinstance(obj,dict):
         raise ValueError("Phản hồi không hợp lệ.")
@@ -122,6 +200,7 @@ class Provider:
         self.required=not (self.web or self.editable)
         self.url=(profile.read("assistant-"+key+"-url") if self.editable else "") or self.endpoint
         self.model=profile.read(self.model_key)
+        if key=="compatible" and self.url:self.url=normalize_openai_endpoint(self.url)
         if key=="compatible" and self.url.rstrip("/")==XAI_URL:env="XAI_API_KEY"
         self.key=(unprotect(profile.read(self.secret)) or os.getenv(env,"")).strip() if env else ""
         needs_key=self.required or self.url.rstrip("/")==XAI_URL
@@ -153,8 +232,7 @@ class Provider:
             if instruction:body["system"]=instruction
         else:
             if self.key:headers["Authorization"]="Bearer "+self.key
-            if not url.endswith("/chat/completions"):
-                url+="/chat/completions"
+            url=normalize_openai_endpoint(url)
             messages=[dict(role="system",content=instruction)] if instruction else []
             body=dict(model=self.model,messages=messages+[dict(role="user",content=prompt)],stream=False)
             if translation and self.id not in ("ollama","lmstudio"):body["response_format"]={"type":"json_object"}
@@ -178,8 +256,10 @@ class Provider:
             with request(url,headers,body,55 if translation else 90) as response:
                 data=decode(response)
         except ValueError as exc:
-            if not actions or "tools" not in body:raise
-            if str(exc)=="API chưa hỗ trợ gọi công cụ.":
+            if "response_format" in body and str(exc).startswith(("HTTP 400 ","HTTP 422 ")):
+                body.pop("response_format")
+            elif not actions or "tools" not in body:raise
+            elif str(exc)=="API chưa hỗ trợ gọi công cụ.":
                 self.text_only=True
             elif self.id!="claude" or str(exc)!="Anthropic signature":raise
             body.pop("tools",None)
@@ -204,7 +284,8 @@ class Provider:
             choices=data.get("choices")
             if not isinstance(choices,list) or not choices or not isinstance(choices[0],dict):
                 raise ValueError("API trả phản hồi không đúng giao thức AI đã chọn.")
-            calls=choices[0].get("message",{}).get("tool_calls")
+            message=choices[0].get("message") or {}
+            calls=message.get("tool_calls")
             if actions and calls and choices[0].get("finish_reason") in (None,"stop","tool_calls"):
                 if len(calls)!=1 or calls[0]["function"]["name"]!="sd_action":
                     raise ValueError("Mỗi bước chỉ nhận một thao tác SD Studio.")
@@ -213,9 +294,9 @@ class Provider:
                 if not isinstance(values,dict) or values.get("action") not in actions:
                     raise ValueError("Nguồn AI trả thao tác không hợp lệ.")
                 return json.dumps(values,ensure_ascii=False)
-            if choices[0].get("finish_reason") not in (None,"stop"):
+            if choices[0].get("finish_reason") in ("length","content_filter","error","max_tokens","tool_calls") or calls:
                 raise ValueError("Phản hồi AI chưa hoàn tất. Rút gọn yêu cầu rồi thử lại.")
-            answer=choices[0].get("message",{}).get("content")
+            answer=message.get("content")
         if not isinstance(answer,str) or not answer.strip():
             raise ValueError("Nguồn AI trả nội dung trống.")
         return answer.strip()
@@ -250,7 +331,8 @@ def probe(profile,d,*,details=False,cancelled=None):
     if p.web:raise ValueError("Nguồn API không hợp lệ.")
     url=d["url"].strip() if p.editable else p.endpoint
     validate_url(url)
-    if p.editable and not url.rstrip("/").endswith(("/chat/completions","/v1")):
+    if p.id=="compatible":url=normalize_openai_endpoint(url)
+    if p.local and not url.rstrip("/").endswith(("/chat/completions","/v1")):
         raise ValueError("URL tùy chỉnh phải kết thúc bằng /chat/completions hoặc /v1.")
     if d["key"].strip():
         p.key=d["key"].strip()

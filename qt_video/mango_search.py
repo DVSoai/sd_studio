@@ -1,12 +1,20 @@
 """Public MangoTV search results in an isolated, short-lived guest session."""
 from pathlib import Path
 import json
+import os
+from websocket import WebSocketException
 import time
 import re
 import tempfile
 from websocket import WebSocketTimeoutException
 from urllib.parse import urlsplit, parse_qs, urlencode, urljoin
 from bs4 import BeautifulSoup
+
+
+def check_cancel():
+    flag=os.environ.get("SD_MANGO_CANCEL")
+    if flag and Path(flag).is_file():
+        raise ValueError("Đã dừng tìm kiếm MangoTV.")
 
 
 class SearchTimeout(ValueError):
@@ -18,9 +26,13 @@ def search_response(tab,query,page,seconds=25):
     deadline=time.monotonic()+seconds
     pending=set()
     while time.monotonic()<deadline:
-        tab.socket.settimeout(2)
+        check_cancel()
+        tab.socket.settimeout(.4)
         try:
-            event=json.loads(tab.socket.recv())
+            raw=tab.socket.recv()
+            if not raw:
+                raise ValueError("Trình duyệt khách MangoTV đã đóng trước khi có kết quả.")
+            event=json.loads(raw)
         except (TimeoutError, WebSocketTimeoutException):
             continue
         params=event.get("params",{})
@@ -34,6 +46,8 @@ def search_response(tab,query,page,seconds=25):
                 if response.get("status")!=200:
                     raise ValueError("MangoTV chưa cung cấp kết quả cho phiên khách.")
                 pending.add(key)
+        if key in pending and event.get("method")=="Network.loadingFailed":
+            raise ValueError("Kết nối đến MangoTV bị gián đoạn. Hãy thử lại.")
         if key in pending and event.get("method")=="Network.loadingFinished":
             tab.socket.settimeout(6)
             result=tab.call("Network.getResponseBody",requestId=key)
@@ -43,7 +57,9 @@ def search_response(tab,query,page,seconds=25):
                 text=base64.b64decode(text).decode("utf8")
             payload=json.loads(text)
             if str(payload.get("code")) in ("0","200") and isinstance(payload.get("data"),dict):
-                return payload["data"]
+                data=payload["data"]
+                if isinstance(data.get("contents"),list):
+                    return data
             raise ValueError("MangoTV chưa trả dữ liệu tìm kiếm hợp lệ.")
     raise SearchTimeout("MangoTV chưa trả dữ liệu tìm kiếm trong thời gian chờ.")
 
@@ -60,28 +76,38 @@ def search_page(tab,query,page):
 
 
 def mango_search(query,page):
+    check_cancel()
+    try:
+        return _guest_search(query,page)
+    except (WebSocketException,ConnectionError,TimeoutError) as error:
+        raise ValueError("Mất kết nối trình duyệt khách MangoTV. Hãy thử lại.") from error
+    except (json.JSONDecodeError,KeyError,TypeError,AttributeError) as error:
+        raise ValueError("Dữ liệu tìm kiếm MangoTV không hợp lệ.") from error
+
+
+def _guest_search(query,page):
     from web_sessions import browser,Connection
     query=query.strip()[:200]
     rows={}
     more=False
-    with tempfile.TemporaryDirectory(prefix="sd-mango-",ignore_cleanup_errors=True) as tmp:
-        with browser(Path(tmp)) as (host,control):
+    with tempfile.TemporaryDirectory(prefix="sd-mango-",dir=os.environ.get("SD_MANGO_TEMP"),ignore_cleanup_errors=True) as tmp:
+        with browser(Path(tmp),check_cancel=check_cancel) as (host,control):
+            check_cancel()
             target=control.call("Target.createTarget",url="about:blank")["targetId"]
             tab=Connection("ws://"+host+"/devtools/page/"+target)
             try:
                 tab.call("Network.enable")
                 tab.call("Page.navigate",url="https://so.mgtv.com/so?"+urlencode(dict(k=query)))
                 for n in range(1,min(20,8*page)+1):
-                    try:data=search_page(tab,query,n)
-                    except ValueError:
-                        if n==1:raise
-                        break
+                    check_cancel()
+                    data=search_page(tab,query,n)
                     for row in mango_cards(data):
                         rows.setdefault(row["id"],row)
-                    more=bool(data.get("hasMore")) and n<20
+                    more=str(data.get("hasMore")).lower() in ("1","true") and n<20
                     if not more or len(rows)>=16*page or n>=8*page:break
                     end=time.monotonic()+8
                     while time.monotonic()<end:
+                        check_cancel()
                         result=tab.call("Runtime.evaluate",expression="""(()=>{
                             if(location.origin!=='https://so.mgtv.com')return false;
                             const buttons=[...document.querySelectorAll('.hitv_page-jump')].filter(x=>x.offsetWidth);
@@ -91,7 +117,7 @@ def mango_search(query,page):
                         })()"""%(n+1))
                         if result["result"].get("value"):break
                         time.sleep(.2)
-                    else:break
+                    else:raise ValueError("Chưa chuyển được trang tìm kiếm MangoTV. Hãy thử lại.")
             finally:
                 tab.socket.close()
     return dict(series=list(rows.values())[(page-1)*16:page*16],
@@ -110,8 +136,13 @@ def mango_cards(data):
             if u.hostname not in ("www.mgtv.com","w.mgtv.com") or not match:continue
             cover=urljoin("https://www.mgtv.com/",value.get("pic") or "")
             if urlsplit(cover).scheme!="https":cover=""
-            count=len(src.get("videoList") or ())
+            videos=src.get("videoList") or ()
+            count=len(videos)
+            titles=[str(v.get("title","")).strip() for v in videos if isinstance(v,dict)]
+            extras=sum(t.startswith("番外") for t in titles)
+            bonuses=sum(t.startswith("彩蛋") for t in titles)
             yield dict(id=match[1],address="https://www.mgtv.com"+u.path,title=title,
                        cover=cover,story=value.get("story") or "",episodes=count,
-                       badge=f"MangoTV · {count} tập")
+                       candidateCount=count,specialCount=extras,bonusCount=bonuses,
+                       badge=f"MangoTV · {count} mục" if count else "MangoTV")
             break

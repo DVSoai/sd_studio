@@ -43,6 +43,45 @@ class TestGateway(unittest.TestCase):
         self.agent=Agent(s)
         self.gateway=self.agent.gateway
 
+    def test_visible_table_tabs_and_tree_224(self):
+        from PySide6.QtWidgets import QTreeWidget,QTableWidget,QTreeWidgetItem,QTableWidgetItem,QTabWidget
+        s=self.s
+        s.setAttribute(Qt.WA_DontShowOnScreen)
+        tabs=QTabWidget(s)
+        tabs.addTab(QWidget(),"Đoạn phụ đề")
+        tabs.addTab(QWidget(),"Kiểu chữ")
+        table=QTableWidget(2,3,s)
+        table.setItem(1,2,QTableWidgetItem("Private text"))
+        tree=QTreeWidget(s)
+        tree.setColumnCount(2)
+        chapter=QTreeWidgetItem(tree,["Chap 1","Local"])
+        chapter.setCheckState(0,Qt.Unchecked)
+        s.captions=SimpleNamespace(table=table,tabs=tabs)
+        s.manga=SimpleNamespace(tree=tree)
+        s.view.update(page="Phụ đề")
+        s.show()
+        self.app.processEvents()
+        self.assertNotIn("Private text",str(self.invoke("ui_inspect")))
+        self.invoke("ui_set",id="subtitle_tabs",value="kiểu")
+        self.assertEqual(tabs.currentIndex(),1)
+        self.invoke("ui_set",id="cues",value=0)
+        self.assertTrue(table.selectionModel().isRowSelected(0))
+        self.assertEqual(self.invoke("ui_item",id="cues",row=1,column=2,action="select")["status"],"selected")
+        self.assertEqual((table.currentRow(),table.currentColumn()),(1,2))
+        s.view.update(page="Tải manga")
+        self.invoke("ui_item",id="chapters",row=0,action="check")
+        self.assertEqual(chapter.checkState(0),Qt.Checked)
+        events=[]
+        tree.itemDoubleClicked.connect(lambda item,col:events.append(col))
+        self.invoke("ui_item",id="chapters",row=0,column=1,action="double_click")
+        self.wait(lambda:events==[1])
+        chapter.setHidden(True)
+        with self.assertRaises(ValueError):
+            self.gateway.control_action("ui_item",dict(id="chapters",row=0,action="check"))
+        tree.setProperty("aiPrivate",True)
+        self.assertNotIn("chapters",self.invoke("ui_inspect")["targets"])
+        s.hide()
+
     def rpc(self,method,params=None):
         out=[]
         self.gateway.handle(dict(jsonrpc="2.0",id=4,method=method,params=params or {}),out.append)
@@ -64,6 +103,28 @@ class TestGateway(unittest.TestCase):
         result=reply["result"]
         self.assertFalse(result["isError"],result)
         return json.loads(result["content"][0]["text"])
+
+    def test_visible_controls_224(self):
+        from PySide6.QtWidgets import QComboBox
+        s=self.s
+        s.view.update(page="TTS")
+        s.speech.language=box=QComboBox(s)
+        box.addItems(["Lang "+str(i) for i in range(112)])
+        s.setAttribute(Qt.WA_DontShowOnScreen)
+        s.show()
+        self.app.processEvents()
+        self.assertEqual(len(self.invoke("ui_choices",id="language")["choices"]),100)
+        last=self.invoke("ui_choices",id="language",offset=100)
+        self.assertEqual(last["choices"][-1],dict(index=111,text="Lang 111"))
+        self.invoke("ui_set",id="language",value="Lang 102")
+        self.assertEqual(box.currentIndex(),102)
+        self.invoke("ui_set",target="language",index=2)
+        self.assertEqual(box.currentIndex(),1)
+        self.invoke("ui_set",id="speech_text",value="Private example")
+        self.assertEqual(s.speech.editor.toPlainText(),"Private example")
+        self.assertNotIn("Private example",str(self.invoke("ui_inspect")))
+        box.setProperty("aiPrivate", True)
+        self.assertNotIn("language",self.invoke("ui_inspect")["targets"])
 
     def test_session_reopen(self):
         from PySide6.QtWidgets import QMessageBox
@@ -214,6 +275,28 @@ class TestGateway(unittest.TestCase):
                 fast(f,"fast_edit_configure",dict(config_json=json.dumps(values),apply_all=True))
         self.assertEqual(f.options,{"start":2})
 
+    def test_system_panels_and_public_snapshot(self):
+        from mcp_gateway import SYSTEM_PANELS
+        from PySide6.QtWidgets import QProgressBar
+        bar=QProgressBar(self.s)
+        bar.setValue(41)
+        self.s.stats={"cpu":(bar,None)}
+        self.s._system_dialogs={}
+        self.s.dispatch=self.events.append
+        for keyword,caption in SYSTEM_PANELS.items():
+            self.invoke("navigate",page=keyword)
+            self.assertEqual(self.events[-1],caption)
+        self.s.open_settings=lambda i:self.events.append(i)
+        self.invoke("ui_click",target="preferences")
+        self.assertEqual(self.events[-1],0)
+        self.gateway.jobs["x"]=dict(kind="translate",status="completed",result=["private sentence"],progress="1/1")
+        state=self.invoke("app_state")
+        self.assertEqual(state["page"],"TTS")
+        self.assertEqual(state["ai_jobs"][0]["progress"],"1/1")
+        self.assertNotIn("private sentence",str(state))
+        self.assertEqual(state["usage"]["cpu"],41)
+        self.assertEqual(state["actions"][-1]["name"],"ui_click")
+
     def test_protocol(self):
         self.assertEqual(self.rpc("initialize")["result"]["protocolVersion"],"2025-11-25")
         self.rpc("notifications/initialized")
@@ -229,6 +312,12 @@ class TestGateway(unittest.TestCase):
         out=[]
         self.gateway.handle(None,out.append)
         self.assertEqual(out[0]["error"]["code"],-32600)
+
+    def test_224_private_fields(self):
+        safe = public_data({"runtime_path":"a-private","fields":[{"enginePath":"b-private","X-Argus":"c-private"}],
+                            "untrusted":"https://example.invalid/?sign=d-private&normal=ok"})
+        self.assertNotIn("-private",json.dumps(safe))
+        self.assertIn("normal=ok",safe["untrusted"])
 
     def test_privacy(self):
         obj=dict(authorization="A789",nested=[dict(secret="B888",api_key="xyz")],

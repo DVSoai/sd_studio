@@ -128,6 +128,34 @@ class TV03(unittest.TestCase):
         self.assertFalse(cookie_options("https://www.facebook.com/",self.root))
         self.assertNotIn("HttpOnly",(self.root/"download-profiles.json").read_text())
 
+    def test_search_translation_no_overwrite(self):
+        from PySide6.QtWidgets import QApplication,QLineEdit,QPushButton,QLabel,QDialog
+        from PySide6.QtCore import Qt
+        from video_page import VideoPage
+        app=QApplication.instance() or QApplication([])
+        d=QDialog()
+        d.setAttribute(Qt.WA_DontShowOnScreen)
+        field=QLineEdit(d)
+        button,submit,status=QPushButton(d),QPushButton(d),QLabel(d)
+        d.show()
+        self.addCleanup(d.close)
+        self.request=Mock()
+        def start(query):
+            field.setText(query)
+            VideoPage.translate_search_text(self,field,button,submit,status)
+        for invalid in ("","https://share.hainanyuyue.com/x","123456789012345","x"*501):
+            start(invalid)
+            self.request.assert_not_called()
+        start("phim")
+        self.assertFalse(submit.isEnabled())
+        field.setText("phim mới")
+        self.request.call_args.args[1](dict(ok=True,query="电影"))
+        self.assertTrue(submit.isEnabled())
+        self.assertEqual(field.text(),"phim mới")
+        start("phim")
+        self.request.call_args.args[1](dict(ok=True,query="电影"))
+        self.assertEqual(field.selectedText(),"电影")
+
     def test_manju(self):
         from bs4 import BeautifulSoup
         from public_discovery import manju_info
@@ -136,5 +164,41 @@ class TV03(unittest.TestCase):
         with patch("public_discovery.read_page",return_value=(doc,src)):
             info=manju_info(src)
         self.assertEqual((info["id"],info["title"],info["height"]),("32","Sample",720))
+
+class Transfer224(unittest.TestCase):
+    def test_duration(self):
+        from public_discovery import episode_seconds
+        self.assertEqual(episode_seconds({"duration_ms":"2345","duration":120}),2.345)
+        self.assertEqual(episode_seconds({"duration_ms":0,"duration":120}),0)
+        self.assertEqual(episode_seconds({"duration_ms":None,"duration":120}),120)
+        self.assertEqual(episode_seconds({"duration":"13"}),13.)
+        for missing in [None,{},{"duration":"nan"},{"duration_ms":-2}]:
+            self.assertEqual(episode_seconds(missing),0)
+
+    def test_limits_and_retry(self):
+        import video_sources as sources
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            dest=root/"dest.mp4"
+            job=dict(Url="https://share.hainanyuyue.com/demo",Path=str(dest))
+            def run(command,*args):
+                if "-show_entries" in command:
+                    return json.dumps({"streams":[dict(duration=9,width=160,height=90)]})
+                (Path(command[command.index("--paths")+1])/"result.mp4").write_bytes(b"sample")
+            def repair(url,quality,result):
+                result.write_bytes(b"sample")
+            with patch("public_discovery.manju_info",return_value=dict(url="https://v.bytevod.com/a.mp4",referer=job["Url"],duration=10)),patch.object(sources,"fragment_options",return_value=[]),patch.object(sources,"run",side_effect=run) as fetch:
+                self.assertIn("metadata",sources.transfer(root,job,lambda t:None))
+                self.assertTrue(dest.exists())
+                job["Path"]=str(root/"err.mp4")
+                fetch.side_effect=ValueError("timeout")
+                with self.assertRaisesRegex(ValueError,"timeout"):
+                    sources.transfer(root,job,lambda t:None)
+                job["Url"]="https://www.bilibili.com/video/BV1test"
+                fetch.side_effect=[ValueError("fragment 2 not found"),json.dumps({"streams":[dict(duration=9,width=160,height=90)]})]
+                with patch.object(sources,"bili_public",side_effect=repair) as fallback:
+                    sources.transfer(root,job,lambda t:None)
+                    fallback.assert_called_once()
+
 
 if __name__=="__main__":unittest.main()

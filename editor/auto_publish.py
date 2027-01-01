@@ -53,7 +53,7 @@ def validate(kind,o,path):
         if path.suffix.lower() not in (".mp4",".mov",".webm"):raise ValueError("TikTok nhận MP4, MOV hoặc WebM.")
         cover_ms(o,path)
     if kind=="facebook":
-        if not re.fullmatch(r"v\d+\.\d+",o.get("api_version","v26.0")):raise ValueError("Phiên bản Graph API phải có dạng v26.0.")
+        if not re.fullmatch(r"v\d+\.\d+",o.get("api_version","v27.0")):raise ValueError("Phiên bản Graph API phải có dạng v27.0.")
         if not re.fullmatch(r"\d+",o.get("Target","")):raise ValueError("Page ID phải là số.")
 
 
@@ -194,7 +194,7 @@ def tiktok(auth,path,o,title,notify):
 
 
 def facebook(auth,token,path,o,title,desc,cover,notify):
-    graph="https://graph.facebook.com/"+o.get("api_version","v26.0")+"/"
+    graph="https://graph.facebook.com/"+o.get("api_version","v27.0")+"/"
     url=graph+o["Target"]+"/video_reels"
     init=request("POST",url,headers=auth,json={"upload_phase":"start"}).json()
     server=endpoint(init["upload_url"],["rupload.facebook.com"])
@@ -222,7 +222,8 @@ def upload(kind,o,path,token,*,notify=lambda *_:None,folder=None,digest="",resum
     validate(kind,o,path)
     auth={"Authorization":"Bearer "+token}
     title=(o.get("Title") or "{filename}").replace("{filename}",path.stem)
-    desc=(o.get("Description") or "").replace("{filename}",path.stem)
+    from auto_content import compose_description
+    desc=compose_description((o.get("Description") or "").replace("{filename}",path.stem),o.get("hashtags"))
     cover=None
     if kind in ("youtube","facebook") and o.get("thumbnail_path"):
         value=o["thumbnail_path"]

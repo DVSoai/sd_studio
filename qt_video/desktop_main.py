@@ -276,6 +276,8 @@ class Startup(QWidget):
 
 def boot():
     app=QApplication(sys.argv)
+    from studio_transport import configure_tls
+    configure_tls()
     app.setApplicationName("SD Studio")
     app.setWindowIcon(QIcon(str(RELEASE/"app-icon.ico")))
     app.setQuitOnLastWindowClosed(False)
@@ -335,6 +337,9 @@ class Desktop(Workspace):
         from speech_jobs import SpeechJobs
         self.speech_packet.connect(self.apply_state,Qt.QueuedConnection)
         self.speech_jobs = SpeechJobs(RELEASE.parent.parent,self.profile,self.speech_packet.emit)
+        from system_limits import space_gate
+        self.storage_gate = space_gate(self)
+        self.speech_jobs.ask_space = self.storage_gate.ask
         self.agent = Agent(self)
         self.view = {}
         self.pending = []
@@ -373,20 +378,25 @@ class Desktop(Workspace):
         self.edit_session.viewport()
 
     def dispatch(self, command):
-        if command in ("Giao diện","Dọn rác"):
+        if command in ("Giao diện","Dọn rác","Cập nhật","Hỗ trợ","Account"):
+            dialogs=self.__dict__.setdefault("_system_dialogs",{})
+            if command in dialogs:
+                dialog=dialogs[command]
+                dialog.raise_()
+                dialog.activateWindow()
+                return
             if command=="Giao diện":
                 from studio_theme import Appearance
-                dlg=Appearance(self)
-            else:
+                dialog=Appearance(self)
+            elif command=="Dọn rác":
                 from studio_storage import StorageDialog
-                dlg=StorageDialog(self)
-            dlg.setAttribute(Qt.WA_DeleteOnClose)
-            dlg.open()
-            return
-        if command in ("Cập nhật","Hỗ trợ","Account"):
-            from system_dialogs import AccountDialog, SupportDialog, UpdateDialog
-            cls = {"Cập nhật":UpdateDialog, "Hỗ trợ":SupportDialog, "Account":AccountDialog}[command]
-            dialog = cls(self, RELEASE.parents[1])
+                dialog=StorageDialog(self)
+            else:
+                from system_dialogs import AccountDialog, SupportDialog, UpdateDialog
+                cls = {"Cập nhật":UpdateDialog, "Hỗ trợ":SupportDialog, "Account":AccountDialog}[command]
+                dialog = cls(self, RELEASE.parents[1])
+            dialogs[command]=dialog
+            dialog.finished.connect(lambda *_:dialogs.pop(command,None))
             dialog.setAttribute(Qt.WA_DeleteOnClose)
             dialog.open()
             return

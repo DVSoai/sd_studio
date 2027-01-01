@@ -204,7 +204,11 @@ class Worker:
             self.log("Đang lấy danh sách video…")
             if a=="episodes" and r.get("source")=="Huolong":
                 self.region.guard(r["address"],whole=True)
+            from catalog_pages import confirmed_counts
             data=self.region.page(self.catalog,r) if a=="huolong-page" else self.catalog.query(r)
+            if a=="episodes" or a.endswith("-page") and a not in ("source-page","link-page","douyin-page","bili-page","xhs-page"):
+                confirmed_counts(self.catalog.root,r,data)
+                data["cacheHit"]=getattr(self.catalog,"cache_hit",False)
             if a=="huolong-page":
                 if data["regionExcluded"]:
                     self.log(f"Hỏa Long · Giới hạn khu vực · {data['regionExcluded']} bộ")
@@ -303,8 +307,9 @@ class Worker:
             j=self.job(url,file)
             if r.get("quality") in QUALITY:
                 j["Quality"]=r["quality"]
-            self.fetch(j)
-            return dict(path=str(file))
+            self.progress(url,"start")
+            warning=self.fetch(j)
+            return dict(path=str(file),warning=warning)
         if a=="follow-remove":
             with lease(self.root,False):
                 selected={(e["source"],str(e["id"])) for e in r["items"]}

@@ -212,6 +212,18 @@ class PreviewLabel(QLabel):
         self.fit()
 
 
+def layer_actions(track):
+    # Inspector icons describe what a click will do. Timeline icons show state.
+    return (
+        ("Mở khóa" if track.locked else "Khóa", "unlock" if track.locked else "lock",
+         "chỉnh sửa", track.locked, "Cho phép hoặc ngăn sửa và xóa layer"),
+        ("Ẩn" if track.visible else "Hiện", "hidden" if track.visible else "eye",
+         "layer", not track.visible, "Chỉ ẩn hình ảnh của layer trong trình phát"),
+        ("Bật" if track.muted else "Âm", "volume" if track.muted else "mute",
+         "âm layer", track.muted, "Bật hoặc tắt âm thanh của toàn bộ layer"),
+    )
+
+
 class EditorStatus(QLabel):
     def setText(self, text):
         super().setText(text)
@@ -372,9 +384,15 @@ class Editor(QWidget, TimelineActions):
         header.addWidget(self.profile)
         self.undo_button = self.button(header, "Hoàn tác", self.undo, "undo", True)
         self.redo_button = self.button(header, "Làm lại", self.redo, "redo", True)
-        self.button(header, "Lưu", self.save, "save")
+        save_button = self.button(header, "Lưu", self.save, "save")
+        save_button.setToolTip("Lưu (Ctrl+S) · Chuột phải để lưu bản sao .rnc (Ctrl+Shift+S)")
+        save_button.setContextMenuPolicy(Qt.CustomContextMenu)
+        save_button.customContextMenuRequested.connect(lambda pt: self.save_menu(save_button.mapToGlobal(pt)))
+        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_exchange_copy)
         self.button(header, "Help", self.show_help, "help")
         self.voice_stop = Event()
+        from system_limits import space_gate
+        self.storage_gate = space_gate(self)
         self.stop_speech = self.button(header, "Dừng tạo giọng", self.cancel_speech)
         self.stop_speech.hide()
         self.export_button = self.button(header, "Xuất video", self.export, "export")
@@ -1862,12 +1880,14 @@ class Editor(QWidget, TimelineActions):
             self.layer_title.setText(track.name)
             self.layer_status.setText("Đã khóa" if track.locked else "Đang mở")
             self.layer_count.setText(f"{number} đối tượng")
-            self.layer_lock.setText("Mở khóa" if track.locked else "Khóa")
-            self.layer_lock.setIcon(editor_icon("lock" if track.locked else "unlock"))
-            self.layer_show.setText("Ẩn" if track.visible else "Hiện")
-            self.layer_show.setIcon(editor_icon("eye" if track.visible else "hidden"))
-            self.layer_sound.setText("Bật" if track.muted else "Âm")
-            self.layer_sound.setIcon(editor_icon("mute" if track.muted else "volume"))
+            buttons = (self.layer_lock, self.layer_show, self.layer_sound)
+            for button, (text, icon, suffix, checked, tip) in zip(buttons, layer_actions(track)):
+                button.setText(text)
+                button.setIcon(editor_icon(icon))
+                button.setCheckable(True)
+                button.setChecked(checked)
+                button.setAccessibleName(("Tắt" if text == "Âm" else text) + " " + suffix)
+                button.setToolTip(tip)
             self.layer_volume.setText(f"{track.gain * 100:g}%")
             self.layer_volume.setEnabled(not track.locked)
             self.layer_name.setReadOnly(track.locked)
@@ -3194,7 +3214,7 @@ class Editor(QWidget, TimelineActions):
         self.stop_speech.setEnabled(True)
         self.stop_speech.show()
         self.voice_job = self.executor.submit(
-            create_dubbing, deepcopy(clips), options, dialog.manual.toPlainText().strip(), self.position,
+            self.render_speech_job, create_dubbing, deepcopy(clips), options, dialog.manual.toPlainText().strip(), self.position,
             dialog.rate.value() if dialog.rate.isEnabled() else 0,
             dialog.original_captions.isChecked(), dialog.dubbed_captions.isChecked(),
             dialog.cover_original.isChecked(), self.speech_progress,
@@ -3223,9 +3243,22 @@ class Editor(QWidget, TimelineActions):
         self.voice_stop.clear()
         self.stop_speech.setEnabled(True)
         self.stop_speech.show()
-        self.voice_job = self.executor.submit(create_review, deepcopy(clips), options, self.project.duration,
+        self.voice_job = self.executor.submit(self.render_speech_job, create_review, deepcopy(clips), options, self.project.duration,
                                               self.speech_progress, self.voice_stop)
         self.poll_voice.start()
+
+    def render_speech_job(self, fn, source, options, *args):
+        from system_limits import full_disk
+        while not self.voice_stop.is_set():
+            try:
+                return fn(source,options,*args)
+            except Exception as exc:
+                if not full_disk(exc):
+                    raise
+                self.speech_progress("Tạm dừng · Hết dung lượng")
+                if not self.storage_gate.ask(options.directory,exc,self.voice_stop):
+                    self.voice_stop.set()
+        raise RuntimeError("Đã dừng tạo giọng.")
 
     def speech_progress(self, message):
         if self.voice_stop.is_set():
@@ -3257,7 +3290,7 @@ class Editor(QWidget, TimelineActions):
                 dialog = CapCutWebDialog(self, rows.words)
                 if dialog.exec() == QDialog.DialogCode.Accepted:
                     self.stop_speech.show()
-                    self.voice_job = self.executor.submit(finish_review, rows, self.review_options,
+                    self.voice_job = self.executor.submit(self.render_speech_job, finish_review, rows, self.review_options,
                                                           self.speech_progress, dialog.path)
                     self.poll_voice.start()
                     return
@@ -3545,6 +3578,63 @@ class Editor(QWidget, TimelineActions):
         if self.dirty and QApplication.activeModalWidget() is None:
             self.save(automatic=True)
 
+    def save_menu(self, position):
+        menu = QMenu(self)
+        menu.addAction("Lưu dự án", lambda: self.save())
+        menu.addAction("Lưu bản sao .rnc (JSON không mã hóa)…", self.save_exchange_copy)
+        menu.addAction("Lưu bản sao .rnc (RNCX, khóa riêng)…", lambda: self.save_exchange_copy(encrypted=True))
+        menu.exec(position)
+
+    def save_exchange_copy(self, *, encrypted=False):
+        from edit_exchange import write_copy, new_owner_key
+        kind="RNCX, khóa riêng" if encrypted else "JSON không mã hóa"
+        filename,_ = QFileDialog.getSaveFileName(self, "Lưu bản sao .rnc · "+kind,
+            str(self.path.with_name(self.path.stem + " - Copy.rnc")), f"Dự án {kind} (*.rnc)")
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".rnc")
+        try:
+            key=None
+            if encrypted:
+                from rnv import project_key
+                box=QMessageBox(self)
+                box.setWindowTitle("Khóa riêng cho bản sao RNCX")
+                box.setText("Giữ tệp khóa ở nơi an toàn, tách khỏi dự án. Khi mở bản sao, chọn Nhập bằng tệp khóa. Nếu mất khóa, bạn sẽ không mở được bản sao này.")
+                create=box.addButton("Tạo khóa riêng",QMessageBox.AcceptRole)
+                use=box.addButton("Chọn khóa của tôi",QMessageBox.ActionRole)
+                box.addButton(QMessageBox.Cancel)
+                box.exec()
+                if box.clickedButton()==create:
+                    target,_=QFileDialog.getSaveFileName(self,"Lưu khóa riêng SD Studio","","Khóa SD Studio (*.key)")
+                    if not target:return
+                    if Path(target).suffix.lower()!=".key":target+=".key"
+                    key=new_owner_key(target)
+                elif box.clickedButton()==use:
+                    target,_=QFileDialog.getOpenFileName(self,"Chọn khóa dự án của bạn","","Khóa (*.key *.bin *.hex)")
+                    if not target:return
+                    key=project_key(target)
+                else:return
+            locked = write_copy(self.project,path,key=key)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            QMessageBox.warning(self, "Không lưu được bản sao", str(error))
+            return
+        notices=[]
+        if locked:
+            notices.append("Đã khóa lớp logo trong bản sao để giữ đúng thời lượng. Dự án hiện tại vẫn giữ nguyên.\n" + ", ".join(locked))
+        from edit_exchange import has_scaled_mask
+        if any(c.motions or c.crop for c in self.project.clips):
+            notices.append("Trong bản sao, chuyển động được chuyển thành keyframe và tỉ lệ cắt được chuyển thành bốn mép cắt. Giữ dự án SD để sửa các thiết lập gốc.")
+        if any(not edge.paired for edge in self.project.transitions) or any(
+                c.motions and (c.watermark or any(m.effect=="blur_in" for m in c.motions)) for c in self.project.clips):
+            notices.append("SD Studio giữ hiệu ứng riêng và mốc gốc khi nhập lại. Trình đọc khác có thể hiển thị chuyển cảnh hoặc làm mờ khác.")
+        if has_scaled_mask(self.project):
+            notices.append("Rinachi 224 có thể gặp lỗi alphamerge khi xuất lớp đã thu phóng có chuyển cảnh hoặc thay đổi độ mờ. Bạn vẫn có thể xuất video trong SD Studio.")
+        if notices:
+            QMessageBox.information(self,"Bản sao .rnc","\n\n".join(notices))
+        self.status.setText(f"Đã lưu bản sao {kind} · {path}")
+
     def save(self, *, automatic=False):
         try:
             self.project.save(self.path)
@@ -3671,8 +3761,14 @@ class Editor(QWidget, TimelineActions):
         self.pending = None
         detail = "Đã xuất video."
         if self.video_progress is not None:
-            self.video_progress.complete(error)
+            progress = self.video_progress
             self.video_progress = None
+            progress.complete(error)
+            if error and not progress.cancel.is_set():
+                from system_limits import full_disk, prompt_space
+                if full_disk(error) and prompt_space(progress, progress.path.parent, error=error):
+                    progress.retry.click()
+                    return
         if self.mp3_progress is not None:
             self.mp3_progress.hide()
             self.mp3_progress.deleteLater()

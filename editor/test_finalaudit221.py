@@ -19,6 +19,15 @@ class Audit221(unittest.TestCase):
     def new(self, lane, start, length=1000):
         return self.p.add_text("X", "Segoe UI", "#ffffff", length, lane, start)
 
+    def test_layer_icons_describe_next_action(self):
+        from studio_editor import layer_actions
+        for enabled in (False, True):
+            track = SimpleNamespace(locked=enabled, visible=not enabled, muted=enabled)
+            actions = layer_actions(track)
+            self.assertEqual([row[1] for row in actions],
+                             ["unlock", "eye", "volume"] if enabled else ["lock", "hidden", "mute"])
+            self.assertEqual([row[3] for row in actions], [enabled]*3)
+
     def test_ripple_multiple_lanes(self):
         a = self.new(self.first, 500)
         b = self.new(self.first, 1800)
@@ -226,7 +235,7 @@ class Audit221(unittest.TestCase):
 
     def test_watchdog_progress_and_stalls(self):
         from export_journal import Journal
-        def simulate(sizes, active, rows=()):
+        def simulate(sizes, active, rows=(), io_bytes=0):
             time = [0]
             killed = []
             class Clock:
@@ -249,7 +258,7 @@ class Audit221(unittest.TestCase):
             with patch("export_journal.Thread",Thread), patch("export_journal.Event",Clock), \
                  patch("export_journal.monotonic",side_effect=lambda:time[0]), \
                  patch("export_journal.output_size",side_effect=lambda p:sizes[time[0]]), \
-                 patch("export_journal.activity",side_effect=lambda p:(time[0] if active else 0,0,0)):
+                 patch("export_journal.activity",side_effect=lambda p:(time[0] if active else 0,0,io_bytes*time[0])):
                 finish=Journal(None,None,Path("test.mp4"),10000).monitor(proc,True)
                 try:
                     finish()
@@ -260,3 +269,6 @@ class Audit221(unittest.TestCase):
         self.assertEqual(simulate([0]*500, True),[181])
         self.assertEqual(simulate([0]*500, True, [b"frame=1",b"progress=continue"]),[361])
         self.assertEqual(simulate(list(range(500)),False),[])
+        self.assertEqual(simulate([0]*500, False, io_bytes=65535),[121])
+        self.assertEqual(simulate([0]*500, False, io_bytes=65536),[181])
+        self.assertEqual(simulate([800]*110 + list(range(300)), False),[])

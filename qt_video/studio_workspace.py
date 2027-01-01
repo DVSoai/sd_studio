@@ -743,7 +743,7 @@ class Workspace(QWidget):
         if "resourceState" in state:
             result=state["resourceState"]
             if "entries" in result and not result.get("checking"):
-                self.resource_snapshot=dict(result,message="")
+                self.resource_snapshot=dict(result,message="",spaceRetry=None)
             if center and (not result.get("checking") or not hasattr(center,"entries")):
                 center.update_catalog(result)
         if center and "resourceProgress" in state:center.message.setText(state["resourceProgress"])

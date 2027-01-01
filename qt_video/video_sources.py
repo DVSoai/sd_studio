@@ -1,5 +1,6 @@
 """Python adapters for video discovery, episode lists and media transfers."""
 import base64
+import math
 import json
 import os
 import re
@@ -180,7 +181,8 @@ def hongguo_tag_page(root,read,rows,more,topics,page):
             if not more or len(found)>=start+16 or time.monotonic()>deadline:break
             for result,more in pool.map(read,range(cursor,cursor+3)):
                 cursor+=1
-                found.update((x["id"],x) for x in result)
+                for x in result:
+                    found.setdefault(x["id"],x)
                 if not more:break
     items=list(found.values())
     try:
@@ -266,12 +268,12 @@ def hongguo(release,root,q,cat,topic,page):
     return dict(series=rows[:16],topics=list(topics.values()),hasNext=more or len(rows)>16)
 
 
-def huolong(q,genre,page):
+def huolong(q,genre,page,root=None,refresh=False):
     rows={}
     more=False
     def add(id,item):
         vids=item.get("video_ids") or [item.get("first_vid","")]
-        if not item.get("title") or not re.fullmatch("[a-zA-Z0-9]{15}",id):
+        if id in rows or not item.get("title") or not re.fullmatch("[a-zA-Z0-9]{15}",id):
             return
         rows[id]=dict(id=id,title=item["title"],episodes=len(item.get("video_ids",[])),
                       cover=item.get("new_pic_vt") or item.get("new_pic_hz") or item.get("big_horizontal_pic_url",""),
@@ -290,19 +292,44 @@ def huolong(q,genre,page):
                     yield from collect(v)
         def norm(s):
             return re.sub(r"\W","",s.casefold())
-        for n in range(10):
-            ids=[direct[1]] if direct else list(dict.fromkeys(collect(post(SearchUrl,query=q,pagenum=n,pagesize=30,
-                pageIndex=0,queryFrom=3 if n else 0,filterValue="",version="26022601",clientType=2,uuid=uuid4().hex,
-                retry=0,featureList=["DEFAULT_FEFEATURE","PC_SHORT_VIDEOS_WATERFALL","PC_WANT_EPISODE_V2","PC_WANT_EPISODE","RECOMMEND_AI_QUERY"]))))[:30]
-            if not ids:
+        import hashlib,time
+        from profile_store import atomic
+        cache = root/"catalog-v1"/("huolong-"+hashlib.sha256(q.encode()).hexdigest()+".json") if root else None
+        cursor,seen,more = 0,set(),True
+        if cache and page>1 and not refresh:
+            try:
+                if 0<=time.time()-cache.stat().st_mtime<600 and cache.stat().st_size<2097152:
+                    saved=json.loads(cache.read_text("utf8"))
+                    prior={r["id"]:r for r in saved["rows"]}
+                    cursor,seen,more=int(saved["cursor"]),set(saved["ids"]),bool(saved["more"])
+                    rows.update(prior)
+            except (OSError,KeyError,TypeError,ValueError):
+                pass
+        for n in range(cursor,min(cursor+10,100)):
+            if not more or len(rows)>=page*16:
                 break
-            details=covers(ids)
-            for id in ids:
-                x=details.get(id,{})
+            try:
+                ids=[direct[1]] if direct else list(dict.fromkeys(collect(post(SearchUrl,query=q,pagenum=n,pagesize=30,
+                    pageIndex=0,queryFrom=3 if n else 0,filterValue="",version="26022601",clientType=2,uuid=uuid4().hex,
+                    retry=0,featureList=["DEFAULT_FEFEATURE","PC_SHORT_VIDEOS_WATERFALL","PC_WANT_EPISODE_V2","PC_WANT_EPISODE","RECOMMEND_AI_QUERY"]))))[:30]
+                fresh=[cid for cid in ids if cid not in seen]
+                details=covers(fresh) if fresh else {}
+            except (OSError,RuntimeError,ValueError):
+                if len(rows)<=(page-1)*16:raise
+                break
+            cursor=n+1
+            seen.update(ids)
+            more=bool(fresh) and not direct and cursor<100
+            for cid in fresh:
+                x=details.get(cid,{})
                 if x.get("video_ids") and (direct or norm(q) in norm(x.get("title","")) and "11882" in str(x.get("category_map"))):
-                    add(id,x)
-            if len(ids)<30 or len(rows)>page*16:
-                break
+                    add(cid,x)
+        if cache and not direct:
+            try:
+                cache.parent.mkdir(parents=True,exist_ok=True)
+                atomic(cache,json.dumps(dict(rows=list(rows.values()),ids=sorted(seen),cursor=cursor,more=more)).encode())
+            except OSError:pass
+
     else:
         body=dict(page_params=dict(page_id="channel_list",page_type="operation",channel_id="120178",
                                    filter_params="itype="+str(genre) if genre else ""))
@@ -342,7 +369,12 @@ class Catalog:
         self.cache=root/"title-translations.json" if os.getenv("SD_STUDIO_QT_VIDEO_TEST_STATE") else root.parent/"SD Studio"/"Downloads"/"state"/"title-translations.json"
 
     def read(self,module,*args):
-        return json.loads(run(node(self.release,module,*args),90))
+        try:return json.loads(run(node(self.release,module,*args),90))
+        except ValueError as e:
+            if module=="dramabox" and args[0]=="episodes":
+                from drama225 import remember_404
+                remember_404(self.root,args[1],e)
+            raise
 
     def episodes(self,source,id,address,title):
         validate(source,id,address,title)
@@ -401,13 +433,21 @@ class Catalog:
     def query(self,r):
         import hashlib,time
         from profile_store import atomic
+        self.cache_hit=False
         action=r["action"]
         episodes=action=="episodes"
+        drama=action=="dramabox-page" or (episodes and r.get("source")=="DramaBox")
+        if drama and episodes:
+            from drama225 import load
+            if load(self.root).get(str(r.get("id")),("",True))[1] is None:
+                raise ValueError("Phim DramaBox đã chuyển hoặc gỡ (404).")
         if not (episodes or action in {v+"-page" for v in SERIES.values()} or action in ("hongguo-page","huolong-page","mango-page")) or r.get("scan"):
             return self.fetch(r)
         # Only cache catalogue metadata, never signed stream resolutions or login fields.
         request={k:r[k] for k in ("action","source","id","address","title","query","category","page","topic","translate","genre") if k in r}
-        if action in ("mango-page","wetv-page","iqiyi-page","hongguo-page"):request["search_revision"]=223
+        if action in ("mango-page","wetv-page","iqiyi-page","hongguo-page","huolong-page"):request["search_revision"]=224
+        if drama:request["drama_revision"]=225
+        if action=="mango-page":request["episode_labels"]=1
         if action in ("wetv-page","iqiyi-page"):request["native_batches"]=2
         key=hashlib.sha256(json.dumps([request,self.scan,self.translate],sort_keys=True).encode()).hexdigest()
         directory=self.root/"catalog-v1"
@@ -416,7 +456,12 @@ class Catalog:
         try:
             if not r.get("refresh") and 0<=time.time()-path.stat().st_mtime<(300 if episodes else 600) and path.stat().st_size<=2097152:
                 obj=json.loads(path.read_text("utf8"))
-                if isinstance(obj,dict) and isinstance(obj.get(field),list) and obj[field] and all(isinstance(x,dict) for x in obj[field]):return obj
+                if isinstance(obj,dict) and isinstance(obj.get(field),list) and obj[field] and all(isinstance(x,dict) for x in obj[field]):
+                    self.cache_hit=True
+                    if drama and not episodes:
+                        from drama225 import hydrate
+                        obj[field]=hydrate(self.root,obj[field],lambda key:self.read("dramabox","cover",key))
+                    return obj
         except (OSError,ValueError):pass
         obj=self.fetch(r)
         if obj.get(field):
@@ -458,7 +503,7 @@ class Catalog:
         if a=="hongguo-page":
             data=hongguo(self.release,self.root,q,cat,topic,page)
         elif a=="huolong-page":
-            data=huolong(q,r.get("genre",""),page)
+            data=huolong(q,r.get("genre",""),page,self.root,r.get("refresh",False))
         elif a=="mango-page":
             if q.startswith(("https://","http://")):
                 u=urlsplit(q)
@@ -523,6 +568,9 @@ class Catalog:
             data=public_archive(source,q,page)
         elif source in SERIES:
             data=self.read(SERIES[source],"browse",cat,page,topic,q)
+            if source=="DramaBox":
+                from drama225 import hydrate
+                data["series"]=hydrate(self.root,data["series"],lambda key:self.read("dramabox","cover",key))
         else:
             raise ValueError("Nguồn chưa được hỗ trợ.")
         if q and a in ("mango-page","iqiyi-page","wetv-page"):
@@ -536,10 +584,10 @@ class Catalog:
             x.setdefault("source",source)
             x.setdefault("original",x["title"])
             if source in ("Hongguo","Huolong"):
-                x["badge"]=f"{x.get('episodes',0)} tập"
+                x["badge"]=f"{x['episodes']} tập" if x.get("episodes") else ""
             elif source in ("WeTV","iQIYI") and x.get("episodes"):
                 x["badge"]=f"{source} · {x['episodes']} tập"
-            else:x.setdefault("badge",f"{x.get('episodes',0)} tập" if source in ("Anime","Phim truyền hình") else source)
+            else:x.setdefault("badge",f"{x['episodes']} tập" if source in ("Anime","Phim truyền hình") and x.get("episodes") else source)
         if self.translate and source!="DramaBox":
             missing=list(dict.fromkeys(x["title"] for x in rows if x["title"] not in cache and x["title"]))
             if missing:
@@ -705,6 +753,7 @@ def transfer(release,j,report):
             if source=="Manju":
                 from public_discovery import manju_info
                 media=manju_info(url)
+                expected=media.get("duration") or expected
                 url,referer=media["url"],media["referer"]
                 opts+=["--referer",referer]
             if source=="MangoTV":
@@ -729,8 +778,12 @@ def transfer(release,j,report):
                     cmd=node(release,"dramabox","media",m[1],m[2])
                     opts+=["--referer","https://www.dramaboxdb.com/"]
                 media=json.loads(run(cmd))
+                if media.get("blocked"):
+                    raise ValueError("DramaBox đã chặn hoặc gỡ nội dung này tại khu vực Việt Nam.")
+                if media.get("noStream"):
+                    raise ValueError("DramaBox đánh dấu tập đã mở khóa nhưng không cung cấp luồng MP4/HLS công khai.")
                 if media.get("vip"):
-                    raise ValueError("Tập này yêu cầu VIP trên ứng dụng DramaBox.")
+                    raise ValueError("Tập này yêu cầu VIP/mở khóa trên ứng dụng DramaBox.")
                 if not media.get("url"):
                     raise ValueError("Tập chưa có luồng phát công khai.")
                 url=media["url"]
@@ -744,7 +797,7 @@ def transfer(release,j,report):
             except ValueError as exc:
                 if source=="Huolong" and re.search("not available in your (country|region|area)|geo.?restrict(ed|ion)|region.?restricted|仅限中国大陆|您所在区域暂无此内容版权|所在地区无法播放",str(exc),re.I):
                     from huolong_region import RegionError
-                raise RegionError() from exc
+                    raise RegionError() from exc
                 if source!="BiliBili" or not re.search("unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",str(exc),re.I):
                     raise
                 bili_public(url,quality,result)
@@ -753,14 +806,27 @@ def transfer(release,j,report):
         if not info["streams"]:
             raise ValueError("Không có luồng hình ảnh.")
         video=info["streams"][0]
-        actual=float(video.get("duration") or info["format"]["duration"])
-        if actual<=0 or actual+min(3,expected*.02)<expected:
+        length=video.get("duration")
+        if length in (None,"","N/A"):
+            length=(info.get("format") or {}).get("duration")
+        try:
+            actual=float(length)
+        except (TypeError,ValueError):
+            raise ValueError("Không xác định được thời lượng video đã tải.") from None
+        warning=""
+        if not math.isfinite(actual) or actual<=0:
+            raise ValueError("Không xác định được thời lượng video đã tải.")
+        if source=="Manju":
+            if actual+max(.8,min(3,expected*.02))<expected:
+                warning=f"Nguồn trả video {actual:.1f} giây, metadata ghi {expected:.1f} giây. Đã lưu đúng video nguồn cung cấp."
+        elif actual+min(3,expected*.02)<expected:
             raise ValueError(f"Video tải chưa đủ thời lượng ({actual:.1f}/{expected:.1f} giây).")
         result.rename(dest)
         try:clear_fragments(j)
         except OSError:pass
         actual=min(video["width"],video["height"])
-        return f"Chất lượng thực tế {actual}p" if height and actual<height else ""
+        quality_note=f"Chất lượng thực tế {actual}p" if height and actual<height else ""
+        return "\n".join(filter(None,(warning,quality_note)))
 
 
 def public_archive(source,q,page):

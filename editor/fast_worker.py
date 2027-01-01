@@ -15,37 +15,16 @@ from fast_style import cover_settings,decorate
 
 
 def visual_captions(media,folder):
-    """Describe local frames without streaming images to a remote provider."""
-    import shutil,subprocess,os,re
-    from timeline_project import probe,ffmpeg_tool
-    models=Path(preference("models-directory") or auto.AI/"models")/"ReviewVision"
-    model=models/"SmolVLM-500M-Instruct-Q8_0.gguf"
-    projector=models/"mmproj-SmolVLM-500M-Instruct-Q8_0.gguf"
-    cli=next((str(p) for p in (models/"llama-mtmd-cli.exe",auto.AI/"runtime/llama/llama-mtmd-cli.exe") if p.is_file()),None) or shutil.which("llama-mtmd-cli")
-    if not model.is_file() or not projector.is_file() or not cli:
-        raise RuntimeError("Review đọc cảnh cần SmolVLM 500M và llama-mtmd-cli. Kiểm tra Đọc cảnh video trong Trung tâm tài nguyên.")
-    length=probe(media)[1]
-    cues=[]
-    step=max(1000,min(12000,length//3))
-    frame=folder/"scene.jpg"
-    for start in range(0,length,step):
-        end=min(start+step,length)
-        if end-start<80:continue
-        at=(start+end)/2000
-        auto.command(ffmpeg_tool("ffmpeg"),"-nostdin","-loglevel","error","-y","-ss",at,"-i",media,"-frames:v","1","-vf","scale=512:-2",frame)
-        if not frame.is_file():continue
-        proc=subprocess.run([cli,"-m",str(model),"--mmproj",str(projector),"--image",str(frame),
-            "-p","Describe only visible actions, people and objects in this frame in one brief sentence. No speculation.",
-            "-n","80","--temp","0","-t","2"],stdin=subprocess.DEVNULL,capture_output=True,
-            timeout=360,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        frame.unlink(missing_ok=True)
-        if proc.returncode:raise RuntimeError("Không đọc được cảnh bằng llama.cpp. "+proc.stderr.decode("utf8","replace")[-320:])
-        text=" ".join(re.sub(r"<\|.*?\|>|\[end of text\]","",proc.stdout.decode("utf8","replace")).split())
-        if text:cues.append((start,end,text))
-        auto.event(percent=16.9*end/length,message=f"Đọc cảnh cục bộ · {len(cues)} cảnh")
-    if not cues:raise ValueError("Không đọc được cảnh hình ảnh.")
-    path=folder/"visual-scenes.srt"
-    write_cues(path,cues)
+    """Use the same four individually timed observations as the video editor."""
+    from timeline_project import Clip, probe
+    from editor_scenes import read_scenes
+    length = probe(media)[1]
+    clip = Clip("source", "video", str(media), "video", length)
+    rows = read_scenes([clip], lambda message: auto.event(message=message),
+                       on_frame=lambda done, total: auto.event(percent=16.9*done/total))
+    cues = [(a, b, text) for (a, text), (b, _) in zip(rows, rows[1:]+[(length, "")])]
+    path = folder/"visual-scenes.srt"
+    write_cues(path, cues)
     return str(path)
 
 
@@ -116,12 +95,15 @@ def process(job):
         report(0,"Đang đọc lời thoại")
         srt=Path(c["srt"]) if c.get("srt") else src.with_suffix(".srt")
         recognized=False
+        imported=False
         from review_guard import VISUAL_STYLES
+        visual = not dub and preference("review-style") in VISUAL_STYLES
         aligned=stages.restore("aligned","aligned.srt")
         if aligned:item["s"]=aligned
-        elif not dub and preference("review-style") in VISUAL_STYLES:
+        elif visual:
             item["s"]=visual_captions(media,folder)
         elif srt.is_file() and not c.get('autoOnly'):
+            imported=True
             rows=list(adjusted(parse_srt(srt),c,0))
             if not rows:raise ValueError("Không có câu phụ đề trong khoảng video đã chọn.")
             write_cues(folder/"source.srt",rows)
@@ -141,7 +123,7 @@ def process(job):
         limit=probe(media)[1]
         original=list(parse_srt(Path(item["s"])))
         cues=[(a,min(b,limit),text) for a,b,text in original if a<limit and b>a]
-        if not aligned and c.get("lyrics",True):
+        if not aligned and not visual and c.get("lyrics",True):
             from subtitle_timing import mask_lyrics
             cues=[(a,b,t) for a,b,s in cues if (t:=mask_lyrics(s).strip())]
         from fast_names import FilmNames
@@ -150,20 +132,30 @@ def process(job):
         if aligned and stages.previous and (stages.previous/"ocr-names.json").is_file():
             saved=stages.restore("aligned","ocr-names.json")
             if saved:words=json.loads(Path(saved).read_text("utf8")).get("words",[])
-        if recognized and c.get("ocrNames",True) and (c.get("language") or "auto").lower().split("-")[0] in ("zh","auto") and any(
+        if (recognized or imported) and c.get("ocrNames",recognized) and (c.get("language") or "auto").lower().split("-")[0] in ("zh","auto") and any(
                 "\u4e00"<=ch<="\u9fff" for _,_,t in cues for ch in t):
             from fast_ocr import correct
             import subprocess
             report(16.9,"Đang đối chiếu tên riêng với phụ đề trên phim · RapidOCR")
             try:
-                data=correct(media,cues,limit,folder,c.get("flipX",False),c.get("flipY",False),c.get("lyrics",True))
-                cues=data["cues"]
+                # Explicit corrections take precedence over screen evidence.
+                protected = [names.protected(t) for _,_,t in cues]
+                keep_times = imported or any(protected)
+                scan_rows = [(a,b,"" if locked else t) for (a,b,t),locked in zip(cues,protected)]
+                data=correct(media,scan_rows,limit,folder,c.get("flipX",False),c.get("flipY",False),c.get("lyrics",True),imported=imported)
+                if keep_times:
+                    fixed=data["cues"]
+                    if len(fixed)!=len(cues) or any((a,b)!=(x,y) for (a,b,_),(x,y,_) in zip(cues,fixed)):
+                        raise ValueError("OCR làm thay đổi mốc SRT.")
+                    cues=[(a,b,original_text if locked else replacement or original_text)
+                          for (a,b,original_text),(_,_,replacement),locked in zip(cues,fixed,protected)]
+                else:
+                    cues=data["cues"]
                 words=data["words"]
                 auto.event(message=f'OCR · {data["lines"]} dòng, {len(words)} tên gợi ý, {len(data["changes"])} thay đổi')
             except (OSError,subprocess.SubprocessError,ValueError) as exc:
-                auto.event(message=f"Không chạy được OCR ({type(exc).__name__}). Kiểm tra RapidOCR trong Tài nguyên. Giữ nhận dạng âm thanh.")
-        if words:
-            names.hint+=" Use these recurring Chinese names from on-screen subtitles only when mentioned. For Vietnamese use their standard Sino-Vietnamese readings, not pinyin. Prefer manual spellings. "+", ".join(words)
+                auto.event(message=f"Không chạy được OCR ({type(exc).__name__}). Kiểm tra RapidOCR trong Tài nguyên. Giữ lời thoại ban đầu.")
+        words=[w for w in words if not names.protected(w)]
         if not aligned:
             cues=list(names.align(cues,start,speed,limit))
         if not cues:raise ValueError("Không có lời thoại trong video.")
@@ -197,7 +189,7 @@ def process(job):
                 report(17,"Đang dịch lời thoại")
                 translated=stages.restore("translated","translation.srt")
                 if translated:item["s"]=translated
-                else:stages.attempt(lambda:auto.translate(item,{**cast,"names":names,"steps":stages,"Target":c.get("target","vi"),"Source":c.get("language","").replace("auto","")},folder,
+                else:stages.attempt(lambda:auto.translate(item,{**cast,"names":names,"ocr_names":words,"steps":stages,"Target":c.get("target","vi"),"Source":c.get("language","").replace("auto","")},folder,
                                c.get("local",False),dubbing=True))
                 stages.save("translated")
             if c.get("voice",True):
@@ -208,6 +200,7 @@ def process(job):
             if stages.restore("script",".review-script.json"):
                 report(28.9,"Tiếp tục với kịch bản Review đã lưu")
             def part_done(stage,n,total):
+                stages.advanced(stage,n)
                 if stage=="write":report(17+12*n/total,f"Đã viết lời dẫn {n}/{total} phần")
                 else:report(29+11*n/total,f"Đã tạo giọng {n}/{total} phần")
             part_done.cache=stages.fragment
@@ -344,6 +337,7 @@ if __name__=="__main__":
         process(json.load(sys.stdin))
     except Exception as exc:
         traceback.print_exc()
-        auto.event(error=str(exc) or type(exc).__name__)
+        from system_limits import full_disk
+        auto.event(error=str(exc) or type(exc).__name__,disk_full=full_disk(exc))
         sys.exit(1)
 

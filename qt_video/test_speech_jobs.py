@@ -32,6 +32,24 @@ class SpeechTests(unittest.TestCase):
             time.sleep(.01)
         self.assertFalse(self.q.busy)
 
+    def test_resume_space_224(self):
+        import errno
+        called=[]
+        self.jobs.ask_space=lambda directory,error,stop:directory==self.folder
+        def work(n):
+            def run(audio):
+                called.append(n)
+                if n==2 and called.count(n)==1:
+                    raise OSError(errno.ENOSPC,"disk full")
+                (self.folder/f"{n}.wav").write_bytes(b"demo")
+            return run
+        for n in (1,2,3):
+            self.q.add({"action":"add"},str(n),self.folder/f"{n}.wav","",work(n))
+        self.send("run")
+        self.wait()
+        self.assertEqual(called,[1,2,2,3])
+        self.assertEqual(self.q.count,0)
+
     def test_ordered_wav(self):
         import wave, struct
         reports = []

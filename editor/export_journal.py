@@ -124,15 +124,21 @@ class Journal:
                 if read_stats:
                     now = monotonic()
                     sample = activity(process)
-                    if sample and previous and (sample[0]-previous[0]>=.02 or sample[1:]!=previous[1:]):
-                        last_active = now
-                        previous = sample
                     current_size = output_size(process)
+                    # Compare consecutive samples. Tiny log writes cannot keep a stuck
+                    # encoder alive. A restarted output may grow below its old size.
+                    if current_size < size or (sample and previous and (
+                            sample[0] - previous[0] >= .02 or
+                            any(now_bytes - old_bytes >= 65536
+                                for now_bytes, old_bytes in zip(sample[1:], previous[1:])))):
+                        last_active = now
+                    previous = sample
                     if current_size > size:
-                        size, file_advanced = current_size, now
+                        file_advanced = now
+                    size = current_size
                     advanced = max(file_advanced, state["advance"])
                     limit = timeout if state["started"] else min(timeout, 180)
-                    if sample and now - max(last_active, advanced) > min(timeout, 120):
+                    if now - max(last_active, advanced) > min(timeout, 120):
                         state["stalled"] = "FFmpeg không có tiến độ hoặc hoạt động CPU và I/O."
                     elif now - advanced > limit:
                         state["stalled"] = f"FFmpeg không tiến thêm trong {limit:g} giây."

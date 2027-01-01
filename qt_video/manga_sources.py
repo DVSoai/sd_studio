@@ -31,27 +31,42 @@ class Redirect(HTTPRedirectHandler):
 
 
 def fetch(url, referer="", image=False):
-    headers = {"User-Agent": "SDStudio/1.0", "Accept": "*/*"}
+    headers = {"User-Agent": "SDStudio/1.0", "Accept-Encoding": "identity",
+               "Accept": "image/*" if image else "application/json,text/html;q=0.9,*/*;q=0.5"}
     if referer:
-        headers["Referer"] = referer
-    limit = (32 if image else 12) * 1024 * 1024
-    for attempt in range(2):
+        headers["Referer"] = checked(referer)
+    limit = (40 if image else 5) * 1024 * 1024
+    request = Request(checked(url), headers=headers)
+    opener = build_opener(Redirect)
+    for attempt in range(3):
+        delay = 2 ** attempt
         try:
-            with build_opener(Redirect).open(Request(checked(url), headers=headers), timeout=16) as reply:
-                data = reply.read(limit+1)
-                if len(data) > limit:
-                    raise ValueError("Tệp từ nguồn quá lớn.")
-                if not data and not attempt:
-                    time.sleep(.6)
-                    continue
-                return data
-        except HTTPError as e:
-            if e.code < 500 or attempt:
-                raise
-        except OSError:
-            if attempt:
-                raise
-        time.sleep(.6)
+            with opener.open(request, timeout=20) as reply:
+                checked(reply.geturl())
+                data = bytearray()
+                while chunk := reply.read(128 * 1024):
+                    if len(data) + len(chunk) > limit:
+                        raise ValueError("Tệp từ nguồn manga vượt dung lượng cho phép.")
+                    data.extend(chunk)
+                if data:
+                    return bytes(data)
+                raise OSError("Nguồn trả tệp trống.")
+        except HTTPError as error:
+            error.close()
+            if error.code in (401, 403):
+                raise RuntimeError("Nguồn đang yêu cầu đăng nhập hoặc chặn truy cập. Mở trang nguồn để kiểm tra.") from error
+            if error.code == 404:
+                raise RuntimeError("Trang/chương này không còn trên nguồn (404).") from error
+            if attempt == 2 or (error.code != 429 and error.code < 500):
+                raise RuntimeError(f"Nguồn manga trả lỗi HTTP {error.code}.") from error
+            try:
+                delay = min(30, max(1, float((error.headers or {}).get("Retry-After", delay))))
+            except (ValueError, TypeError):
+                pass
+        except OSError as error:
+            if attempt == 2:
+                raise RuntimeError("Không kết nối được nguồn manga. Kiểm tra mạng và thử lại.") from error
+        time.sleep(delay)
 
 
 def html(url):

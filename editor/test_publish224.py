@@ -64,7 +64,7 @@ class Sink(BaseHTTPRequestHandler):
         elif route=="/fb":
             test.received.update(data)
             send({"success":True})
-        elif route=="/v26.0/12/thumbnails":
+        elif route=="/v27.0/12/thumbnails":
             test.cover=data
             send({"success":test.allow_cover})
         elif route=="/own":
@@ -159,13 +159,13 @@ class Publishing(unittest.TestCase):
         upload("facebook",dict(Target="123",thumbnail_path=str(self.png)),self.video,"fake")
         self.assertIn(self.png.read_bytes(),self.cover)
         self.assertEqual(self.expected,self.received.hexdigest())
-        self.assertEqual(self.order,["/v26.0/123/video_reels","/fb","/v26.0/12/thumbnails","/v26.0/123/video_reels"])
+        self.assertEqual(self.order,["/v27.0/123/video_reels","/fb","/v27.0/12/thumbnails","/v27.0/123/video_reels"])
 
     def test_bad_cover_never_finishes(self):
         self.allow_cover=False
         with self.assertRaisesRegex(RuntimeError,"Chưa xuất bản"):
             upload("facebook",dict(Target="123",thumbnail_path=str(self.png)),self.video,"fake")
-        self.assertEqual(self.order.count("/v26.0/123/video_reels"),1)
+        self.assertEqual(self.order.count("/v27.0/123/video_reels"),1)
 
     def test_cover_limits(self):
         with self.assertRaises(ValueError):cover_ms({"cover_time_seconds":1.6},self.video)

@@ -147,23 +147,35 @@ def imported_crossfades(project, filters, offset, directory):
             return None
         start,end = c.start/1000,c.end/1000
         edge = project.transition_into(c)
-        if c.kind=='video' and c.base_value('scale')==1:
+        if c.kind=='video':
+            # LayerExportWorker scales the padded canvas down to even pixels.
+            # The opacity input must have those exact dimensions as well.
+            scale=c.base_value("scale")
+            fw,fh=(max(2,2*math.trunc(side*scale/2)) for side in (w,h))
+            if fw*fh>4*w*h:return None
             args.extend(['-ss',str(c.trim/1000),'-t',str(c.duration*c.speed/1000),'-threads','2','-i',c.path])
             chain=f'[{offset+i}:v]setpts=(PTS-STARTPTS)/{c.speed:.6f},fps={fps}'
             if edge and edge.overlap_extension:
                 chain+=f',tpad=stop_mode=clone:stop_duration={edge.overlap_extension/1000:.6f}'
             chain+=f',scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1'
+            if (fw,fh)!=(w,h):
+                chain+=f",scale={fw}:{fh},setsar=1"
             if edge:
                 # Fade duration may span a fractional number of frames. Evaluate
                 # opacity in seconds rather than rounding to FFmpeg fade frames.
                 duration = edge.duration / 2000
                 _,_,_,sw,sh,_ = probe(Path(c.path))
                 if sw*h != sh*w:
-                    return None  # A uniform mask would replace transparent padding.
-                graph.append(chain+f'[raw{i}]')
-                graph.append(f"color=c=white:s=16x16:r={fps}:d={c.duration/1000:.6f},format=gray,"
-                             f"geq=lum='255*clip(T/{duration:.6f},0,1)':enable='lte(t,{duration:.6f})',"
-                             f"scale={w}:{h}:flags=fast_bilinear[alpha{i}]")
+                    # Fade the actual alpha of the resized, padded layer. A
+                    # solid mask would black out the layers under the bars.
+                    graph.append(chain+f',split=2[raw{i}][pad{i}]')
+                    graph.append(f"[pad{i}]alphaextract,geq=lum='lum(X,Y)*clip(T/{duration:.6f},0,1)':"
+                                 f"interpolation=nearest:enable='lte(t,{duration:.6f})'[alpha{i}]")
+                else:
+                    graph.append(chain+f'[raw{i}]')
+                    graph.append(f"color=c=white:s=16x16:r={fps}:d={c.duration/1000:.6f},format=gray,"
+                                 f"geq=lum='255*clip(T/{duration:.6f},0,1)':enable='lte(t,{duration:.6f})',"
+                                 f"scale={fw}:{fh}:flags=fast_bilinear[alpha{i}]")
                 chain=f'[raw{i}][alpha{i}]alphamerge=shortest=1'
         elif c.kind=='text' and c.logo and c.logo['preset']=='Orbit' and not edge:
             image=orbit_image(c.text,c.font_family,c.logo['subtitle'],c.logo['color'])

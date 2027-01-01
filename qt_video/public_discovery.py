@@ -85,6 +85,17 @@ def search_social(source,q,limit):
     return dict(series=list(rows.values()),hasNext=False)
 
 
+def episode_seconds(meta):
+    import math
+    if not isinstance(meta,dict):
+        return 0
+    try:
+        seconds = float(meta["duration_ms"])/1000 if meta.get("duration_ms") is not None else float(meta.get("duration") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    return seconds if math.isfinite(seconds) and seconds>0 else 0
+
+
 def manju_info(url):
     doc,base=read_page(url,"Manju")
     for node in embedded(doc):
@@ -105,7 +116,7 @@ def manju_info(url):
         if any(u.hostname==h or (u.hostname or "").endswith("."+h) for h in ("hainanyuyue.com","douyinvod.com","bytevod.com","bytecdn.cn","pstatp.com","zjcdn.com","volcvod.com")):
             meta=node.get("video_meta") or series.get("video_meta") or {}
             height=str(meta.get("height","")) if isinstance(meta,dict) else ""
-            return dict(url=media,referer=base,id=str(identity),
+            return dict(url=media,referer=base,id=str(identity),duration=episode_seconds(meta) or episode_seconds(node),
                         title=str(series.get("series_name") or series.get("title") or identity),
                         height=int(height) if height.isascii() and height.isdigit() and len(height)<=5 else 0)
         break

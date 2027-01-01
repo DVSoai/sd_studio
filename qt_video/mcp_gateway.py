@@ -11,11 +11,12 @@ from threading import Thread
 from PySide6.QtCore import QObject, Signal, QTimer, Qt
 
 
-_PRIVATE = re.compile(r'^(?:key|sig)$|password|passphrase|secret|token|apikey|authorization|cookie|signingkey|sessionid|systemprompt|developerprompt|privatekey|credential|signature')
+_PRIVATE = re.compile(r'^(?:key|sig)$|password|passphrase|secret|token|apikey|authorization|cookie|signingkey|sessionid|systemprompt|developerprompt|privatekey|credential|signature|enginepath|runtimepath|^(?:xgorgon|xladon|xargus|sign)$')
 _MASK = "[đã ẩn]"
 
 
 def scrub_text(text):
+    text = re.sub(r"(?i)([?&](?:sign|x-signature|x-argus|x-gorgon|x-ladon)=)[^\s&\"']+", r'\1'+_MASK, text)
     text = re.sub(r'(?i)\b(?:sk-[\w-]{8,}|AIza[\w-]{12,}|Bearer\s+[^\s,;"]+)', _MASK, text)
     text = re.sub(r'(?i)(https?://)[^/\s@]+@', r'\1'+_MASK+'@', text)
     return re.sub(r'''(?ix)(["']?(?:[\w-]*(?:password|secret|token|api[_-]?key|cookie|authorization|session[_-]?id|signature|credential)|key|sig)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)''', r'\1'+_MASK, text)
@@ -30,7 +31,7 @@ def public_data(value, depth=0):
     if isinstance(value, (list, tuple)):
         return [public_data(v, depth+1) for v in value[:100]]
     if isinstance(value, str):
-        if value.lstrip().startswith(("{", "[")):
+        if len(value)<=100000 and value.lstrip().startswith(("{", "[")):
             try:
                 return json.dumps(public_data(json.loads(value), depth+1), ensure_ascii=False)
             except (ValueError, RecursionError):
@@ -51,6 +52,12 @@ def number(lo=1, hi=5000):
     return dict(type="integer", minimum=lo, maximum=hi)
 
 
+# The gateway can open these existing dialogs, never submit their actions.
+SYSTEM_PANELS = dict(appearance="Giao diện", storage="Dọn rác", support="Hỗ trợ",
+                     account="Account", updates="Cập nhật")
+DIALOG_ROUTES = ("preferences", *SYSTEM_PANELS)
+
+
 def build_tools(pages, sources):
     specs = {}
     def add(name, group, description, write=False, **fields):
@@ -60,12 +67,12 @@ def build_tools(pages, sources):
 
     add("app_state", "core", "Trang hiện tại và các hàng đợi")
     add("app_wait", "core", "Chờ ứng dụng rảnh", timeout_ms=number(0,15000))
-    add("navigate", "core", "Chuyển trang", True, page=choice(*pages))
+    add("navigate", "core", "Chuyển trang", True, page=choice(*dict.fromkeys([*pages,*DIALOG_ROUTES])))
     add("job_status", "core", "Trạng thái tác vụ")
     add("job_wait", "core", "Chờ các tác vụ hoàn tất", timeout_ms=number(0,15000))
     add("job_cancel", "core", "Dừng hàng đợi đang chạy", True, queue=choice("speech","recognition","auto"))
     add("ui_inspect", "ui", "Các mục có thể thao tác")
-    controls=choice("language","target","voice","video")
+    controls=choice("language","target","voice","video","provider","local_model")
     add("ui_choices", "ui", "Đọc lựa chọn theo điều khiển",target=controls)
     add("ui_item","ui","Chọn một mục theo số thứ tự",True,target=controls,index=number())
     add("ui_set","ui","Thay đổi lựa chọn trên trang",True,target=controls,index=number())
@@ -79,7 +86,7 @@ def build_tools(pages, sources):
     add("workflow_edit_node","automation","Sửa nội dung khối văn bản hoặc ghi chú",True,index=number(),text=plain(4000))
     add("transcribe","language","Mở bảng xuất nhận dạng từ video hoặc âm thanh trong Kho",True,item=plain(64))
     add("download_add","download","Điền liên kết vào hộp Tải qua link để người dùng kiểm tra",True,url=plain(2000))
-    add("ui_click", "ui", "Mở bảng chức năng", True, target=choice("library","resources","settings","queue"))
+    add("ui_click", "ui", "Mở bảng chức năng", True, target=choice("library","resources","settings","queue",*DIALOG_ROUTES))
     add("library_list", "core", "Liệt kê tên tệp trong Kho", kind=choice("video","audio","image","subtitle"))
     add("preferences_read", "preferences", "Đọc cấu hình giọng và phụ đề công khai")
     add("preferences_update", "preferences", "Cập nhật một thiết lập giọng", True,
@@ -163,6 +170,8 @@ class McpGateway(QObject):
         self.sequence = 0
         self.started_flow = None
         self.jobs = {}
+        from collections import deque
+        self.actions = deque(maxlen=30)
         self.incoming.connect(self.handle, Qt.QueuedConnection)
         self.ready.connect(self.deliver, Qt.QueuedConnection)
 
@@ -199,6 +208,8 @@ class McpGateway(QObject):
         except ValueError as exc:
             return fail(-32602,str(exc))
         def done(data):
+            if not cancelled() and not self.specs[name]["annotations"]["readOnlyHint"]:
+                self.actions.append(dict(name=name,status="failed" if "error" in data else "completed"))
             reply(result=result(data, "error" in data))
         try:
             if name in ("job_status","job_wait","job_cancel") and "job_id" in args:
@@ -259,8 +270,22 @@ class McpGateway(QObject):
             try:
                 if w and w.isVisible():dialogs.append(key)
             except RuntimeError:pass
+        for key, label in SYSTEM_PANELS.items():
+            dialog=getattr(s,"_system_dialogs",{}).get(label)
+            try:
+                if dialog is not None and dialog.isVisible():dialogs.append(key)
+            except RuntimeError:
+                pass
+        # No text, job payload, model settings, file names or credentials in snapshots.
+        usage={}
+        for key, (bar, _) in getattr(s,"stats",{}).items():
+            if key in ("cpu","ram","gpu") and bar is not None and bar.value()>=0:
+                usage[key]=bar.value()
+        ai_jobs=[dict(id=jid,title=job.get("kind",""),status=job["status"],
+                      progress=scrub_text(job.get("progress",""))[:160])
+                 for jid,job in list(self.jobs.items())[-30:]]
         return dict(page=s.view.get("page",""),editor=bool(s.view.get("editor")),dialogs=dialogs,
-                    queues=jobs,busy=any(jobs.values()))
+                    queues=jobs,busy=any(jobs.values()),actions=list(self.actions),ai_jobs=ai_jobs,usage=usage)
 
     def library(self,kind,done,query="",offset=0):
         from video_library import scan,state_folder
@@ -320,43 +345,129 @@ class McpGateway(QObject):
         if done:done(data)
 
     def controls(self):
-        """Only opted-in non-secret controls, never arbitrary QObject names."""
-        s=self.shell
-        page=s.view.get("page","")
-        if page=="TTS":
-            values=dict(voice=s.speech.voices,language=s.speech.language)
-        elif page=="STT":
-            values=dict(language=s.recognition.language,target=s.recognition.target)
-        elif page=="Fast Edit":
-            values=dict(video=s.fast_edit.queue)
-        else:return {}
-        return {key:widget for key,widget in values.items() if widget.isVisible() and widget.isEnabled()}
+        from PySide6.QtWidgets import QLineEdit,QWidget
+        entry=advanced.PAGE_WIDGETS.get(self.shell.view.get("page",""))
+        if not entry:return {}
+        attr,fields=entry
+        page=getattr(self.shell,attr,None)
+        result={}
+        for key,field in fields.items():
+            w=getattr(page,field,None)
+            if not isinstance(w,QWidget) or not w.isVisible() or not w.isEnabled():continue
+            if isinstance(w,QLineEdit) and w.echoMode()!=QLineEdit.Normal:continue
+            parent=w
+            while parent and not parent.property("aiPrivate"):
+                parent=parent.parentWidget()
+            if parent is None:result[key]=w
+        return result
 
     def control_action(self,name,a):
+        from PySide6.QtWidgets import (QComboBox,QListWidget,QAbstractButton,QPlainTextEdit,
+            QTableWidget,QTreeWidget,QTabWidget,QTabBar,QLineEdit,QTextEdit,QDoubleSpinBox)
+        indexed=(QComboBox,QTabWidget,QTabBar)
+        text_fields=(QPlainTextEdit,QTextEdit,QLineEdit)
         widgets=self.controls()
         if name=="ui_inspect":
-            return dict(page=self.shell.view.get("page",""),targets=list(widgets),
-                        panels=["library","resources","settings","queue"])
-        target=a["target"]
+            descriptions=[]
+            for key,w in widgets.items():
+                row=dict(id=key,type=type(w).__name__,enabled=w.isEnabled())
+                if isinstance(w,indexed):row.update(count=w.count(),index=w.currentIndex())
+                elif isinstance(w,QListWidget):row.update(count=w.count(),index=w.currentRow())
+                elif isinstance(w,QTableWidget):row.update(count=w.rowCount(),columns=w.columnCount(),index=w.currentRow())
+                elif isinstance(w,QTreeWidget):
+                    row.update(count=w.topLevelItemCount(),columns=w.columnCount(),
+                               index=w.indexOfTopLevelItem(w.currentItem()) if w.currentItem() else -1)
+                elif isinstance(w,QAbstractButton):row.update(checked=w.isChecked())
+                elif isinstance(w,text_fields):row.update(readonly=w.isReadOnly())
+                else:row.update(value=w.value(),minimum=w.minimum(),maximum=w.maximum())
+                descriptions.append(row)
+            return dict(page=self.shell.view.get("page",""),targets=list(widgets),widgets=descriptions,
+                        panels=["library","resources","settings","queue",*DIALOG_ROUTES])
+        target=a.get("id") or a.get("target")
         if target not in widgets:raise ValueError("Điều khiển chưa hiển thị ở trang hiện tại.")
         w=widgets[target]
+        is_list=isinstance(w,QListWidget)
+        def label(i):
+            if is_list:return w.item(i).text()
+            if isinstance(w,QComboBox):return w.itemText(i)
+            return w.tabText(i)
         if name=="ui_choices":
+            if not (is_list or isinstance(w,indexed)):raise ValueError("Không có danh sách lựa chọn.")
             offset=a.get("offset",0)
             query=a.get("query","").casefold()
-            rows=[(i+1,(w.item(i).text() if target=="video" else w.itemText(i))[:100]) for i in range(w.count())]
-            rows=[row for row in rows if query in row[1].casefold()]
-            batch=rows[offset:offset+80]
-            return dict(choices=[x[1] for x in batch],indices=[x[0] for x in batch],total=len(rows),selected=(w.currentRow() if target=="video" else w.currentIndex())+1)
-        i=a["index"]-1
-        if i>=w.count():raise ValueError("Mục đã chọn không tồn tại.")
-        if target=="video":
-            if self.shell.fast_edit.busy or self.shell.fast_edit.delete_selection is not None:
-                raise ValueError("Đang xử lý Fast Edit.")
-            w.setCurrentRow(i)
-        else:
-            w.setCurrentIndex(i)
+            rows=[dict(index=i,text=label(i)[:100]) for i in range(w.count()) if query in label(i).casefold()]
+            batch=rows[offset:offset+100]
+            if "id" in a:return dict(choices=batch,total=len(rows),offset=offset)
+            return dict(choices=[r["text"] for r in batch],indices=[r["index"]+1 for r in batch],
+                        total=len(rows),selected=(w.currentRow() if is_list else w.currentIndex())+1)
+        if self.shell.view.get("page")=="Fast Edit":
+            f=self.shell.fast_edit
+            if f.busy or f.delete_selection is not None:raise ValueError("Đang xử lý Fast Edit.")
+        value=a.get("value",a.get("row",a.get("index",1)-1))
+        if isinstance(w,(QListWidget,QTableWidget,QTreeWidget)):
+            tree=isinstance(w,QTreeWidget)
+            col=a.get("column",0)
+            count=w.count() if is_list else w.topLevelItemCount() if tree else w.rowCount()
+            if type(value)!=int or not 0<=value<count or not 0<=col<(1 if is_list else w.columnCount()):
+                raise ValueError("Hàng hoặc cột không tồn tại.")
+            item=w.item(value) if is_list else w.topLevelItem(value) if tree else w.item(value,col)
+            if not (tree or is_list):
+                if w.isRowHidden(value) or w.isColumnHidden(col):raise ValueError("Hàng hoặc cột đang ẩn.")
+                if name=="ui_set" and "id" in a:
+                    w.selectRow(value)
+                    return dict(status="applied",id=target)
+            if item is None or not item.flags()&Qt.ItemIsEnabled:raise ValueError("Mục không khả dụng.")
+            if (tree or is_list) and item.isHidden():raise ValueError("Hàng đang ẩn.")
+            action=a.get("action","select")
+            if action in ("check","uncheck"):
+                checked=item.data(col,Qt.CheckStateRole) if tree else item.data(Qt.CheckStateRole)
+                if not item.flags()&Qt.ItemIsUserCheckable or checked is None:
+                    raise ValueError("Mục không có ô chọn.")
+                state=Qt.Checked if action=="check" else Qt.Unchecked
+                if tree:item.setCheckState(col,state)
+                else:item.setCheckState(state)
+            else:
+                if tree:w.setCurrentItem(item,col)
+                else:w.setCurrentItem(item)
+                if action=="double_click":
+                    def activate():
+                        if self.controls().get(target) is not w:return
+                        current=w.item(value) if is_list else w.topLevelItem(value) if tree else w.item(value,col)
+                        if current is not item or not item.flags()&Qt.ItemIsEnabled:return
+                        if tree:w.itemDoubleClicked.emit(item,col)
+                        else:w.itemDoubleClicked.emit(item)
+                    QTimer.singleShot(0,w,activate)
+            if "id" not in a:return dict(target=target,selected=value+1)
+            if name=="ui_item" and action=="select":return dict(status="selected",id=target)
+        elif isinstance(w,indexed):
+            if isinstance(value,str):
+                query=value.strip().casefold()
+                labels=[label(i) for i in range(w.count())]
+                matches=[i for i,s in enumerate(labels) if s==value] or [i for i,s in enumerate(labels) if query and query in s.casefold()]
+                if not matches:raise ValueError("Không có lựa chọn phù hợp.")
+                value=matches[0]
+            if type(value)!=int or not 0<=value<w.count():raise ValueError("Mục đã chọn không tồn tại.")
+            if isinstance(w,QComboBox):
+                if not w.model().index(value,w.modelColumn(),w.rootModelIndex()).flags()&Qt.ItemIsEnabled:
+                    raise ValueError("Mục không khả dụng.")
+            elif not w.isTabEnabled(value):raise ValueError("Tab không khả dụng.")
+            w.setCurrentIndex(value)
             if target=="voice":self.shell.speech.choose()
-        return dict(target=target,selected=i+1)
+            if target in ("local_model","provider"):w.activated.emit(value)
+            if "id" not in a:return dict(target=target,selected=value+1)
+        elif isinstance(w,text_fields):
+            if w.isReadOnly():raise ValueError("Không thể nhập văn bản.")
+            value=str(value)
+            if isinstance(w,QLineEdit):w.setText(value)
+            else:w.setPlainText(value)
+        elif isinstance(w,QAbstractButton):
+            if type(value)!=bool or not w.isCheckable():raise ValueError("Cần trạng thái bật/tắt.")
+            w.setChecked(value)
+        else:
+            if type(value) not in (int,float) or not w.minimum()<=value<=w.maximum():
+                raise ValueError("Giá trị ngoài khoảng cho phép.")
+            w.setValue(float(value) if isinstance(w,QDoubleSpinBox) else int(value))
+        return dict(status="applied",id=target)
 
     def project(self,name,a):
         from timeline_project import TimelineProject
@@ -447,6 +558,14 @@ class McpGateway(QObject):
             s.video.link_text=a["url"]
             s.video.show_links()
             return self.state()
+        if name in ("navigate","ui_click"):
+            route=a["page" if name=="navigate" else "target"]
+            if route in DIALOG_ROUTES:
+                if route=="preferences":
+                    s.open_settings(0)
+                else:
+                    s.dispatch(SYSTEM_PANELS[route])
+                return self.state()
         if name == "navigate":
             s.dispatch(a["page"])
             if s.view.get("page")!=a["page"]:raise ValueError("Chưa chuyển được trang.")

@@ -68,10 +68,14 @@ def digest(path):
         return hashlib.file_digest(stream,"sha256").hexdigest()
 
 
+def destination(folder):
+    return Path(folder or preference("video-export-folder") or preference("media-library") or state()/"Output"/"Auto")
+
+
 def store(video,folder,work,key):
     src=Path(video).resolve(strict=True)
     before=stamp(src)
-    dest=Path(folder or preference("video-export-folder") or preference("media-library") or state()/"Output"/"Auto")
+    dest=destination(folder)
     if not dest.is_absolute():
         raise ValueError("Chọn đường dẫn đầy đủ để lưu video.")
     dest.mkdir(parents=True,exist_ok=True)

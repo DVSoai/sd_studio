@@ -30,7 +30,9 @@ with tempfile.TemporaryDirectory() as d:
     assert call('queue')['positionCount']==1
     result=call('download-next',False,episodeUrls=locked['address'])
     print(result['error'])
-    assert 'VIP' in result['error'] and not Path(result['items'][0]['path']).exists()
+    expected="khu vực Việt Nam" if locked.get("blocked") else "VIP"
+    assert expected in result['error'],(locked.get("blocked"),result["error"])
+    assert not Path(result["items"][0]["path"]).exists()
     q=call('queue')
     assert q['positionCount']==1 and q['jobs'][0]['status']=='Đang chờ'
-    print('PASS DramaBox favorites, pagination, links, queue isolation, VIP')
+    print('PASS DramaBox favorites, pagination, links, queue isolation, denial:',expected)

@@ -66,12 +66,24 @@ def main(req):
             return {"removed":True}
         token=req.get("token","").strip()
         data={}
+        if kind=="facebook" and req.get("verify"):
+            from auto_publish import request
+            page=str(req.get("page","")).strip()
+            version=req.get("version","v27.0")
+            if not page.isdecimal() or not re.fullmatch(r"v\d+\.\d+",version):
+                raise ValueError("Page ID hoặc phiên bản Graph API không hợp lệ.")
+            auth={"Authorization":"Bearer "+(token or social_secret(kind,identifier))}
+            result=request("GET",f"https://graph.facebook.com/{version}/{page}?fields=id,name",headers=auth).json()
+            if str(result.get("id"))!=page:raise ValueError("Không đúng Facebook Page đã chọn.")
+            data["name"]=result.get("name") or "Trang "+page
         if kind=="tiktok":
             from auto_publish import tik_api
             creator=tik_api({"Authorization":"Bearer "+(token or social_secret(kind,identifier))},"creator_info/query",{})
             data["choices"]=creator.get("privacy_level_options")
             if not data["choices"]:raise ValueError("Chưa nhận được quyền xem.")
             data["creator"]=creator.get("creator_nickname") or creator.get("creator_username") or "TikTok"
+        if req.get("verify_only"):
+            return data
         if token:
             if not identifier:identifier=uuid4().hex
             elif not re.fullmatch("[a-f0-9]{32}",identifier):raise ValueError("Mã kết nối không hợp lệ.")

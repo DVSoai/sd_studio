@@ -1652,7 +1652,10 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             choice("engine","Giọng đọc",{"":"Theo Thiết lập chung","google":"Google TTS","edge":"Microsoft Edge TTS","capcut":"CapCut","vieneu":"VieNeu","piper":"Piper","chatterbox":"Chatterbox","kokoro":"Kokoro","windows":"Windows"})
             field("speaker","Mã giọng · để trống dùng mặc định")
             num("rate","Tốc độ đọc (%)",50,200,100,1)
-            check("ocrNames","Tự nhận diện tên riêng từ phụ đề Trung trên phim (OCR)",True)
+            source=self.record().get("source")
+            imported=not c.get("autoOnly") and bool(c.get("srt") or (source and Path(source).with_suffix(".srt").is_file()))
+            check("ocrNames","Đối chiếu tên trong SRT với phim (OCR)" if imported else
+                  "Tự nhận diện tên riêng từ phụ đề Trung trên phim (OCR)",not imported)
             names_btn=b("Tên riêng và lời thoại…" + (" ✓" if c.get("terms") else ""),self.edit_film_names)
             names_btn.setEnabled(bool(self.records))
             l.addWidget(names_btn)
@@ -1716,7 +1719,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                     item.setStyleSheet("text-align:left;padding:7px")
                     l.addWidget(item)
             else:
-                l.addWidget(b("Chọn SRT có sẵn...",self.choose_srt))
+                l.addWidget(b("Chọn SRT có sẵn…",self.choose_srt))
                 l.addWidget(b("Dùng nhận dạng tự động",lambda:self.batch_change(dict(srt="",autoOnly=True,subtitles=True),2)))
                 visible=c.get("subtitlesVisible",True)
                 toggle=b("● Phụ đề: Đang bật" if visible else "○ Phụ đề: Đang ẩn",
@@ -1966,7 +1969,10 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             self.login_retry=None
             return
         reason=row.get("error","").lower()
-        if ("gemini" in reason and provider!="gemini-web") or ("chatgpt" in reason and provider!="chatgpt-web"):return
+        # An aggregated failure can name both providers. Either explicit login
+        # can recover it, but a notification for an unrelated provider cannot.
+        candidates={key for key in ("gemini-web","chatgpt-web") if key.split("-")[0] in reason}
+        if provider not in (candidates or {"gemini-web","chatgpt-web"}):return
         self.login_retry=None
         for i,r in enumerate(self.records):
             if r is row:
@@ -2071,6 +2077,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.show_total(100*self.batch.index(self.job)/len(self.batch))
         self.buf=b""
         self.tail=""
+        self.disk_full=False
         env=QProcessEnvironment.systemEnvironment()
         for k in ("PYTHONHOME","PYTHONPATH"):env.remove(k)
         self.proc.setProcessEnvironment(env)
@@ -2103,6 +2110,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                 path=data["destination"]
                 self.destination.setToolTip(path)
                 self.destination.setText(self.destination.fontMetrics().elidedText(path,Qt.ElideMiddle,max(200,self.progress.width()-96)))
+            if data.get("disk_full"):self.disk_full=True
             if data.get("waiting_for_ai"):r["waiting_for_ai"]=True
             if data.get("cues") and r["options"].get("subtitles",True):self.sub_count.setText(f"Phụ đề: 1 đối tượng · {data['cues']} câu")
             message=data.get("message","")
@@ -2141,6 +2149,21 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
             except OSError as exc:self.warn(exc)
         elif self.cancelled:r["state"]="Đã dừng"
         else:
+            from system_limits import prompt_space,full_disk
+            if self.disk_full or full_disk(r.get("error") or self.tail):
+                r["state"]="Chờ dọn dung lượng"
+                self.label(self.job)
+                self.log_event(r["state"])
+                checkpoint=(r.get("artifact") or {}).get("directory")
+                if prompt_space(self,self.output.text(),checkpoint=checkpoint) and not self.cancelled:
+                    self.pending.insert(0,self.job)
+                else:
+                    self.cancelled=True
+                    self.pending.clear()
+                    r["state"]="Đã dừng"
+                self.persist()
+                QTimer.singleShot(0,self.next_job)
+                return
             r["state"]="Chờ AI" if r.get("waiting_for_ai") else "Lỗi"
             r["error"]=r.get("error") or self.tail or "Không xuất được video"
         self.log_event(r.get("error") or r["state"])

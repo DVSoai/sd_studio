@@ -46,6 +46,71 @@ class PairedEdges(unittest.TestCase):
         self.assertFalse(warnings)
         return project
 
+    def test_rotated_overlay_uses_padded_diagonal(self):
+        from timeline_render import overlay_center
+        self.assertEqual(overlay_center(155.27,90,320,180,True),(156,90))
+        self.assertEqual(overlay_center(164.73,90,320,180,True),(165,90))
+        self.assertEqual(overlay_center(164.73,90,320,180,False),(164,90))
+
+    def test_animated_still_uses_even_dimensions_only_for_export(self):
+        item=self.data["items"][0]
+        self.data["items"]=[item]
+        del item["transition_out"]
+        item["keyframes"]={"scale":[{"time":0.,"value":.35},{"time":1.,"value":.37}]}
+        project=self.load()
+        # FFmpeg force_original_aspect_ratio=decrease:force_divisible_by=2
+        # fits a 320x180 source inside 112x62 at 110x62, not 112x62.
+        from timeline_render import fitted_even_size
+        self.assertEqual(fitted_even_size(320,180,320,180,.88840573),(280,158))
+        self.assertEqual(fitted_even_size(320,180,320,180,.98835779),(312,176))
+        self.assertEqual(fitted_even_size(180,320,180,320,.88840573),(158,280))
+        for ms,w,h in ((0,110,62),(500,114,64)):
+            image=compose(project,ms,lambda *_:self.images["0"])
+            pixels=[x for x in range(320) if image.pixelColor(x,90).blue()>128]
+            self.assertEqual(pixels,list(range(160-w//2,160+w//2)))
+            self.assertEqual(sum(image.pixelColor(160,y).blue()>128 for y in range(180)),h)
+        self.assertEqual(project.clips[0].keys["scale"][0]["value"],.35)
+
+    def test_rotation_uses_source_pts_while_preview_keeps_local_time(self):
+        item=self.data["items"][0]
+        self.data["items"]=[item]
+        del item["transition_out"]
+        item.update(start=66.6,keyframes={"rotation":[{"time":0.,"value":0.},{"time":1/30,"value":90.}]})
+        p=self.load()
+        frame=lambda *_:self.images["0"]
+        # A rotated 320x180 rectangle no longer covers this edge.
+        self.assertEqual(compose(p,66600,frame).pixelColor(10,90).blue(),0)
+        self.assertEqual(compose(p,66600,frame,preview=True).pixelColor(10,90).blue(),255)
+        item["start"]=66.5
+        self.assertEqual(compose(self.load(),66500,frame).pixelColor(10,90).blue(),255)
+
+    def test_noise_on_still_changes_over_time_and_preserves_alpha(self):
+        from contextlib import ExitStack
+        from timeline_render import TemporalStill
+        item=self.data["items"][0]
+        self.data["items"]=[item]
+        del item["transition_out"]
+        p=self.load()
+        clip=p.clips[0]
+        image=self.images["0"]
+        image.fill(QColor(120,120,120,180))
+        self.assertTrue(image.save(clip.path))
+        for effect in ("film_grain","vhs"):
+            clip.visual_effects={effect:{}}
+            with ExitStack() as stack:
+                stream=TemporalStill(ffmpeg_tool("ffmpeg"),p,clip,stack)
+                start=bytes(stream.read(0).constBits())
+                self.assertEqual(start,bytes(stream.read(0).constBits()))
+                end=bytes(stream.read(200).constBits())
+                self.assertNotEqual(start,end)
+                self.assertEqual(set(end[3::4]),{180})
+                if effect=="film_grain":
+                    self.assertEqual(stream.count,30)
+                    stream.read(1000)
+                    self.assertEqual(stream.index,29)
+                    self.assertEqual(stream.process.wait(timeout=5),0)
+            self.assertIsNotNone(stream.process.poll())
+
     def test_alpha_mask_expires_at_filter_eof(self):
         from timeline_render import mask_expired
         from effects_engine import REVEAL_TRANSITIONS

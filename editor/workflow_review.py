@@ -55,7 +55,7 @@ def create(request):
     checkpoint = stage / ".review-script.json"
     imported = request.get("imported")
     steps=request.get("steps")
-    from review_guard import validate_script
+    from review_guard import validate_script, VisualNarrationError
     script=None
     resume=None
     language=options.voice_language if provider!="extract" else ""
@@ -67,15 +67,15 @@ def create(request):
             if cleaned!=script.words:
                 if imported:raise ValueError("Giọng nhập có kịch bản lẫn nhãn trợ lý.")
                 script.words=cleaned
-            validate_script(script,language)
+            validate_script(script,language,options.style)
             if steps and not imported:
                 temp=checkpoint.with_suffix(".tmp")
                 temp.write_text(json.dumps(asdict(script),ensure_ascii=False),"utf8")
                 temp.replace(checkpoint)
-        except (ValueError,TypeError,IndexError,AttributeError):
+        except (ValueError,TypeError,IndexError,AttributeError) as issue:
             if imported:raise ValueError("Kịch bản Review đã lưu không hợp lệ. Hãy tạo lại trước khi nhập giọng.")
             from review_guard import is_review_refusal
-            if steps and script and isinstance(script.words,str) and is_review_refusal(script.words):
+            if steps and script and isinstance(script.words,str) and (isinstance(issue,VisualNarrationError) or is_review_refusal(script.words)):
                 resume=script
             else:
                 checkpoint.unlink(missing_ok=True)
@@ -85,12 +85,12 @@ def create(request):
             raise ValueError("Chỉ nhập tệp audio ở chế độ CapCut Web.")
         if script is None:raise ValueError("Thiếu kịch bản Review. Hãy tạo lời dẫn trước khi nhập giọng.")
     elif script is None:
-        captions = [SimpleNamespace(start=start, text=words)
-                    for start, _, words in parse_srt(Path(request["captions"])) if start < clip.duration]
+        captions = [SimpleNamespace(start=start, duration=end-start, text=words)
+                    for start, end, words in parse_srt(Path(request["captions"])) if start < clip.duration]
         if not captions:
             raise ValueError("Không có lời thoại SRT trong thời lượng video.")
         script = prepare_review(captions, options, clip.duration, lambda _: None,request.get("part_done"),resume=resume)
-        validate_script(script,language)
+        validate_script(script,language,options.style)
         if steps:
             temp=checkpoint.with_suffix(".tmp")
             temp.write_text(json.dumps(asdict(script),ensure_ascii=False),"utf8")

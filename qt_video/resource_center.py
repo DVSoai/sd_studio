@@ -115,6 +115,7 @@ class ResourceCenter(QDialog):
         else:super().reject()
 
     def request(self,command):
+        self.last_command=command
         self.busy=command!="list"
         self.checking=not self.busy
         self.scroll.setEnabled(not self.busy)
@@ -149,6 +150,13 @@ class ResourceCenter(QDialog):
         self.scroll.setEnabled(True)
         self.path.setText(state["root"])
         self.message.setText(state.get("message",""))
+        retry=state.get("spaceRetry")
+        if retry and retry==getattr(self,"last_command",None) and self.isVisible():
+            from system_limits import prompt_space
+            self.last_command=None
+            if prompt_space(self,state["root"],state.get("requiredBytes",0)):
+                self.request(retry)
+                return
         if "entries" not in state:return
         self.entries=state["entries"]
         missing=[e["id"] for e in self.entries if e["maximum"] and not e["ready"]]

@@ -693,7 +693,7 @@ class Settings(QDialog):
             fields.addSpacing(5)
         original=self.drafts.get(url,p["endpoint"]) or p["endpoint"]
         addr=QLineEdit(original)
-        if i=="compatible":addr.setPlaceholderText("https://api.x.ai/v1/chat/completions")
+        if i=="compatible":addr.setPlaceholderText("https://api.example.com/v1 · hoặc URL đầy đủ /chat/completions")
         addr.setReadOnly(not p["editable"])
         addr.setCursorPosition(0)
         addr.setFixedHeight(38)

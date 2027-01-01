@@ -386,6 +386,64 @@ class Edit221(TestCase):
         finally:
             panel.deleteLater()
 
+    def test_scaled_crossfade_real_ffmpeg(self):
+        # 224 tried to merge a 112x62 layer with a 320x180 alpha plane.
+        from edit_exchange import write_copy
+        from native_layers import imported_crossfades
+        from timeline_project import Track, Transition
+        with TemporaryDirectory() as temp:
+            folder=Path(temp)
+            source=folder/"source.mp4"
+            cmd=[ffmpeg_tool("ffmpeg"),"-nostdin","-v","error","-xerror"]
+            subprocess.run([*cmd,"-f","lavfi","-i","testsrc2=size=320x180:rate=30",
+                            "-t","2","-c:v","libx264",str(source)],check=True,timeout=30)
+            clips=[Clip(key,"v",str(source),"video",duration,start,base={"scale":.35})
+                   for key,duration,start in (("a",1000,0),("b",1250,750))]
+            project=TimelineProject("Pair",width=320,height=180,fps=30,tracks=[Track("v","Video")],
+                                    clips=clips,media={str(source):["video",2000]})
+            project.transitions=[Transition("a","b","crossfade",500,centered=True,
+                                            paired=True,overlap_extension=250)]
+            dest=folder/"pair.rnc"
+            write_copy(project,dest)
+            pair,warnings=read_project(dest)
+            self.assertFalse(warnings)
+            args,graph,frames=imported_crossfades(pair,[],0,folder)
+            self.assertEqual(frames,60)
+            raw=subprocess.check_output([*cmd,"-filter_complex_threads","2",*args,
+                "-filter_complex",";".join(graph),"-map","[finalv]","-frames:v",str(frames),
+                "-pix_fmt","rgb24","-f","rawvideo","-"],timeout=30)
+            self.assertEqual(len(raw),320*180*3*frames)
+            self.assertTrue(any(raw[25*320*180*3:26*320*180*3]))
+
+    def test_native_mixed_aspect_alpha(self):
+        from native_layers import imported_crossfades
+        from timeline_project import Track,Transition
+        with TemporaryDirectory() as temp:
+            folder=Path(temp)
+            cmd=[ffmpeg_tool("ffmpeg"),"-nostdin","-v","error","-xerror"]
+            clips=[]
+            for key,color,size,start in (("a","red","320x180",0),("b","blue","90x180",500)):
+                path=folder/(key+".mp4")
+                subprocess.run([*cmd,"-f","lavfi","-i",f"color={color}:size={size}:rate=30",
+                                "-t","1","-c:v","libx264",str(path)],check=True,timeout=30)
+                clips.append(Clip(key,"v",str(path),"video",1000,start,base={"scale":.5}))
+            p=TimelineProject("Mixed",width=320,height=180,fps=30,tracks=[Track("v","Video")],
+                              clips=clips,imported_layers=True)
+            p.transitions=[Transition("a","b","crossfade",1000,centered=True,paired=True,overlap_extension=500)]
+            args,graph,frames=imported_crossfades(p,[],0,folder)
+            self.assertIn("alphaextract",";".join(graph))
+            raw=subprocess.check_output([*cmd,"-filter_complex_threads","2",*args,
+                "-filter_complex",";".join(graph),"-map","[finalv]","-frames:v",str(frames),
+                "-pix_fmt","rgb24","-f","rawvideo","-"],timeout=30)
+            self.assertEqual(len(raw),320*180*3*45)
+            def pixel(x,n):
+                pos=(n*180*320+90*320+x)*3
+                return tuple(raw[pos:pos+3])
+            self.assertGreater(pixel(110,27)[0],230)
+            self.assertGreater(pixel(160,27)[2],180)
+            self.assertLess(pixel(160,16)[2],40)
+            self.assertLess(max(pixel(110,39)),15)
+
     def test_imported_crossfade_padding_after_reload(self):
         from timeline_render import past_overlap_source, direct_audio, ExportOptions
         from native_layers import imported_crossfades
@@ -415,6 +473,10 @@ class Edit221(TestCase):
                 self.assertEqual(count,60)
                 self.assertIn("stop_duration=0.750000","".join(graph))
                 self.assertIn("alphamerge","".join(graph))
+                for clip in p.clips:clip.base["scale"]=.35
+                _,scaled,_=imported_crossfades(p,[],1,d)
+                self.assertIn("scale=224:124,setsar=1", "".join(scaled))
+                self.assertIn("scale=224:124:flags=fast_bilinear", "".join(scaled))
                 p.transitions[0].params["zoom"]=.2
                 self.assertIsNone(imported_crossfades(p,[],1,d))
             flags=direct_audio(None,p,[],d,"aac",ExportOptions(),None)[2]

@@ -57,8 +57,11 @@ def project_key(filename=None):
     return key
 
 
-def encode(data):
-    key = project_key()
+def encode(data, *, key=None):
+    if key is None:
+        key = project_key()
+    elif not isinstance(key, bytes) or len(key)!=32:
+        raise ValueError("Cần khóa dự án riêng đúng 32 byte.")
     if not key:
         return data
     nonce = os.urandom(16)
