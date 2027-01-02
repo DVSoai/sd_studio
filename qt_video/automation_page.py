@@ -330,7 +330,7 @@ class AutomationPage(QFrame):
         self.live_canvas.load(deepcopy(g["nodes"]))
         self.monitor.start(g)
         self.show_tab(5)
-        QTimer.singleShot(0,self.live_canvas.fit)
+        QTimer.singleShot(0,self.live_canvas,self.live_canvas.fit)
 
     def show_tab(self,i):
         if i==6:self.compose.sync()
@@ -666,7 +666,7 @@ class AutomationPage(QFrame):
         self.show_tab(4)
         self.canvas.status.clear()
         self.redraw()
-        QTimer.singleShot(0,self.canvas.fit)
+        QTimer.singleShot(0,self.canvas,self.canvas.fit)
 
     def redraw(self):
         self.title.setText(self.g["title"][:50])
@@ -1549,7 +1549,7 @@ class AutomationPage(QFrame):
         self.monitor.start(self.g or {"nodes":[]})
         self.monitor.status.setText("Chờ lượt chạy")
         self.show_tab(5)
-        QTimer.singleShot(0,self.live_canvas.fit)
+        QTimer.singleShot(0,self.live_canvas,self.live_canvas.fit)
 
     def release_mode(self):
         self.enabled=False

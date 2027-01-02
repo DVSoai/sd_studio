@@ -2,8 +2,8 @@
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
-from PySide6.QtCore import Qt, QUrl, QTimer
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import Qt, QUrl, QTimer, QSize
+from PySide6.QtGui import QDesktopServices, QPixmap, QIcon
 from PySide6.QtWidgets import (QApplication,QDialog,QFrame,QWidget,QScrollArea,QListWidget,
     QBoxLayout,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QCheckBox,QLineEdit,QPlainTextEdit,QComboBox,QMessageBox,QFileDialog,QLabel,QProgressBar,QSizePolicy)
 from subtitle_page import box, row, card, badge
@@ -86,34 +86,64 @@ def fill_connections(page,combo,kind,key):
     combo.blockSignals(False)
 
 
+def connection_icon(host, kind):
+    # Keep the platform brand icons separate from monochrome toolbar glyphs.
+    assets = Path(host.icons).parent
+    for folder in (assets/"platform-icons", assets.parent/"features/download/assets/platforms"):
+        path = folder/(kind+".svg")
+        if path.is_file():
+            return QIcon(str(path))
+    return glyph(host,kind)
+
+
 class Connections(QDialog):
     def __init__(self,page,kind="facebook"):
         super().__init__(page,windowTitle="Kết nối nền tảng")
         self.page=page
         self.data=page.db["connections"]
         self.resize(790,560)
-        l=box(self,gap=12)
-        l.setContentsMargins(24,20,24,20)
-        badge(l,"Kết nối nền tảng",18)
-        wrap(l,"Quản lý tập trung tài khoản Facebook Page, TikTok và YouTube. Khi đã kết nối và đặt mặc định, các khối Đăng trong mọi quy trình Auto sẽ tự động nhận thông tin.")
+        self.setObjectName("connections")
+        self.setStyleSheet("""
+            QDialog#connections {background:#0d111c}
+            QPushButton#platformTab {background:#141c2e;color:#9eb0ce;border:1px solid #24324d;
+                border-radius:10px;padding:0 13px;font-size:13px;font-weight:600}
+            QPushButton#platformTab:hover {background:#1b263f;color:#e8effc}
+            QPushButton#platformTab:checked {background:#272b59;color:white;border-color:#7c5cff}
+            QPushButton#connectPrimary {background:#6d4aff;color:white;border:1px solid #8a6fff;
+                border-radius:10px;padding:0 14px;font-size:13px;font-weight:700}
+            QPushButton#connectPrimary:hover {background:#7c5cff}
+            QPushButton#connectClose {background:#182238;color:#d9e4f7;border:1px solid #2c3d5e;
+                border-radius:9px;padding:0 12px;font-size:12px}
+        """)
+        l=box(self,gap=14)
+        l.setContentsMargins(24,22,24,20)
+        heading=column(l,0,4)
+        badge(heading,"Kết nối nền tảng",18)
+        wrap(heading,"Quản lý tập trung tài khoản Facebook Page, TikTok và YouTube. Khi đã kết nối và đặt mặc định, các khối Đăng trong mọi quy trình Auto sẽ tự động nhận thông tin.")
         self.tabs={}
         r=row(l)
         for k,name in PLATFORMS.items():
-            b=page.btn(r,name+(" · Đang phát triển" if k!="facebook" else ""),lambda k=k:self.load(k),k)
+            b=page.btn(r,name+(" · Đang phát triển" if k!="facebook" else ""),lambda k=k:self.load(k))
             b.setCheckable(True)
-            b.setObjectName("autoTab")
+            b.setObjectName("platformTab")
             b.setFixedHeight(38)
-            b.setStyleSheet("QPushButton#autoTab{padding:0 10px;border:1px solid #384869;border-radius:9px} QPushButton#autoTab:checked{background:#303461;border-color:#7b77ed}")
+            b.setIconSize(QSize(17,17))
+            b.setIcon(connection_icon(page.host,k))
             self.tabs[k]=b
         r.addStretch()
         self.add=page.btn(r,"",self.edit,primary=True)
+        self.add.setObjectName("connectPrimary")
         self.add.setFixedHeight(38)
-        self.add.setMinimumWidth(167)
         self.listing=scroll(l)
+        self.listing.setContentsMargins(0,2,0,2)
+        self.listing.setSpacing(10)
         r=row(l)
         self.total=badge(r,"")
+        self.total.setStyleSheet("color:#93a4c1;font-size:12px")
         r.addStretch()
-        page.btn(r,"Xong",self.accept)
+        close=page.btn(r,"Xong",self.accept)
+        close.setObjectName("connectClose")
+        close.setFixedHeight(34)
         self.load(kind)
 
     def load(self,kind):
@@ -129,7 +159,7 @@ class Connections(QDialog):
             panel.setSpacing(12)
             panel.parentWidget().setStyleSheet(EMPTY)
             logo=badge(panel,"")
-            logo.setPixmap(glyph(self.page.host,kind).pixmap(38,38))
+            logo.setPixmap(self.tabs[kind].icon().pixmap(38,38))
             logo.setAlignment(Qt.AlignCenter)
             status=badge(panel,"● Đang phát triển")
             status.setStyleSheet("color:#edc280;font-weight:600")
@@ -154,16 +184,20 @@ class Connections(QDialog):
             self.page.btn(r,"Xóa",lambda c=c:self.remove(c),"delete")
         if not self.listing.count():
             panel=card(self.listing)
-            panel.parentWidget().setStyleSheet(EMPTY)
-            panel.parentWidget().setFixedHeight(198)
-            panel.addStretch()
-            badge(panel,"Chưa có kết nối "+PLATFORMS[kind]+" nào",15).setAlignment(Qt.AlignCenter)
-            wrap(panel,"Thêm tài khoản một lần tại đây — mọi khối đăng trong Auto tự nhận thông tin, không cần nhập lại ở từng node.").setAlignment(Qt.AlignCenter)
+            panel.parentWidget().setStyleSheet("QFrame#card{background:#111827;border:1px dashed #2b3b5c;border-radius:14px}")
+            panel.setContentsMargins(32,36,32,36)
+            panel.setSpacing(12)
+            badge(panel,"Chưa có kết nối "+PLATFORMS[kind]+" nào",14).setAlignment(Qt.AlignCenter)
+            help_text=wrap(panel,"Thêm tài khoản một lần tại đây — mọi khối đăng trong Auto tự nhận thông tin, không cần nhập lại ở từng node.")
+            help_text.setAlignment(Qt.AlignCenter)
+            help_text.setMinimumHeight(38)
+            panel.addSpacing(6)
             r=row(panel)
             r.addStretch()
-            self.page.btn(r,self.add.text(),self.edit,primary=True).setMinimumWidth(177)
+            add=self.page.btn(r,self.add.text(),self.edit,primary=True)
+            add.setObjectName("connectPrimary")
+            add.setFixedHeight(38)
             r.addStretch()
-            panel.addStretch()
         self.listing.addStretch()
 
     def quick_verify(self,c):

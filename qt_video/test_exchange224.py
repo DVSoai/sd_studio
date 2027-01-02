@@ -381,6 +381,21 @@ class Exchange224(unittest.TestCase):
                 QTimer.singleShot(0,click)
                 self.assertEqual(prompt_space(None,Path.cwd()),accepted)
 
+    def test_first_full_folder_226(self):
+        from PySide6.QtWidgets import QLabel
+        seen=[]
+        def close():
+            dlg=self.app.activeModalWidget()
+            seen.extend(v.text() for v in dlg.findChildren(QLabel) if " MB trống" in v.text())
+            dlg.reject()
+        with patch("system_limits.storage_folders",return_value=[Path("first"),Path("second")]), \
+             patch("system_limits.shutil.disk_usage") as usage:
+            usage.return_value.free=63*1024**2
+            QTimer.singleShot(0,close)
+            self.assertFalse(prompt_space(None,Path("first")))
+            usage.assert_called_once_with(Path("first"))
+        self.assertEqual(seen,["Cần dọn thêm dung lượng (ít nhất 64 MB trống).\nfirst · còn 0.06 GB"])
+
     def test_space_resume_editor_from_qt(self):
         import errno,time
         from system_limits import space_gate
@@ -426,6 +441,43 @@ class Exchange224(unittest.TestCase):
         self.assertEqual(calls,["voice","voice"])
         self.assertEqual(len(dialog_titles),1)
         self.assertIn("Hết dung lượng",dialog_titles[0])
+
+    def test_space_one_prompt_per_active_job(self):
+        from system_limits import space_gate
+        from threading import Event, Thread
+        import time
+        # Observe workers reaching the wait without racing Qt event delivery.
+        waiting=[]
+        class WaitEvent(Event):
+            def wait(self,timeout=None):
+                from threading import current_thread
+                waiting.append(current_thread().ident)
+                return super().wait(timeout)
+        with patch("threading.Event",WaitEvent):
+            gate=space_gate(None)
+        stop=Event()
+        results=[]
+        def run(token):
+            results.append(gate.ask(Path.cwd(),OSError(28,"full"),token))
+        with patch("system_limits.prompt_space",return_value=True) as prompt:
+            workers=[Thread(target=run,args=(token,),daemon=True) for token in (stop,stop,Event())]
+            for job in workers:job.start()
+            limit=time.monotonic()+3
+            while len(set(waiting))<3 and time.monotonic()<limit:time.sleep(.005)
+            self.app.processEvents()
+            for job in workers:job.join(1)
+            self.assertEqual(results,[True]*3)
+            self.assertEqual(prompt.call_count,2)
+            self.assertFalse(gate.requests)
+            # A later failure must not reuse a completed decision.
+            prompt.return_value=False
+            job=Thread(target=run,args=(stop,),daemon=True)
+            job.start()
+            while job.is_alive() and time.monotonic()<limit:
+                self.app.processEvents()
+                time.sleep(.005)
+            self.assertEqual(results,[True]*3+[False])
+            self.assertEqual(prompt.call_count,3)
 
     def test_space_cancel_from_worker(self):
         from system_limits import space_gate

@@ -32,6 +32,83 @@ class DirectExport(unittest.TestCase):
         self.project = TimelineProject("Test")
         self.clip = self.project.import_clip(src, None, 0)
 
+    def test_recover_split_and_resume(self):
+        from export_journal import Journal, ExportProcessError
+        from export_windows import render_windows, release_windows
+        from timeline_render import stream_composite
+        project = TimelineProject("split", width=96, height=64, fps=10)
+        path = self.folder / "split.mp4"
+        starts = []
+        def render(*args):
+            start, end = args[-2:]
+            starts.append((start, end))
+            if (start, end) == (50, 170):
+                # Simulate a dead encoder at the pipe boundary, including the
+                # unsigned Windows return code. The child only exits.
+                import sys
+                launch = subprocess.Popen
+                def fail_encoder(cmd, **opts):
+                    return launch([sys.executable, "-c", "import sys; sys.exit(-11)"], **opts)
+                with patch("timeline_render.subprocess.Popen", side_effect=fail_encoder):
+                    with self.assertRaises(ExportProcessError) as caught:
+                        stream_composite(*args)
+                self.assertTrue(caught.exception.recoverable)
+                raise caught.exception
+            if start == 110 and starts.count((110, 170)) == 1:
+                raise CancelledError()
+            # Give each frame its own gray value so a missing/duplicated frame
+            # at a checkpoint cannot hide behind an unchanged total frame count.
+            def counter(project, position, *_args, **_kwargs):
+                from PySide6.QtGui import QImage, QColor
+                index = round(position * project.fps / 1000)
+                frame = QImage(project.width, project.height, QImage.Format_RGBA8888)
+                frame.fill(QColor(index, index, index))
+                return frame
+            with patch("timeline_render.compose", side_effect=counter):
+                stream_composite(*args)
+        for first_try in (True, False):
+            job = Journal(None, None, path, 17000)
+            try:
+                inputs = render_windows(job, project, [(0, 50), (50, 170)], self.ffmpeg,
+                                        self.folder / "tmp", render, lambda *_: None)
+                self.assertFalse(first_try)
+                subprocess.run([self.ffmpeg, "-v", "error", *inputs, "-c:v", "libx264rgb", "-crf", "0", str(path)], check=True)
+                raw = subprocess.check_output([self.ffmpeg, "-v", "error", "-xerror", "-i", str(path),
+                                               "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+                self.assertEqual(len(raw), 96 * 64 * 3 * 170)
+                self.assertEqual(raw[::96 * 64 * 3], bytes(range(170)))
+            except CancelledError:
+                self.assertTrue(first_try)
+            finally:
+                release_windows(job, not first_try)
+        self.assertEqual(starts, [(0, 50), (50, 170), (50, 110), (110, 170), (110, 170)])
+        self.assertFalse(list(self.folder.glob(".sd-export-*")))
+
+    def test_recovery_limits(self):
+        from export_journal import Journal, ExportStallError, ExportProcessError
+        from export_windows import render_windows, release_windows, read_plan
+        from unittest.mock import Mock
+        project = TimelineProject("stall", width=96, height=64, fps=10)
+        original = [(0, 20), (20, 30)]
+        header = dict(version=1, total=30, fps=10, key="project")
+        plan = self.folder / "plan.json"
+        for bad in ([[0, 30]], [[0, 20], [21, 30]], [[False, 20], [20, 30]],
+                    [[0, 20], [20, 20], [20, 30]], [[0, 20], [20, 31]], [[0, 20]]):
+            plan.write_text(json.dumps(dict(header, intervals=bad, done={"bad": "hash"})), "utf8")
+            self.assertEqual(read_plan(plan, original, header), (original, {}))
+        for error, frames, count in ((ExportStallError(), 99, 1), (ExportStallError(), 1600, 4),
+                                     (ExportProcessError(1, "bad filter"), 1600, 1),
+                                     (OSError(28, "No space left on device"), 1600, 1)):
+            job = Journal(None, None, self.folder / "x.mp4", 160000)
+            render = Mock(side_effect=error)
+            try:
+                with self.assertRaises((RuntimeError, OSError)):
+                    render_windows(job, project, [(0, frames)], self.ffmpeg,
+                                   self.folder / "tmp", render, lambda *_: None)
+                self.assertEqual(render.call_count, count)
+            finally:
+                release_windows(job, True)
+
     def test_compact_encoder_probe(self):
         from timeline_render import available_gpu_encoder, encoder_pixel_format
         from export_dialog import ExportDialog

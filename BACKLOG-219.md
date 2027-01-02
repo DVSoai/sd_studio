@@ -1,16 +1,16 @@
-# SD Studio · Backlog 219 và đối chiếu Rinachi 221–225
+# SD Studio · Backlog 219 và đối chiếu Rinachi 221–226
 
 ## Quy tắc đối chiếu cho mọi hạng mục
 
 **Lấy hành vi, giao diện và icon của bản Rinachi được chỉ định làm chuẩn. Nếu có ý tưởng cải thiện khác bản gốc, chỉ ghi vào mục đề xuất riêng để duyệt sau. Không tự áp dụng vào bản đang làm.**
 
-- [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (giao diện và mã hiện là 225, ghi rõ nếu dùng đối chứng cũ). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
+- [ ] Đọc sâu mã Rinachi trong Desktop\dichnguoc đúng bản đang dùng (giao diện và mã hiện là 226, ghi rõ nếu dùng đối chứng cũ). Lần theo từng thao tác từ giao diện đến dữ liệu, xử lý nền, lưu trạng thái, lỗi và khôi phục. Chỉ tra bản cũ khi bản hiện tại thiếu mã và ghi rõ giới hạn.
 - [ ] Mở bản gốc đối chiếu bố cục, icon, menu và hành vi từng nguồn với SD Studio. Giữ ứng dụng Python Qt hoạt động độc lập.
 - [ ] Ghi lại module và hàm đã đối chiếu, kết quả build, dữ liệu thử thật trên Release, phần chỉ kiểm tra qua mã và sai khác còn lại. Đề xuất cải tiến thêm đưa vào hàng chờ theo thứ tự.
 
-## Bảng kiểm SD Studio theo Rinachi 221–225
+## Bảng kiểm SD Studio theo Rinachi 221–226
 
-**Cập nhật 01/01/2027.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
+**Cập nhật 02/01/2027.** Xem cột trạng thái trước khi đọc nhật ký cũ. Dấu tích chỉ áp dụng cho phạm vi ghi trên từng dòng. Các nhận xét cũ ở dưới có thể đã được xử lý ở lần build sau.
 
 ✅ Đã xử lý · 🟨 Đã làm một phần · 🧪 Cần kiểm thử hoặc đối chứng · ⬜ Chưa xử lý · ⏸ Tạm hoãn
 
@@ -18,7 +18,151 @@
 |---:|---:|---:|---:|---:|---:|
 | 63 | 45 | 0 | 15 | 0 | 3 |
 
-[Lượt mới nhất · 15 mục](#audit15-225) · [Auto 225 · rà soát cuối](#auto225-final) · [Bản 225 và 15 mục](#check225) · [Đối chiếu 17 mục](#check17) · [EV03 · Review không thoại](#ev03-224) · [Rà 20 mục cần kiểm tra](#check20) · [TV05–TV08 · Tải video](#tv58) · [EV02, EV04, AI04](#three224) · [Năm mục trước](#five224) · [Sáu mục và dự án 11 lớp](#six224) · [Đợt trước](#partial224) · [Giải thích chênh 48 giây](#join224) · [Review thật 11 phần](#live-review-224) · [Sửa lời vượt trần](#review-limit-224) · [Chạy lại Rinachi 224](#film224-repeat) · [Đo lại phần 1 và 8](#film224-pace) · [Lượt trước](#film224-final) · [Kết quả FE và Web 224](#fe-web-224) · [Rà soát trước HT04](#ra-soat-ht04) · [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Drawer 223](#thay-doi-223) · [Thay đổi 224](#thay-doi-224)
+[Kiểm tra 15 mục trên 226](#audit226) · [Cập nhật 226](#update226) · [Review và chọn nguồn 225](#sel225) · [CapCut · 420 bài](#cap225) · [Kiểm tra 15 mục](#deep225) · [AI02 · Web khách 225](#web225-guest) · [15 mục lượt trước](#audit15-225) · [Auto 225 · rà soát cuối](#auto225-final) · [Bản 225 và 15 mục](#check225) · [Đối chiếu 17 mục](#check17) · [EV03 · Review không thoại](#ev03-224) · [Rà 20 mục cần kiểm tra](#check20) · [TV05–TV08 · Tải video](#tv58) · [EV02, EV04, AI04](#three224) · [Năm mục trước](#five224) · [Sáu mục và dự án 11 lớp](#six224) · [Đợt trước](#partial224) · [Giải thích chênh 48 giây](#join224) · [Review thật 11 phần](#live-review-224) · [Sửa lời vượt trần](#review-limit-224) · [Chạy lại Rinachi 224](#film224-repeat) · [Đo lại phần 1 và 8](#film224-pace) · [Lượt trước](#film224-final) · [Kết quả FE và Web 224](#fe-web-224) · [Rà soát trước HT04](#ra-soat-ht04) · [Kết quả 11 lớp và 4 khung hình](#kiem-tra-lop) · [Hạng mục bổ sung 222](#bo-sung-222) · [Kết quả rà soát cuối](#kiem-tra-cuoi-222) · [Bộ chọn Kho](#kh03-bo-chon) · [Kho và trình phát](#kh04-player) · [Drawer 223](#thay-doi-223) · [Thay đổi 224](#thay-doi-224)
+
+<a id="audit226"></a>
+### Rà lại 15 mục 🧪 · Rinachi 226
+
+**Release 02/01/2027 · SHA-256 `EF98961957A9DCCD619B545DE660009D1146808A0DF3C5A1BAC3AD7B04460B92`**. [Build](bin/audit226/build-final.log) khớp 173 mô-đun với mã hiện tại. [256/256 bài tự động đạt](bin/audit226/release.log) với mô-đun lấy từ EXE, có video đầu vào cho Auto. [Khởi chạy trực tiếp EXE](bin/audit226/launch-final.log) tạo dự án, xuất MP4 H.264/AAC và giải mã thành công. Các phép thử dịch vụ thật được ghi riêng. Giữ 🧪 ở 15 dòng còn điều kiện chưa kiểm chứng.
+
+Đã mở bản gốc, xem màn hình dự án Fast Edit và Edit Video, Thiết lập chung → Cấu hình AI, Hồ sơ Web, Review phim và Auto → Kết nối nền tảng. So mã 226 trong `Desktop\dichnguoc` ở các nhánh dưới. Các phép đối chiếu dùng dữ liệu đã đo trên 225 chỉ áp dụng cho hàm có bytecode không đổi ở 226. Không tính đây là một lượt xuất mới từ Rinachi.
+
+| Mục | Đã đối chiếu hoặc sửa | Cần kiểm tra sau |
+| --- | --- | --- |
+| FE11 | `film_review.renderer` và `audio_continuity` với 11 WAV có sẵn. So mốc bắt đầu, số mẫu và nội dung PCM sau ghép đều [khớp 11/11](bin/audit226/final-verify-clock.log). | Chưa có cặp WAV đầu vào giống hệt cho lần lệch 48,041 giây. Chưa quy nguyên nhân cho Gemini. |
+| FE02 | OCR lại phim 18 phút 50 giây, 216 nhóm. Đoạn trích 125 giây giữ 32 mốc và câu đã khóa, sửa đúng 去主殿拿到金佛 ở 61,96 giây. | Hình ở giây 9 đoạn trích chỉ đủ đọc 两大家族. Chưa có cơ sở tự điền họ thứ hai. |
+| FE03 | Đã kiểm tra đường chạy tiếp và loại nguồn hết hạn qua mã, kiểm thử tự động và phiên khách. | Giữ hoãn đăng nhập thật theo yêu cầu. |
+| EV01 | `effects_engine` và `audio_continuity` cho 304 kết quả, gồm 40 chuyển cảnh, 35 hiệu ứng đối tượng, 18 hiệu ứng âm thanh và 11 WAV. [Không khác kết quả hàm](bin/audit226/final-deep225.log). [Xuất và giải mã 11 dự án FXsolo](bin/audit226/final-verify-solo.log). | Thiếu MP4 đối chứng cho từng hiệu ứng trên 226. |
+| EV02 | Dự án 11 lớp, 9 clip, 3 chuyển cảnh. [So trước và sau lưu](bin/audit226/final-verify-round.log). MAE khi đổi libx264 sang QSV là 1,206/255 cho hình và 2,752/32.768 cho mẫu tiếng. | Không dùng chênh CPU và GPU của SD làm số đo với Rinachi. Chờ bản gốc xuất được sau lỗi alphamerge ở 225. |
+| FE09 | Đã so `_ask` và `_complete_narration`. Trần ban đầu 1,15 × mục tiêu và hệ số tính lại từ thời lượng thật 1,05 rồi nhân 0,92 đều có trong 226. [8 phản hồi Gemini khách](bin/audit226/genres.log) dùng 3 câu tự soạn, 29–40 tiếng trước khi kiểm tra độ dài. Lượt tự động viết “Ba” ở câu đầu và “bà” ở câu sau dù nguồn cùng nói về bà. | Cần duyệt phim đủ dài và tính đúng nghĩa theo thể loại. |
+| EV09 | Đã sửa theo `window_export` và `export_recovery`. Với dự án xuất theo đoạn, chỉ chia đôi khi bộ giám sát phát hiện treo hoặc gặp một trong 6 mã lỗi có thể phục hồi. Tối đa 3 lần mỗi lượt, mỗi nửa tối thiểu 5 giây. Đã mô phỏng tiến trình thoát -11 giữa lúc ghi qua pipe, hủy sau lần chia rồi nối lại, giải mã đủ 170 khung đánh số từ 0 đến 169 đúng thứ tự. [Dừng tiến trình](bin/audit226/final-crash225.log) và [từ chối ghi](bin/audit226/final-recovery225.log) đều giữ đoạn đầu. | Chưa thử mất điện, lỗi bộ nhớ thật, phần cứng GPU khác hoặc Turbo. |
+| EV11 | Mở, lưu với khóa thử riêng rồi mở lại dự án nhiều lớp. Khung hình và mẫu tiếng trước/sau trùng khi giữ cùng bộ mã hóa. | Cần MP4 nhiều lớp từ gốc để so trực tiếp. |
+| TV03 | Tải lại tập 1 bộ 7723621462992489497 từ web công khai qua hàng đợi, [hiện tốc độ và giải mã hết](bin/audit226/episode226.log). 10.215.802 byte, H.264/AAC, 82,268 giây, trùng từng byte với tệp đã tải trên Rinachi 226. | Vẫn thiếu liên kết chia sẻ trực tiếp hainanyuyue.com hoạt động và phiên cho nguồn giới hạn. |
+| AI01 | Đối chiếu `web_health.failed`, `online_profiles`, `online_parallel`. Chờ lỗi lặp của tài khoản 90/180/300 giây, khách 15 giây, xác minh khách 120 giây. | Chưa thử xoay nhiều tài khoản đã đăng nhập. |
+| AI02 | [Gemini](bin/audit226/web-exe.log) và [ChatGPT](bin/audit226/exe-chat.log) khách trả lời 42 trên EXE. Khi đang chạy nhiều bài, Gemini báo không nhận ảnh sau 31,8 giây, khác thông báo bài thử mong đợi. [Thử ảnh riêng](bin/audit226/exe-image.log) báo cần đăng nhập sau 4,8 giây. Chưa gửi ảnh thành công. Không suy ra nguyên nhân chỉ từ hai lần đo. | Chưa xác nhận phục hồi đăng nhập hoặc đính kèm ảnh với tài khoản thật. |
+| AI03 | Kiểm tra phản hồi SSE nén gzip trên máy chủ HTTP cục bộ. | Thiếu khóa Claude, Grok và API thật cho trợ lý phụ đề 226-01. |
+| AU03 | Đã chỉnh [hộp Kết nối](bin/audit226/connections.png), logo màu, khoảng cách và trạng thái trống theo `automation.connections_ui.PlatformConnectionsDialog`. Kiểm tra ba cỡ cửa sổ, danh mục CapCut khi icon ở thư mục riêng và [chạy thử hai video](bin/audit226/auto.log) không đăng. | Chưa OAuth hoặc đăng công khai. |
+| AU04 | `automation.v2.scheduling` khớp 1.176 tình huống. | Cần Windows thứ hai. |
+| HT05 | Sửa theo `disk_space.SpaceRequest.check`. Hiện cảnh báo đầu tiên trước đường dẫn, dừng kiểm tra khi gặp thư mục thiếu chỗ. Đã thử ngưỡng 63/64 MiB và nhiều thư mục. | Chưa thử ổ đầy vật lý. |
+
+**Ghi chú kiểm tra.** Ảnh Auto lấy từ widget Qt trong Release, không có thanh tiêu đề Windows. Còn khác nhẹ nét chữ và chiều rộng tab. Mẫu Gemini 8 thể loại đo trước lần build chỉnh giao diện Auto và đường dẫn danh mục CapCut. FFmpeg 8.0 báo `Error parsing Opus packet header` cả trên WebM tạo thẳng bằng FFmpeg. [Hai bộ giải mã](bin/audit226/webmcheck.log) đều trả đủ 96.000 mẫu ở 48 kHz cho 2 giây. Theo dõi khi nâng FFmpeg.
+
+**226-01 · Trợ lý sửa phụ đề.** Đã đối chiếu `_AiChatWorker.run`, dừng xin tiếp khi phản hồi bị cắt mà không có bản sửa mới. Khóa ô nhập khi đang gửi, trả tiêu điểm khi xong, giữ tab đã sửa nếu không có đề xuất. Đã kiểm thử bằng máy chủ cục bộ. Đăng nhập thật 224-05 và đối chứng Chatterbox 222-02 vẫn hoãn.
+
+<a id="update226"></a>
+### Cập nhật theo Rinachi 226 · 02/01/2027
+
+Bảng dưới theo dõi riêng thay đổi phiên bản, không cộng trùng vào 63 mục chính. Đã đối chiếu báo cáo `226_vs_225_diff.txt` và đọc bytecode 226 trong `Desktop\dichnguoc\studio_226`. Trên Rinachi, mở TestDub222 → Sửa phụ đề & Lồng tiếng → ✨ Sửa bằng AI. Bản gốc yêu cầu API Key. Giao diện bên trong trợ lý được đối chiếu qua mã, chưa có ảnh gốc sau bước nhập khóa.
+
+| Mục | Trạng thái | Đã làm và giới hạn kiểm thử |
+|---|---|---|
+| 226-01 · Trợ lý sửa phụ đề | 🧪 | Đã làm theo `ai_subtitle_proofread` và `subtitle_dubbing_dialog` cho Fast Edit và Edit Video. [Chat](bin/check226/chat.png), [đề xuất thử](bin/check226/suggestions.png), [câu chờ đọc](bin/check226/pending.png). Chỉ gửi khi bấm Gửi, gửi toàn bộ lời phụ đề và câu nguồn nếu có tới API dùng khóa. Ba gợi ý, lịch sử chat, khôi phục các mục JSON đầy đủ, tối đa ba lượt khi bị cắt, chọn từng câu, xóa và hoàn tác danh sách. Đã kiểm tra HTTP cục bộ, chưa có khóa đám mây để so nội dung trả về. |
+| 226-02 · Âm lồng | ✅ | Nút Áp dụng, lưu trạng thái đã sửa và lý do, nhắc tạo giọng lại, bộ lọc đã tạo lại, giữ lịch sử. [Hộp hai câu](bin/check226/dub.png). Kiểm tra riêng việc sửa câu thứ hai bằng Piper, không suy rộng sang mọi giọng. |
+| 226-03 · Tốc độ và hàng đợi | ✅ | Đối chiếu `transfer_metrics`, `progress_dialog`, `workspace`, `shared_queue` và `dramabox.backend`. Tính tốc độ theo byte khi thiếu số đo, cửa sổ 6 giây, giữ số đo gần nhất tối đa 8 giây khi còn tải, cập nhật tiến độ nhóm khoảng 250 ms và hiện ngay trạng thái kết thúc. Đã tải tập 1 thật của DramaBox qua MP4 trực tiếp và so SHA-256 với Rinachi 226. HLS vẫn dùng yt-dlp. |
+| 226-04 · Tải thêm tập | ✅ | Theo `manju_page.EpisodeDialog`, 50 tập mỗi lần, tự cuộn 360 ms, tô sáng 1.500 ms, nhãn số tập mới 2.600 ms và báo hết. Đã thử 99 tập DramaBox trên cả hai và 195 tập Mạn kịch trên SD. Giới hạn của bản gốc ghi bên dưới. Link riêng hainanyuyue.com vẫn ở TV03. |
+| 226-05 · Fast Edit | ✅ | Màu nền vùng xem trước #0b0d13. SD dùng QWidget tự vẽ, không có lớp trang trí cũ cần bỏ. Giữ tên và nhận diện SD Studio. |
+| 226-06 · Đổi tài khoản từ bảng giá | ⏸ | Thuộc HT06. Rinachi dừng theo dõi thanh toán và đếm ngược, xóa yêu cầu QR, đóng tải danh mục, đăng xuất rồi trở về đăng nhập. SD Studio chỉ có hồ sơ cục bộ. Chưa có dịch vụ tài khoản, giá và QR riêng để nối hành vi này. Không dùng tài khoản hoặc dịch vụ của Rinachi. |
+
+**Thử lại Mạn kịch với tên gốc · 02/01/2027**
+
+- Bộ Hồng quả `7723621462992489497`, chỉ tập 1. Rinachi 226 vẫn báo đường dẫn quá dài ở 0% khi dùng tên dịch tiếng Việt trong `C:\R226`. Đọc `file_paths`, `storage_layout`, `manju_engine`, `public_series_client`, `runtime_link_client` và `queue_engine` cho thấy bộ tải web tạo thêm thư mục làm việc. Thư mục bộ phim đo được 140 đơn vị UTF-16. Khi thêm mức dự phòng 120 cho cấp nền tảng, tổng vượt giới hạn 240 ngay cả trước khi cộng tên tệp. Đây là nguyên nhân phù hợp với lỗi quan sát được, chưa có stack trace lúc xuất lỗi.
+- Giữ nguyên `C:\R226`, dùng tên gốc 33 ký tự và nguồn web. Rinachi báo 1 thành công, 0 lỗi, số dư từ 499.990 còn 499.980. Đã trả lại thư mục tải ban đầu, tắt bộ tải web, bật lại dịch tiêu đề và kiểm tra đủ ba thẻ trước khi thử. Tệp đối chứng nằm trong `C:\R226\Hongguo`.
+- SD đã thêm [tùy chọn nguồn web](bin/check226/comic-web-settings.png) cho Hồng quả. Giữ mặc định tải từ nền tảng, tách thẻ và bộ nhớ đệm danh sách tập, không dùng số tập mở trên web để thay số tập theo dõi. Theo `hongguo_public_episodes`, chỉ nhận liên kết công khai đúng bộ có mã số. Hộp chọn [1/1 tập](bin/check226/comic-web-initial.png) giống Rinachi. Hai liên kết tiếp theo trên trang dùng mã chữ và số nên bị bỏ qua. Mục TV03 cho link chia sẻ riêng vẫn để sau.
+- [Đối chiếu bản web](bin/check226/comic-web.log) trùng từng byte, 10.215.802 byte, H.264/AAC, 640×360, 82,268005 giây. SHA-256 `216C8BF7D745B135626AF5AEE2A6CD8B504B344A93B761AD1FB46AE265AB75BC`. Rinachi hiện 8,3 MB/s tại 21%, lần quan sát sau đã hết thẻ. SD hiện 12,0 MB/s tại 30% và [16,1 MB/s tại 84%](bin/check226/comic-web-speed.png), hoàn tất ở giây 9,304 và trả kết quả sau 11,52 giây. Các mẫu khác thời điểm nên chưa đủ để kết luận ứng dụng nào nhanh hơn.
+- SD tải được với [tên dịch dài nhập lại cho phép thử](bin/check226/comic-longweb.log), đường dẫn sau rút gọn 229 đơn vị UTF-16, giữ mã bộ và tập. Tệp trùng bản tên gốc. [Tải mặc định](bin/check226/comic-final226.log) vẫn được HEVC/AAC 1920×1080 cùng thời lượng. Đã thử [cuộn tới 195/195](bin/check226/comic-short-end.png) trên SD qua 50 → 100 → 150 → 195. Nguồn web của cả hai chỉ hiện 1/1 nên chưa đối chiếu được cuộn 195 tập trực tiếp trên Rinachi. [DramaBox](bin/check226/drama-final226.log) cuộn từ 50 đến 99, tải và giải mã lại tập 1 thành công.
+- [Build Release](bin/check226/build-web.log) xác minh 173 mô-đun, [164/164 bài đạt](bin/check226/web-suite.log). SHA-256 EXE `8CDBF5D366730CDAFDC6132EB82E95342B73B381E172F8BEDD63BDF93B8AA400`. Kiểm thử dùng giao diện Qt nạp từ gói Release, gọi bộ tải EXE trong thư mục tạm riêng.
+
+**Lượt đo trước khi thử tên gốc · 02/01/2027**
+
+[Release trước](bin/check226/build-final.log) đã xác minh 173 mô-đun, [160/160 bài đạt](bin/check226/final-suite.log). SHA-256 EXE `91A341284934D1DBD026965322B3828C756394EE5730D93C72DF9BB0D20A2E0E`. Dùng bộ điều khiển Qt nạp giao diện từ EXE, bấm “Tải hàng đợi” trong hai thư mục thử độc lập, gọi bộ tải của EXE, kiểm tra hộp kết quả và giải mã toàn bộ bằng FFmpeg.
+
+- [DramaBox](bin/check226/drama-click.log) hiện 18,6–22,4 MB/s ở các lần cập nhật. Từ khi bấm đến hộp kết quả là 16,737 giây. [Lúc chuẩn bị](bin/check226/drama-pending.png) · [Đang tải](bin/check226/drama-speed.png) · [Kết quả](bin/check226/drama-result.png).
+- [Mạn kịch](bin/check226/comic-click.log) hiện 750,9 KB/s ở 97%, tổng thời gian 26,927 giây. Hai lượt qua hàng đợi cùng 13.640.622 byte, SHA-256 `4cbebc3b2d1b19c5a19d92256381fc88b642f389917c476cec9b338fbf970de0`. [Đang tải](bin/check226/comic-speed.png) · [Kết quả](bin/check226/comic-result.png).
+
+| Nguồn và mẫu thử | Rinachi 226 | SD Studio |
+|---|---|---|
+| DramaBox · Hôn Nhân Chớp Nhoáng: Cưới Một Tặng Hai · tập 1, ID `577353414` | Tải thành công. Lượt này trừ 10 credit. Tải thêm từ 50 lên 99, tự cuộn và hiện +49. | [Danh sách sau cuộn](bin/check226/drama-end.png). [Lượt thử qua EXE](bin/check226/drama-queue.log) trùng từng byte với bản gốc, 17.842.650 byte, H.264/AAC, 720×1280, 169,018 giây. SHA-256 `F798D4C573F7CCC7EB0ABF1936D93377CDE242F567917BAAD3B58F3465C57D21`. |
+| Hongguo → Mạn kịch · `谁让这个文盲修仙的第九季` · tập 1, ID `7723621466159205438` | Bộ tải mặc định báo `EMPTY_RESPONSE`. Nguồn web hiện 1/1 trong hộp chọn, báo thư mục lưu quá dài khi còn 0%. Chưa thu được video hay tốc độ. Đã bỏ đúng hai thẻ thử, trả về nguồn mặc định, giữ ba thẻ có sẵn. | [Cuộn 50 → 100 → 150 → 195](bin/check226/comic-end.png), thanh cuộn tới cuối sau từng lần. [Tập 1 qua EXE](bin/check226/comic-queue.log) HEVC/AAC, 1920×1080, 82,268 giây. Lần tải trực tiếp trước sửa và lần tải qua hàng đợi SD có kích thước khác nhau (19.247.816 và 13.640.622 byte), cùng độ phân giải và thời lượng. Chưa xác định nguyên nhân. |
+
+- Đã đọc bản dịch ngược và đối chiếu bytecode 226 ở các hàm lấy dữ liệu phim, liệt kê tập, tải, đo tốc độ và cập nhật thẻ. SD trước đây chỉ đọc trang `/watch`, báo sai trạng thái của tập 1. Nay ưu tiên dữ liệu trang phim tiếng Việt, vẫn kiểm tra vùng, quyền mở tập và luồng công khai. Không dùng phiên hay bộ tải của Rinachi.
+- Tách trạng thái đang xử lý và đang tải, hiện tối đa ba dòng hoạt động, hiện “—” khi chưa có dữ liệu tiến độ và giới hạn 99% cho tới khi xong mọi tập. Khi chọn thêm, không tự chọn cả bộ nếu đã có tập trong hàng đợi.
+- Chưa đủ mẫu đối chiếu tốc độ mạng. DramaBox trên Rinachi hoàn thành trước khi ghi được số MB/s ổn định. Mạn kịch trên Rinachi dừng trước khi nhận dữ liệu nên chưa so được cuộn tới tập mới ở nguồn này. Tốc độ hiển thị là mẫu tức thời, thời gian chạy EXE còn gồm khởi động và lấy luồng.
+
+**Lượt thử cục bộ trước khi sửa tải thật · 02/01/2027**
+
+- [Build](bin/check226/build.log) kiểm tra đủ 173 mô-đun Qt. EXE `bin/Release/SD Studio.exe` có SHA-256 `7688D05FFE73EE43F0D22143C3D117B21BC5F2C534CC7C2901DC7FA72938665E`. [158/158 bài đạt](bin/check226/release-suite.log) với các mô-đun ứng dụng nạp từ EXE. Lượt đầu trên mã nguồn có một lần hết thời gian chờ khi đổi nguồn MangoTV. Bài thử nay chờ trạng thái tải xong tối đa 3 giây thay vì ngủ cố định 530 ms, giữ nguyên thời gian chờ trong ứng dụng. [Chạy lặp riêng đạt 3/3](bin/check226/catalog-repeat.log).
+- [Piper tiếng Việt](bin/check226/redub_live-release.log) tạo lại câu thứ hai, lưu và đọc lại trong [Edit Video](bin/check226/edit-redub.png) và [Fast Edit](bin/check226/fast-redub.png). Track 4 giây, mono 24 kHz PCM16, giữ nguyên 28.800 mẫu đầu. [Nghe riêng câu đã tạo](bin/check226/piper226.wav). Đề xuất được đưa vào để thử riêng bước lồng tiếng. Chưa kiểm thử đầu cuối bằng khóa thật.
+- [MP4 1.137.201 byte](bin/check226/realtransfer-release.log) qua yt-dlp dùng máy chủ cục bộ, trùng từng byte và giải mã hết bằng FFmpeg. [Tiến độ và kết quả](bin/check226/test_transfer_feedback-release.log), [gom 176 tập thành một thẻ](bin/check226/test_queue_groups-release.log), [cuộn và kết thúc tô sáng](bin/check226/shot-release.log) đều đạt.
+
+<a id="sel225"></a>
+### Review và chọn nguồn · Rinachi 225
+
+Đối chiếu cửa sổ Review phim của Rinachi 225 và ảnh hộp chọn Layer 4 với mã `video_editor.voiceover.source_selection`, `voiceover.dialog`, `voiceover.settings_ui`, `film_review.dialog`, `context_dialog`, `context_documents` và `language_detection`. Ảnh SD lấy vùng nội dung Qt, không gồm thanh tiêu đề Windows.
+
+| Mục | Đã kiểm tra | Còn mở hoặc để sau |
+|---|---|---|
+| FE09 | [Chọn một câu](bin/check15/selection-1-225.png) · [4 trên 6](bin/check15/selection-6-225.png) · [Sau áp dụng](bin/check15/review-selected225.png). Tùy chỉnh mở hộp riêng, tìm trên cả ba cột, chọn tất cả kể cả dòng ẩn, cấm áp dụng khi rỗng. Hủy giữ lựa chọn trước. Mỗi layer và loại nguồn có lựa chọn riêng trong tác vụ. Bỏ câu liền trước sẽ ngắt nối ở bản sao, giữ mốc và dữ liệu gốc. | [Hai tiến trình](bin/check15/final2-review-bridge225.log) giữ lựa chọn và mô tả khi trả về từ cửa sổ thiết lập mô phỏng. Chưa thử cửa sổ thiết lập thật trong luồng này hoặc duyệt tay toàn bộ thể loại. |
+| FE09 | [Mô tả video và cốt truyện](bin/check15/review-plot225-text.png) có khung bo góc, đếm tới 40.000 ký tự, ghép nhiều tệp TXT và DOCX. [Đối chiếu đọc tệp và nhận diện ngôn ngữ](bin/check15/final2-plot-compare225.log). | Các mẫu ngôn ngữ ngắn chỉ chứng minh hành vi trên tập thử. |
+| AU04 | [CUDA](bin/check15/lang225.log) và [ép CPU](bin/check15/lang225-cpu.log) dùng cùng phim 125,016 giây, Whisper base. CUDA float32 được 38 dòng. Lúc VRAM còn 1.503 MiB dưới ngưỡng 1.536 MiB, chuyển CPU int8 được 41 dòng. CPU chọn zh và tự phát hiện cùng cho 41 dòng. Cả hai kết quả trùng nội dung các lượt cũ tương ứng. | Khác thiết bị và độ chính xác tính toán giải thích được hai kết quả. Chưa có máy Windows thứ hai. |
+| FE02, FE11 | [Khung 10 giây](bin/check15/fe02-10s.png) không đủ rõ để xác nhận họ thứ hai. [Kiểm tra ghép giọng](bin/check15/final2-deep225.log) với 11 WAV. | Không tự điền tên. Thiếu các đoạn giọng gốc của đúng lượt chênh 48 giây để tách nguyên nhân. |
+| EV01, EV02, EV11 | [Xuất 11 FXsolo](bin/check15/last-verify-solo.log) và [dự án 11 lớp](bin/check15/last-verify-round.log) trên bản kiểm tra trước khi tách hộp chọn. Trước và sau lưu, kết quả giải mã trùng khi giữ cùng encoder. | Khác encoder có sai khác. Lỗi alphamerge 112×62 và 320×180 trên Rinachi 225 vẫn ngăn đối chứng xuất dự án tương ứng. |
+| EV09, HT05 | [Dừng worker](bin/check15/last-crash225.log) và [lỗi ghi](bin/check15/last-recovery225.log) trên bản trước khi tách hộp chọn. Tiến trình mới chỉ render lại hai đoạn từ khung 10 và 20 rồi giải mã đủ 30 khung. | Chưa thử mất điện, đầy ổ thật hoặc GPU khác. |
+| TV03, FE03, AI01, AI02, AI03, AU03 | [Chạy Auto hai video tại máy](bin/check15/last-auto225-multi.log), [so lịch chạy](bin/check15/final2-sched225.log). | Hoãn đăng nhập thật và kiểm thử nhiều tài khoản theo yêu cầu. Thiếu link Mạn kịch khả dụng và khóa Claude/Grok. Chưa đăng bài ra ngoài. |
+
+[Build Release](bin/check15/selection225-build.log) đã xác minh 170 mô-đun Qt. SHA-256 EXE `7A85DCACCAF2A8D5A003287AED46E8E4FE11AE5B1DC79A891A9A9216A0497CED`. [9/9 bài riêng](bin/check15/selection225-focused.log) và [bấm nút chọn](bin/check15/final2-selection-final225.log) qua Qt nạp mã trong EXE bằng `release_modules`. [Tạo giọng Piper mới](bin/check15/final2-plot-render225.log) bằng lời dẫn mẫu đã có. [MP4](bin/check15/review-plot225.mp4) 480×200, 30 fps, 6,133 giây, [phụ đề](bin/check15/review-plot225.srt) kết thúc tại 6,130 giây. FFmpeg giải mã hết hình và tiếng.
+
+[429/429 bài qua trên mã đóng gói](bin/check15/selection225-full.log), gồm 420 bài trước và 9 bài Review. Lượt thử kéo dài 629,407 giây. Khi máy bận, 25 tiến trình con FFmpeg hoặc FFprobe thuộc riêng bộ thử được chuyển về Normal trong lượt chạy. Không sửa mức ưu tiên mặc định của ứng dụng. Không dùng lượt này để so tốc độ.
+
+Các dòng phiên bản 224-05 và 222-02 giữ nguyên, lần lượt còn thiếu thử nhiều phiên đăng nhập thật và WAV Chatterbox đối chứng từ Rinachi.
+
+<a id="cap225"></a>
+### Danh mục CapCut khi chạy chung · 01/01/2027
+
+- [x] Đối chiếu mã 225 trong `Desktop\dichnguoc\studio_225`. `PreferencesDialog._load_capcut_voices` chuyển việc tải sang `StudioHub.start_job`. Với dịch vụ riêng, `features/tts/capcut.list_capcut_voices` gọi GET `/v2/speakers` (25 giây, tối đa 4 MiB). `PlaybackKeys.close` gỡ bộ lọc phím toàn ứng dụng. SD dùng QProcess và chỉ cập nhật danh sách khi Qt nhận tín hiệu kết thúc.
+- [x] Tách thời gian HTTP và vòng sự kiện Qt. Trong [phép đo trước sửa](bin/check15/cap225-before.log) sau 83 bài, Qt còn 16.942 widget. HTTP nội bộ đã trả sau 0,20 giây kể từ khi tạo tiến trình, nhưng bộ hẹn giờ 0 ms cũng phải chờ 10,62 giây. Fast Edit ẩn vẫn nhận sự kiện toàn ứng dụng trong lúc Qt dọn các widget chờ xóa. [Chỉ bỏ bộ lọc khi ẩn](bin/check15/cap225-filter.log) đã giảm thời gian trong vòng chờ từ 10,65 xuống 0,77 giây.
+- [x] SD gắn bộ lọc khi hiện và gỡ khi ẩn, hủy lịch cập nhật tiến độ, chuyển việc và vẽ Auto khi đối tượng Qt bị hủy. Kiểm thử dọn đúng cửa sổ Fast Edit, Auto và Thiết lập chung sau từng bài. Đã kiểm tra phím Space qua hai lần hiện lại, [24 bài Auto rồi tải danh mục 10 lần](bin/check15/cap225-auto-repeat.log) đạt 34/34. Giữ nguyên hạn 12 giây và các kiểm tra chọn, lưu giọng `demo`.
+- [x] [Build Release](bin/check15/cap225-final-build.log) xác minh 167 mô-đun. SHA-256 EXE `70DA08AE5CF72A1EF0F7A9784DD90FCC172F99106251F0535D19439CA813568B`. [420/420 bài](bin/check15/cap225-final.log) trong 110,619 giây, cùng tên và thứ tự với lượt 419/420, không tách nhóm, không bỏ qua. Windows Qt trong một tiến trình kiểm thử Python nạp mã đóng gói từ EXE qua `release_modules`. [Đo lại riêng trên bản này](bin/check15/cap225-after.log) còn 523 widget sau nhóm 83 bài, vòng chờ 0,214 giây, tổng từ lúc gọi tải đến lúc nhận kết quả 0,224 giây. Bài này dùng HTTP cục bộ, không đo tốc độ máy chủ CapCut công cộng.
+
+<a id="deep225"></a>
+### Kiểm tra lại 15 mục trên bản 225 · 01/01/2027
+
+**Đăng nhập thật để sau theo yêu cầu.** Phạm vi gồm FE03, AI01, AI02 và 224-05, cả phiên hết hạn và xoay nhiều tài khoản. TV03 và AU03 không dùng tài khoản thật. Các mục dưới đây giữ 🧪 nếu còn thiếu đối chứng, kể cả khi bộ kiểm thử tự động đã qua.
+
+Đã mở Rinachi 1.0.0.225 trên Windows, xem Nhịp review, Thể loại ngữ cảnh, danh sách Chuyển cảnh và chạy đúng một lượt xuất FXsolo11. Đối chiếu mã 225 ở `Desktop\dichnguoc\studio_225`. Chỉ bộ thử nạp các hàm gốc. SD Studio vận hành độc lập.
+
+| Mục | Đã đo hoặc đã sửa | Giới hạn |
+|---|---|---|
+| FE11 | Chạy trực tiếp `film_review.audio_continuity._smooth_join` của 225 và `review_joins` của Release trên cùng 11 WAV. [Mốc tính theo mẫu, độ dài và SHA-256 của PCM trùng 11/11](bin/check15/final-deep225.py.log), kể cả phần 2, 6, 11. | Đã loại trừ phép nối trên bộ WAV này. Chưa có WAV từng phần trước ghép của lượt gốc để quy toàn bộ 48,041 giây cho Gemini. |
+| FE02 | [OCR thật 47 dòng](bin/check15/final-locked225.py.log). Giữ 32 mốc và một câu khóa, câu 62 giây nhận đúng chữ 金佛 ở nhánh tự nhận dạng. [SRT nhập](bin/check15/final-verify-ocr.py.log) chỉ sửa tên. | Không tự thay nội dung khác của SRT. Họ thứ hai gần giây 9 vẫn thiếu bằng chứng. |
+| FE03 | Kiểm tra giữ phần đã xong và dừng khi gặp xác minh. | Hoãn đăng nhập lại. |
+| EV01 | [Chạy hàm gốc 225](bin/check15/deep225-ref.log) và [hàm đã đóng gói](bin/check15/final-deep225.py.log). So 40 chuyển cảnh ở 101 vị trí cho mỗi kiểu nội suy và từng mép, 35 hiệu ứng hình, 18 hiệu ứng âm thanh. Cả 304 kết quả kể cả 11 WAV trùng nhau. [Xuất và giải mã 11 FXsolo](bin/check15/final-verify-solo.py.log). | Kết quả hàm khớp vẫn cần MP4 gốc riêng để so điểm ảnh. |
+| EV02, EV11 | [Rinachi 225 dừng ở alphamerge](bin/check15/rinachi225-11.log) với 112×62 và 320×180 sau khi thử QSV rồi libx264. [Bản sao Overlay11 trên SD](bin/check15/deep225-layers.log) có 11 lớp, 9 đối tượng, 3 chuyển cảnh, 68 khung H.264 và AAC. [Lưu rồi mở lại](bin/check15/final-verify-round.py.log) khớp từng mẫu âm và từng điểm ảnh khi giữ encoder. | Lỗi bản gốc để sau. Không có FXsolo11-2.mp4 để so trực tiếp. Credit hiển thị 499.900 trước và ngay sau lượt lỗi. |
+| FE09 | Sửa thứ tự thể loại và lựa chọn duy nhất Theo hồ sơ ngữ cảnh. Bỏ ảnh hưởng của tone cũ đến lời dẫn, nhận cả hai ID đọc cảnh, giữ ghi chú riêng. Đồng bộ giới hạn tốc độ Review 50–150% khi nhận từ thiết lập hoặc MCP. [11 cấu hình lời nhắc](bin/check15/deep225-profiles.log) dùng phản hồi giả lập. | Chưa duyệt nội dung phim dài từng thể loại. |
+| EV09 | [Dừng đột ngột tiến trình sau đoạn 1 khi còn khóa](bin/check15/final-crash225.py.log), khởi động tiến trình mới, chỉ xuất lại đoạn 2 và 3 rồi giải mã đủ 30 khung. [Thử riêng lỗi ghi đoạn 2](bin/check15/final-recovery225.py.log). | Chưa thử mất điện thật hay GPU khác. |
+| TV03 | Đối chiếu `manju_engine.verify_episode` và kiểm thử báo thiếu thời lượng với sai số 2% kẹp ở 0,8–3 giây. | Dữ liệu tải mô phỏng, vẫn cần link Mạn kịch thật hợp lệ. |
+| AI01, AI02 | Giữ [kết quả khách](#web225-guest). Chạy lại bài thử đổi nguồn, xác minh và gửi chữ sau khi ảnh bị từ chối. | Hoãn đăng nhập và nhiều tài khoản thật. |
+| AI03 | [HTTP cục bộ trên Release](bin/check15/final-api15.py.log), nhận gzip và ghép SSE thành Đã nhận, giữ model và stop. | Chờ khóa nhà cung cấp. |
+| AU03 | [Auto Qt xử lý 2/2 video](bin/check15/final-auto225-multi.py.log) và báo 100%. | Chạy thử, không đăng bài. |
+| AU04 | [1.176 tình huống lịch](bin/check15/final-sched225.py.log) khớp trực tiếp với `automation.v2.scheduling.due/mark` bản 225. Chạy EXE với [PATH chỉ có Windows](bin/check15/deep225-portable.log) và [PATH thường](bin/check15/deep225-normal.log) trên phim 125,016 giây. Cùng 38 dòng và trùng nội dung. | [Đã tái hiện chênh 38 và 41 dòng giữa GPU và CPU](#sel225). Chưa có máy Windows thứ hai. |
+| HT05 | Theo `disk_space.request_space`, ghép các yêu cầu thiếu dung lượng đồng thời trong cùng tác vụ Qt. Tác vụ khác hoặc lỗi phát sinh sau khi trả lời có hộp riêng. Thử tiếp tục, dừng và yêu cầu lại. | Chưa làm đầy ổ đĩa vật lý. |
+
+[Build Release](bin/check15/deep225-build.log) kiểm tra 167 mô-đun Qt. SHA-256 EXE `62D8A4DC602A9BEFF7464F488791E4CAC2F47AAC9EC63E8611C1C853D6FDB061`. [Chạy chung 419/420 đạt](bin/check15/deep225-final.log). Bài `test_custom_catalog` còn ở trạng thái tải danh mục CapCut thử trên localhost khi kiểm tra sau vòng chờ tối đa 12 giây. [Chạy tách nhóm 70/70 đạt](bin/check15/deep225-ui.log) và [lặp riêng 6/6 đạt](bin/check15/deep225-repeat.log) với cùng EXE và cùng giới hạn chờ. [Đã tìm ra nguyên nhân và kiểm tra lại đủ 420 bài trên bản mới](#cap225). Các bài kiểm thử Python nạp mô-đun từ EXE qua `release_modules`, hai lượt Auto chạy trực tiếp EXE. Thử tự động dùng Windows Qt do plugin offscreen cho sai kích thước trên ba bài Auto.
+
+<a id="web225-guest"></a>
+### AI02 · Gemini Web và ChatGPT Web khách · 01/01/2027
+
+Đã kiểm tra hai nguồn hiển thị phiên khách trong Thiết lập chung của Rinachi 1.0.0.225. AI MCP đang tắt. Các phép thử mạng bên gốc chạy trực tiếp bằng các mô-đun Web 225 trong `Desktop\dichnguoc` với Qt và Chromium của bản cài, ngoài cửa sổ trò chuyện. Bên SD chạy `SD Studio.exe --ai-inference` trên hồ sơ tạm, mỗi lượt chỉ dùng một nguồn. Dùng ảnh màu xanh lá tự tạo và câu hỏi 17+25.
+
+| Phép thử | [Mô-đun Rinachi 225](bin/check15/r225-pair.log) | SD Studio Release |
+| --- | --- | --- |
+| ChatGPT khách | Trả 42 sau 7,7 giây, không hiện xác minh | [Trả 42 sau 14,9 giây](bin/check15/web225-final-chat.log), không hiện xác minh trong lượt này |
+| Gemini khách gửi ảnh | Hết thời gian sau 26,8 giây trước khi mở bộ chọn tệp | [Báo cần đăng nhập sau 10,9 giây](bin/check15/web225-final-gem.log). Menu Files bị khóa trong [giao diện Web](bin/check15/menu-sd.log) |
+| Gemini khách hỏi bằng chữ | Trả 42 sau 10,5 giây | Trả 42 sau 10,2 giây. [Thử thêm cùng tiến trình](bin/check15/web225-same-worker.log) vẫn nhận chữ ngay sau khi ảnh bị từ chối |
+
+- Đối chiếu `chatgpt_chromium`, `web_translation_browser`, `web_translation_dom`, `web_attachments` và `online_profiles`. SD dùng Chrome/Edge sẵn có với cửa sổ thu nhỏ và hồ sơ riêng, nhận diện các ô nhập, nút gửi/dừng và phản hồi mới. Vẫn dừng nếu dịch vụ yêu cầu xác minh.
+- Gemini nhận diện menu tải ảnh mới. Khi dịch vụ yêu cầu đăng nhập, SD báo rõ và không đưa phiên vào thời gian chờ cho văn bản. Chưa có bằng chứng bản gốc gửi được ảnh ở chế độ khách.
+- [Build](bin/check15/web225-build.log) kiểm tra 167 mô-đun Qt. EXE SHA-256 `A1F026530A459D097ECC1C010C8C4FA8FF76D1A44A2FD46A23C79B2383E72EAE`. [65/65 kiểm thử Release đạt](bin/check15/web225-release.log) và [9 tình huống menu kèm kiểm tra bản nháp](bin/check15/gemini-ui225.log).
+- 🧪 Còn thử gửi ảnh và khôi phục phiên bằng tài khoản đăng nhập thật. Việc xác minh có thể thay đổi theo phiên.
 
 <a id="auto225-final"></a>
 ### Auto 225 · đối chiếu lần cuối trên Windows · 01/01/2027
@@ -73,7 +217,7 @@
 | 8 | EV11 | [11 lớp, 9 clip, 3 chuyển cảnh](bin/check15/left15-new.log). [Xuất trước và sau lưu](bin/check15/left15-round.log) khớp hình và âm thanh khi giữ cùng x264 hoặc QSV. Đổi encoder cho MAE hình 1,206/255. | Thiếu dự án nhiều lớp khác kèm MP4 từ gốc 225. |
 | 9 | TV03 | `manju_engine.verify_episode` và `video_sources` cùng ngưỡng 2% kẹp trong 0,8–3 giây. [Nút Qt 107 px có icon, hàng tuần tự, dừng, lỗi một phần và HTTPS](bin/check15/left15-manju.log). Phản hồi tải mô phỏng. | Chưa có liên kết chia sẻ thật hợp lệ và phiên đủ quyền. |
 | 10 | AI01 | `WebHealth.failed` và `online_profiles`. Kiểm tra chờ 90/180/300 giây, đổi nguồn khi bị tạm ngưng, cô lập lỗi, phiên khách sau cùng bằng mô phỏng. | Chưa xoay nhiều tài khoản đăng nhập thật. |
-| 11 | AI02 | [Gemini Web khách](bin/check15/left15-image.log) và [ChatGPT khách](bin/check15/left15-chat.log) trên hồ sơ tạm. Gemini trả 42 cho phép cộng 17+25 nhưng không nhận ảnh thử. ChatGPT yêu cầu xác minh. | Cần phiên đăng nhập để thử đủ đính kèm và phục hồi phiên. |
+| 11 | AI02 | [Đo lại phiên khách 225](#web225-guest). ChatGPT và Gemini đều trả 42. Gemini khách không gửi được ảnh ở cả hai bên. | Cần phiên đăng nhập để thử đủ đính kèm và phục hồi phiên. |
 | 12 | AI03 | `ai_mcp.http_client._parse_sse_chat` nhận khoảng trắng, trả model, index và lý do kết thúc. Đã sửa `ai_api.py`, [máy chủ cục bộ trả gzip + SSE có thụt dòng](bin/check15/left15-api.log), ghép đúng hai mảnh và giữ model, index, stop. Bộ kiểm tra cũng thử chuyển hướng. | Chưa gửi yêu cầu bằng khóa thương mại thật. |
 | 13 | AU03 | Đọc `automation.social_publish.upload_facebook_reels` và cấu hình kết nối. [Qt xử lý hai video thật ở chế độ chạy thử](bin/check15/left15-auto.log), thử các bước đăng qua mô phỏng. | Chưa đăng công khai hay dùng OAuth thật. |
 | 14 | AU04 | Đối chiếu `v2.scheduling.due/mark`. [Chạy trực tiếp EXE với PATH chỉ có Windows và System32](bin/check15/left15-exe.log), 125,016 giây, H.264/AAC, 41 dòng nhận dạng, giải mã đủ. | Vẫn dùng tài nguyên SD trên máy này, chưa thử trên Windows thứ hai. |
@@ -841,11 +985,11 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | Mã | Trạng thái | Công việc | Điều kiện hoàn tất |
 |---|---|---|---|
 | FE01 | ✅ | Xuất toàn phim với prompt mới, 11 phần giọng mới | Cả hai MP4 có 33.894 khung, 30 FPS, −12,1 LUFS. [So từng phần](bin/phase8/long219/chinese219/Compare-clockfinal221/Review-parts.csv) |
-| FE11 | 🧪 | Độ dài lời Review | [Đã tách chênh 48,041 s](#join224). [Ca vượt trần](#review-limit-224). Chưa có WAV rời của Rinachi. [Lượt 17](#check17) |
-| FE02 | 🧪 | Tên riêng và diễn giải sai | Đã đối chiếu OCR, thử tên và họ theo mốc. Còn sai nghĩa câu về tượng Phật ở giây 62 trong SRT cũ. [Lượt 17](#check17) |
+| FE11 | 🧪 | Độ dài lời Review | [Khớp hàm 225 trên 11 WAV](#deep225). [Chênh 48,041 s](#join224) chưa đủ dữ liệu để xác định nguyên nhân toàn bộ. |
+| FE02 | 🧪 | Tên riêng và diễn giải sai | [OCR sửa được câu 62 giây khi tự nhận dạng](#deep225). SRT nhập chỉ sửa tên, họ thứ hai ở giây 9 chưa rõ. |
 | FE03 | 🧪 | Khôi phục phiên AI thật | Kiểm tra đăng nhập lại, xoay tài khoản và chạy tiếp phần thiếu khi được phép [Lượt 17](#check17) |
-| EV01 | 🧪 | Spin, Camera Roll, Snap Zoom, Spin Zoom và Blur In | SD đã xuất được. Cần video gốc hợp lệ cho từng hiệu ứng để so từng khung [Lượt 17](#check17) |
-| EV02 | 🧪 | Chuyển cảnh và lớp phủ | [Sửa giữ tỷ lệ ảnh và tâm xoay](#three224). MAE 0,958/255 trên 2.586 khung đối chứng 221. Hoãn lỗi alphamerge của 224. Cần MP4 gốc 11 lớp để đối chiếu trực tiếp. [Lượt 17](#check17) |
+| EV01 | 🧪 | Spin, Camera Roll, Snap Zoom, Spin Zoom và Blur In | [Khớp hàm gốc 225 và xuất 11 FXsolo](#deep225). Cần video gốc hợp lệ cho từng hiệu ứng để so từng khung [Lượt 17](#check17) |
+| EV02 | 🧪 | Chuyển cảnh và lớp phủ | [Sửa giữ tỷ lệ ảnh và tâm xoay](#three224). MAE 0,958/255 trên 2.586 khung đối chứng 221. [Gốc 225 cũng lỗi alphamerge](#deep225). Cần MP4 gốc 11 lớp để đối chiếu trực tiếp. [Lượt 17](#check17) |
 | EV03 | ✅ | Review hình ảnh không thoại | [Đối chứng trực tiếp 224](#ev03-224). 38 cảnh, 38 phần lời, 641 câu phụ đề. Tiếng cuối SD 18:45,11, Rinachi 18:39,60. Khớp phép ghép PCM trên 38/38 đoạn SD. |
 | MA01 | ✅ | [Mốc giọng từng trang DESIRES](#ma01-capcut-223) | Tạo mới hai lượt CapCut BV074, 24/24 trang khớp lời, điểm đầu và thời lượng. Cả hai MP4 đạt −19,0 LUFS |
 
@@ -858,16 +1002,16 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | FE06 | ✅ | Lưu tiến độ và xuất lại | Dùng lại kết quả hợp lệ, kiểm tra WAV hỏng, tiếp tục từ phần đã lưu |
 | FE07 | ✅ | Tổng hàng đợi và nhật ký | Tính theo trọng số từng bước, log từng lượt viết và tạo giọng, thử hàng hai video |
 | FE08 | ✅ | Phụ đề Lồng tiếng | Mốc từng từ, tách và ghép câu theo khoảng nghỉ, mốc cuối theo giọng thực |
-| FE09 | 🧪 | Review phim | [Gemini Web thật 11 phần](#live-review-224) với hồ sơ phim thoại. Còn sai khác phiên âm, chưa duyệt mọi thể loại. [Lượt 17](#check17) |
+| FE09 | 🧪 | Review phim | [Hộp chọn riêng và nhập nhiều tệp](#sel225). [Sửa danh sách và giọng văn 225](#deep225). [Gemini Web thật 11 phần](#live-review-224) với phim thoại. Còn duyệt nội dung theo thể loại. |
 | FE10 | ✅ | So sánh cả ba chế độ sau mọi lần sửa | Thử ba chế độ trên cùng 32 câu và 125 giây với Gemini Web và CapCut TTS. Không đo lại STT bằng SRT có sẵn. [Lượt 17](#check17) |
 | EV04 | ✅ | Nhập và lưu bản sao .rnc độc lập | [JSON v2 và RNCX dùng khóa riêng](#three224). Mở lại bản sao 11 lớp trên SD. Dự án RNCX cũ vẫn cần khóa của chủ dự án. |
 | EV05 | ⏸ | Khóa riêng của SD Studio | Thiết kế khi chốt định dạng lưu. Không đóng gói khóa của ứng dụng khác |
 | EV06 | ✅ | Keyframe và preview | Đường cong Bézier, đảo easing, proxy khi lỗi phát, lớp sóng âm |
 | EV07 | ✅ | Che phụ đề và OCR | Dò dải chữ, lưu khoảng nguồn, quản lý giọng theo vai và lịch sử |
 | EV08 | ✅ | Xuất video | Direct 1-Pass, chia đoạn dài, điểm khôi phục, nhật ký, thử QSV và ghép âm thanh |
-| EV09 | 🧪 | Tình huống xuất lỗi | Đã mô phỏng 3 ngưỡng treo và theo dõi tệp tăng dung lượng. Còn mất điện, đầy đĩa, GPU khác và Turbo [Lượt 17](#check17) |
+| EV09 | 🧪 | Tình huống xuất lỗi | [Chia và phục hồi riêng đoạn lỗi ở 226](#audit226). [Đã thử dừng đột ngột và lỗi ghi trên Release](#deep225). Còn mất điện, đầy đĩa, GPU khác và Turbo. |
 | EV10 | ✅ | Biên tập nhiều lớp | Đã thao tác trực tiếp trên bản sao 11 lớp cả hai ứng dụng. Sửa icon, tên nút, kiểm tra khóa, ẩn, tiếng, thứ tự, hoàn tác và làm lại. [Lượt 17](#check17) |
-| EV11 | 🧪 | Nhập và xuất dự án phức tạp | [Đã mở lại bản sao trên 224](#six224). Gốc 221, 222 và 224 cùng lỗi alphamerge. Cần thêm mẫu xuất hợp lệ để so. [Lượt 17](#check17) |
+| EV11 | 🧪 | Nhập và xuất dự án phức tạp | [225 cũng lỗi alphamerge trên dự án 11 lớp](#deep225). SD giải mã đủ 68 khung và có tiếng. Chờ đối chứng gốc xuất được. |
 
 ### Kho, Tải video và Manga
 
@@ -901,7 +1045,7 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 | SU01 | ✅ | Phụ đề Qt | Đọc và chỉnh SRT, chuẩn hóa mốc thời gian, kiểm thử trang phụ đề |
 | SU02 | ✅ | [Xuất phụ đề](#su02-224) | Đã thử ghi đè và thay đuôi, lọc logo, nối câu, 1–3 dòng. SRT và ASS mẫu trùng Rinachi 224 từng byte. Đã xuất WAV Piper |
 | AI01 | 🧪 | Cấu hình AI | Đã cập nhật chờ, xoay nguồn và cửa sổ Web. Đã thử khách thật, còn thiếu đối chứng nhiều tài khoản đăng nhập thật. [Lượt 224](#fe-web-224) [Lượt 17](#check17) |
-| AI02 | 🧪 | [Phiên Web](#ai02-224) | Gemini khách dùng chung trình duyệt đạt. ChatGPT cần xác minh, gửi ảnh cần đăng nhập. Chuyển tài khoản và phục hồi mới thử mô phỏng [Lượt 17](#check17) |
+| AI02 | 🧪 | [Phiên Web 225](#web225-guest) · [Lượt 224](#ai02-224) | ChatGPT khách trả lời được trong lượt mới. Gemini khách nhận chữ, gửi ảnh cần đăng nhập. Chuyển tài khoản và phục hồi mới thử mô phỏng [Lượt 17](#check17) |
 | AI03 | 🧪 | [API đám mây thật](#ai03-224) | Đã thử danh mục công khai, lỗi 401 và EXE qua localhost. Cần khóa Claude và xAI Grok để xác nhận sinh nội dung thật [Lượt 17](#check17) |
 | AI04 | ✅ | [AI MCP](#ai04-224) | [Thao tác bảng phụ đề, cây chương, tab và danh sách](#three224) trong phạm vi điều khiển được cho phép. API thật theo AI03. |
 
@@ -911,13 +1055,13 @@ Các mục trên giữ trạng thái cần đối chứng, không chặn KH03.
 |---|---|---|---|
 | AU01 | ✅ | [Rà lại Auto 225](#auto225-final) · [Lịch và nhật ký Auto](#auto-audit224) | Lưu từng bước, kiểm tra cấu hình, tiếp tục và xử lý trạng thái đăng chưa rõ |
 | AU02 | ✅ | [Auto nhiều nguồn](#ht-au224) | Chọn Kho và tập theo bộ, ghép phụ đề theo tên, đăng ký kết quả, theo dõi lời thoại và khóa thao tác khi chạy. Đăng mạng thuộc AU03 |
-| AU03 | 🧪 | [Kết nối và đăng thử 225](#auto225-final) · [Đăng video](#anh-au03-224) · [Bố cục và thanh cuộn Auto](#auto-layout224) | Đã thử truyền tệp, bìa, chia khối và tiếp tục YouTube trên máy chủ thử. Còn xác thực và đăng thật trên tài khoản được phép. [Lượt 17](#check17) |
-| AU04 | 🧪 | [Chạy máy khác](#portable-223) | Đã thử lịch cũ và bốn chế độ lịch khi thiếu Python trên PATH. Cần kiểm tra máy Windows thứ hai. [Lượt 17](#check17) |
+| AU03 | 🧪 | [Hộp kết nối 226](#audit226) · [Kết nối và đăng thử 225](#auto225-final) · [Đăng video](#anh-au03-224) · [Bố cục và thanh cuộn Auto](#auto-layout224) | Đã thử truyền tệp, bìa, chia khối và tiếp tục YouTube trên máy chủ thử. Còn xác thực và đăng thật trên tài khoản được phép. [Lượt 17](#check17) |
+| AU04 | 🧪 | [Chạy máy khác](#portable-223) | [Đối chiếu CPU và GPU](#sel225). [1.176 tình huống lịch và hai lần chạy EXE](#deep225). Cần Windows thứ hai. |
 | HT01 | ✅ | Khởi động và cấu hình | Cửa sổ chính Python Qt, Thiết lập chung, Trung tâm tài nguyên và dữ liệu đã có |
 | HT02 | ✅ | Dung lượng build | Dọn bản build cũ, giữ bản sao gần nhất. Ngày 29/12 giảm từ 41,21 xuống 13,53 GiB |
 | HT03 | ✅ | [Hoàn tất chuyển khung desktop sang Qt](#ht03-224) | Khởi động, thiết lập, số liệu, Cập nhật, Hỗ trợ và Account chạy không cần SDStudio.Services.exe. Máy chủ riêng thuộc HT06. |
 | HT04 | ✅ | Công cụ sáng tạo | [Sửa ảnh](#anh-au03-224) và [Soạn lời thoại, biên tập SRT đa ngôn ngữ](#ht04-224) đã có trên Release. Nhấp phải Phụ đề để mở hai công cụ thủ công. |
-| HT05 | 🧪 | Hỗ trợ và vận hành | [Thử lại khi thiếu chỗ cho giọng, Edit Video và lưu Kho](#five224). Đã thử gián đoạn mô phỏng, chưa đo trên ổ đầy thật. [Lượt 17](#check17) |
+| HT05 | 🧪 | Hỗ trợ và vận hành | [Chặn ở thư mục đầu tiên thiếu dung lượng](#audit226). [Một hộp thoại cho mỗi tác vụ đồng thời](#deep225). Đã thử lỗi ghi và tiếp tục, chưa thử ổ đầy vật lý. |
 | HT06 | ⏸ | Dịch vụ máy chủ | Tài khoản, Credit, giá, ký bộ cài và cập nhật cần quyết định riêng cho SD Studio |
 
 ### Cải thiện sau TV04 · Đã xử lý trên bản 224

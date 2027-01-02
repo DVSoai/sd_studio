@@ -35,7 +35,9 @@ class AutoTest(unittest.TestCase):
     def tearDown(self):
         self.page.shutdown()
         self.page.close()
+        from PySide6.QtCore import QEvent
         self.page.deleteLater()
+        self.app.sendPostedEvents(self.page,QEvent.Type.DeferredDelete)
         self.app.processEvents()
         self.tmp.cleanup()
 
@@ -69,6 +71,7 @@ class AutoTest(unittest.TestCase):
                 source.setCurrentText("capcut")
                 self.assertNotIn("clone_id",n["options"])
                 self.assertGreater(voice.count(),1)
+                self.assertIn("BV074_streaming",[voice.itemData(i)[0] for i in range(1,voice.count())])
                 voice.setCurrentIndex(1)
                 self.assertEqual(n["options"]["Voice" if kind=="review-ai" else "voice"],voice.itemData(1)[0])
                 voice.setEditText("test-manual")
@@ -166,6 +169,11 @@ class AutoTest(unittest.TestCase):
                 self.assertEqual(c.apply_button.isEnabled(),kind=="facebook")
                 self.assertEqual(c.accounts.isEnabled(),kind=="facebook")
                 self.assertFalse(d.tabs[kind].icon().isNull())
+                self.assertEqual(d.tabs[kind].iconSize().width(),17)
+                self.assertFalse(d.tabs[kind].icon().pixmap(17,17).isNull())
+                if kind=="facebook":
+                    self.assertTrue(all(tab.geometry().right()<d.add.geometry().left() for tab in d.tabs.values()))
+                    self.assertLessEqual(d.add.geometry().right(),d.width()-24)
         finally:d.close()
         c.title.setText("Mẫu {filename}")
         self.assertTrue(c.save())

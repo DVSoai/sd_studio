@@ -40,7 +40,7 @@ def exclusive(path, wait=0):
         lock.unlock()
 
 
-def launch(path, url, hidden):
+def launch(path, url, hidden, *, minimized=False):
     path.mkdir(parents=True, exist_ok=True)
     for name in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"):
         for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
@@ -50,9 +50,20 @@ def launch(path, url, hidden):
             if exe.is_file():
                 args = [str(exe), "--user-data-dir="+str(path), "--no-default-browser-check", "--no-first-run"]
                 if hidden:
-                    args += ["--headless=new", "--window-size=1280,900", "--remote-debugging-port=0",
-                             "--remote-debugging-address=127.0.0.1"]
-                return subprocess.Popen(args+[url], env=web_pool.browser_env(),stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    if minimized:
+                        # ChatGPT uses a regular, minimized window, separate from the
+                        # personal profile. Never click or retry a verification screen.
+                        args += ["--start-minimized", "--mute-audio", "--window-size=1280,800",
+                                 "--disable-background-mode"]
+                    else:
+                        args += ["--headless=new", "--window-size=1280,900"]
+                    args += ["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"]
+                startup=None
+                if hidden and minimized and os.name=="nt":
+                    startup=subprocess.STARTUPINFO()
+                    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    startup.wShowWindow = subprocess.SW_HIDE
+                return subprocess.Popen(args+[url], startupinfo=startup, env=web_pool.browser_env(),stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
     raise ValueError("Không tìm thấy Chrome hoặc Edge.")
 
@@ -85,10 +96,10 @@ def _safe_unlink(path):
 
 
 @contextmanager
-def browser(path,check_cancel=None):
+def browser(path,check_cancel=None,*,minimized=False):
     portfile = path / "DevToolsActivePort"
     _safe_unlink(portfile)
-    proc = launch(path, "about:blank", True)
+    proc = launch(path, "about:blank", True, minimized=minimized)
     control = None
     try:
         for _ in range(150):
@@ -164,7 +175,8 @@ def tab_request(host, control, key, prompt, guest):
     gem = key == GEM
     origin = urlsplit(url).scheme + "://" + urlsplit(url).netloc
     guard = "location.origin===" + json.dumps(origin)
-    stop = "button.stop-button,button[aria-label='Stop response']" if gem else "button[data-testid=stop-button]"
+    stop = "button.stop-button,button[aria-label='Stop response']" if gem else ("button[data-testid=stop-button],[data-composer-submit][data-stop-generating],"
+            "button#composer-submit-button[aria-label^='Stop' i],button#composer-submit-button[aria-label^='Dừng' i]")
     notice = NOTICE.replace("$guard", guard).replace("$stop", json.dumps(stop))
     session = SESSION.replace("$origin", json.dumps(origin)).replace("$gem", json.dumps(gem))
     target = control.call("Target.createTarget", url="about:blank")["targetId"]
@@ -178,16 +190,27 @@ def tab_request(host, control, key, prompt, guest):
 
     try:
         tab.call("Page.navigate", url=url)
-        composer = ".ql-editor[contenteditable=true],rich-textarea [role=textbox][contenteditable=true]" if gem else "#prompt-textarea,textarea[data-testid=prompt-textarea]"
-        send = "button.send-button,button[aria-label='Send message']" if gem else "button[data-testid=send-button]"
-        answers = "model-response .markdown,model-response .response-content,.response-container message-content" if gem else "[data-message-author-role=assistant]"
+        if gem:
+            composer = ".ql-editor[contenteditable=true],rich-textarea [role=textbox][contenteditable=true]"
+            send = "button.send-button,button[aria-label='Send message']"
+            answers = "model-response .markdown,model-response .response-content,.response-container message-content"
+        else:
+            composer = ("[data-mobile-composer-prompt],#mobile-composer-prompt,#prompt-textarea,"
+                        "textarea[data-testid=prompt-textarea],div.ProseMirror[contenteditable=true],main form textarea")
+            send = ("[data-composer-submit],button[data-testid=send-button],button#composer-submit-button,"
+                    "button[aria-label='Send prompt'],button[aria-label='Send message'],"
+                    "button[aria-label='Gửi lời nhắc'],button[aria-label='Gửi tin nhắn']")
+            answers = ("[data-message-author-role=assistant],[data-message-role=assistant],"
+                       "[data-chatgpt-search-unit-key$=':assistant'],[data-assistant-stream-block]")
         def visible(selector):
             return f"[...document.querySelectorAll({json.dumps(selector)})].filter(n=>n.getClientRects().length)"
         focus = f"(()=>{{if(!({guard}))return false;const n={visible(composer)}[0];if(!n)return false;n.focus();return document.activeElement===n}})()"
         deadline = time.monotonic() + (35 if prompt else 16)
         while time.monotonic() < deadline:
             time.sleep(.3)
-            if evaluate("/Just a moment|Attention Required|Verify you are human/i.test(document.title)"):
+            if evaluate("""/Just a moment|Attention Required|Verify you are human|Checking your browser|Xác minh.*con người/i.test(document.title)
+                         ||[...document.querySelectorAll('#challenge-running,iframe[src*="challenges.cloudflare.com"]')]
+                            .some(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden')"""):
                 return "challenge", ""
             state = evaluate(notice)
             if state:
@@ -224,7 +247,7 @@ def tab_request(host, control, key, prompt, guest):
         tab.call("Input.insertText", text=prompt)
         for _ in range(50):
             time.sleep(.2)
-            if evaluate(f"(()=>{{if(!({guard}))return false;const b={visible(send)}[0];if(!b||b.disabled)return false;b.click();return true}})()"):
+            if evaluate(f"(()=>{{if(!({guard}))return false;const b={visible(send)}[0];if(!b||b.disabled||b.getAttribute('aria-disabled')==='true'||b.matches({json.dumps(stop)}))return false;b.click();return true}})()"):
                 break
         else:
             return evaluate(notice) or "unknown", ""
@@ -237,7 +260,7 @@ def tab_request(host, control, key, prompt, guest):
                 return state, ""
             current = evaluate(f"""(()=>{{if(!({guard}))return '';const nodes={visible(answers)};
                 if(nodes.length<={baseline})return '';const node=nodes.at(-1);
-                const u=[...document.querySelectorAll('[data-message-author-role=user]')].filter(n=>n.getClientRects().length).at(-1);
+                const u=[...document.querySelectorAll("[data-message-author-role=user],[data-message-role=user],[data-chatgpt-search-unit-key$=':user'],user-query")].filter(n=>n.getClientRects().length).at(-1);
                 if(u&&!(u.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING))return '';
                 const source=node.querySelector('.markdown')||node;
                 const ui='footer,button,[role=tooltip],.disclaimer,.response-footer,.login-tip,.sign-in-promo';
@@ -315,7 +338,7 @@ def run_lane(path, key, slot, prompts, tabs, release):
         stack.enter_context(exclusive(path.with_suffix(".lock"), 30000))
         if not qt:
             work=stack.enter_context(worker_profile(path,key,slot))
-            return stack.enter_context(browser(work))
+            return stack.enter_context(browser(work,minimized=key==CHAT))
         exe = release / "SDGeminiQt" / "SDGeminiQt.exe"
         if keep:
             worker=web_pool.Gemini(exe,path)
@@ -491,7 +514,7 @@ def reply(profile, key, prompts, release, *, image_paths=()):
         attempted=set()
         output=[None]*len(prompts)
         challenges=("challenge","verification","verify")
-        errors={"image_login":"Cần đăng nhập để đính kèm ảnh.","attachment":"Phiên Web không nhận được ảnh đính kèm.",
+        errors={"image_login":"Phiên khách yêu cầu đăng nhập để đính kèm ảnh. Hãy đăng nhập trong Hồ sơ Web.","attachment":"Phiên Web không nhận được ảnh đính kèm.",
                 "invalid_response":"Phản hồi AI không hợp lệ.","draft":"Có bản nháp chưa gửi. Kiểm tra hồ sơ Web.",
                 "timeout":"Quá thời gian chờ phản hồi.","offline":"Mất kết nối.","network":"Lỗi kết nối.",
                 "browser":"Không đồng bộ được hồ sơ Web.","expired":"Phiên đã hết hạn.","full":"Hội thoại đã đầy.",
@@ -557,7 +580,7 @@ def reply(profile, key, prompts, release, *, image_paths=()):
             state.sync()
             for slot in set(wave):
                 failure=failures.get(slot,"ok")
-                if failure!="stale":
+                if failure not in ("stale","image_login"):
                     if failure!="ok" or float(state.value(f"until/{slot}",0))<=time.time():
                         _health(state,slot,failure)
                 if failure!="ok":attempted.add(slot)
@@ -565,6 +588,9 @@ def reply(profile, key, prompts, release, *, image_paths=()):
                 raise incomplete(PROVIDERS[key][0]+" yêu cầu xác minh trong Hồ sơ Web.")
             for slot,status in failures.items():
                 if status=="stale":continue
+                if status=="image_login":
+                    # A guest upload restriction is not a failure of text chat.
+                    raise incomplete(PROVIDERS[key][0]+" · "+errors[status])
                 last_error=status
                 others=available_sources(state,accounts,attempted)
                 # A quota scoped to one account (or the guest) does not disable fresh logins.
@@ -599,7 +625,7 @@ class WebChecks:
                 if not (path/"Default").is_dir():
                     status = "guest"
                 else:
-                    with self.gate, exclusive(path.with_suffix(".lock")), browser(path) as (host,control):
+                    with self.gate, exclusive(path.with_suffix(".lock")), browser(path,minimized=key==CHAT) as (host,control):
                         status,_ = tab_request(host,control,key,None,False)
                         if status=="ready" and action=="login":_health(state_file(self.profile,key),slot,"ok")
                         if status == "ready" and float(state_file(self.profile,key).value(f"until/{slot}",0)) > time.time():

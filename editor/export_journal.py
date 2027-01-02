@@ -53,6 +53,22 @@ def output_size(process):
         return 0
 
 
+class ExportStallError(TimeoutError):
+    """The encoder watchdog saw no forward progress."""
+
+
+class ExportProcessError(RuntimeError):
+    # Windows termination statuses and the signed -9/-11 exits used by FFmpeg.
+    RETRY_CODES = {0xC0000005, 0xC0000409, 0xFFFFFFF7, 0xFFFFFFF5, 0xC0000017, 0xC000009A}
+
+    def __init__(self, code, detail, frame=0, stamp="?"):
+        self.returncode = code
+        self.recoverable = code & 0xffffffff in self.RETRY_CODES
+        hint = " Kiểm tra bộ nhớ và trình điều khiển mã hóa." if self.recoverable else ""
+        super().__init__(f"FFmpeg dừng với mã {code} (0x{code & 0xffffffff:08X}).{hint} "
+                         f"Khung cuối {frame}, thời gian {stamp}.\n{detail.strip()}")
+
+
 class Journal:
     def __init__(self, callback, cancel, destination, duration):
         self.callback = callback
@@ -63,6 +79,7 @@ class Journal:
         self.progress_callback = None
         self.direct = False
         self.frames = 0
+        self.out_time = "?"
         self.floor = 15
         self.last_detail = monotonic()
         self.last_percent = 14
@@ -82,6 +99,7 @@ class Journal:
         frame, timestamp, _ = progress_point(values)
         seconds = timestamp / 1_000_000
         self.frames = max(self.frames, frame)
+        self.out_time = values.get("out_time", self.out_time)
         pct = max(self.pct, min(95, self.floor + round(seconds * (95-self.floor)*1000 / self.duration)))
         self.pct = pct
         if self.progress_callback:
@@ -161,5 +179,5 @@ class Journal:
             if self.cancel and self.cancel.is_set():
                 raise CancelledError("Đã hủy xuất video.")
             if state["stalled"]:
-                raise TimeoutError(state["stalled"])
+                raise ExportStallError(state["stalled"])
         return finish

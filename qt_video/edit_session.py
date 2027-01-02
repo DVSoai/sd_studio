@@ -182,6 +182,12 @@ class EditSession(QObject):
                 self.ready=True
                 self.viewport()
                 if self.quitting:self.proc.write(b"close\n")
+            elif line == b"review-settings":
+                if getattr(self.shell, "prefs", None) is None:
+                    self.shell.review_settings_owner = self
+                else:
+                    self.shell.prefs.finished.connect(self.refresh_review_settings)
+                self.shell.open_settings(3)
             elif line.startswith(b"mcp "):
                 try:
                     seq,reply=json.loads(line[4:])
@@ -191,6 +197,10 @@ class EditSession(QObject):
                     continue
             elif line==b"close-cancelled":
                 self.quitting=False
+
+    def refresh_review_settings(self, *_):
+        if self.ready and not self.quitting:
+            self.proc.write(b"review-settings-changed\n")
 
     def viewport(self):
         if not self.proc or not self.ready:return

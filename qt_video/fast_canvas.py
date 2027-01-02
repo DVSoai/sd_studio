@@ -398,7 +398,7 @@ class Preview(QWidget):
         finally:p.end()
 
     def render_layers(self,p):
-        p.fillRect(self.rect(),QColor("#0b0d12"))
+        p.fillRect(self.rect(),QColor("#0b0d13"))
         c=self.page.options
         r=QRectF(self.rect())
         size=self.image.size()

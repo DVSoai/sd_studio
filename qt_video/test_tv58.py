@@ -1,6 +1,7 @@
 """TV05–TV08 catalogue regressions, no network or account required."""
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
@@ -148,7 +149,10 @@ class CatalogUi(unittest.TestCase):
                 def finish():
                     req,callback=next(c.args[:2] for c in reversed(p.request.call_args_list) if c.args[0]["action"].endswith("-page"))
                     callback(batch((req["page"]-1)*16))
-                    QTest.qWait(530)
+                    # The 400 ms minimum spinner delay is not a callback deadline on a busy Qt loop.
+                    deadline = time.monotonic() + 3
+                    while p.catalog_pending and time.monotonic() < deadline:
+                        QTest.qWait(20)
                     self.assertFalse(p.catalog_pending)
                 p.load()
                 finish()

@@ -52,7 +52,9 @@ def voices(d,engine,url,data):
         return [dict(id="vi-VN-"+i+"Neural",language="vi-VN",name=n,gender=g)
                 for i,n,g in [("HoaiMy","Hoài My","female"),("NamMinh","Nam Minh","male")]]
     root=Path(getattr(d.shell,"icons","bin/Release/action-icons")).parent
-    for path in (root,Path(sys.executable).parent,Path(__file__).resolve().parents[1]/"bin/Release"):
+    launcher=getattr(getattr(d.shell,"projects",None),"exe",None)
+    release=Path(launcher or sys.executable).resolve().parent
+    for path in (root,release,Path(sys.executable).parent,Path(__file__).resolve().parents[1]/"bin/Release"):
         file=path/"capcut-voice-catalog.json"
         if file.is_file():
             return [dict(v,language=v["locale"]) for v in decode(file.read_text("utf-8-sig"),[])]

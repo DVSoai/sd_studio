@@ -9,7 +9,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Timer
-from urllib.parse import urlsplit,parse_qs
+from urllib.parse import urlsplit,parse_qs,urljoin
 from uuid import uuid4
 import requests
 from bs4 import BeautifulSoup
@@ -194,6 +194,52 @@ def hongguo_tag_page(root,read,rows,more,topics,page):
     return dict(series=items[start:start+16],topics=list(topics.values()),hasNext=more or len(items)>start+16)
 
 
+def hongguo_web_episodes(sid):
+    """Use only public, numbered links published on the series detail page."""
+    if not re.fullmatch(r"[0-9]{8,24}",sid):
+        raise ValueError("Mã bộ phim Hồng quả không hợp lệ.")
+    response=requests.get(H+"/detail",params={"series_id":sid},timeout=25)
+    response.raise_for_status()
+    html=response.content.decode("utf8","replace")
+    source=html.replace('\\"','"')
+    count=re.search(r'"accessible_episode_cnt"\s*:\s*(\d+)',source)
+    limit=int(count[1]) if count else None
+    ids=re.search(r'"vid_list"\s*:\s*\[([^\]]*)\]',source)
+    order=re.findall(r"""["'](\d{1,19})["']""",ids[1]) if ids else []
+    rows={}
+    seen=set()
+    for link in BeautifulSoup(html,"html.parser").select("a[href]"):
+        address=urljoin(H+"/",link["href"])
+        match=re.fullmatch(re.escape(H+"/player/"+sid)+r"(?:/([0-9]+))?/?",address)
+        if not match or address in seen:
+            continue
+        vid=match[1]
+        label=link.get_text(" ",strip=True)+" "+link.get("aria-label","")
+        index=re.search(r"第\s*(\d+)\s*集",label)
+        if vid and order and vid not in order:
+            continue
+        number=order.index(vid)+1 if vid and order else int(index[1]) if index else len(rows)+1
+        if number<1 or (limit is not None and number>limit):
+            continue
+        seen.add(address)
+        rows.setdefault(number,dict(number=number,address=address,title=link.get_text(strip=True),
+                                    durationSeconds=0,requireFull=False))
+    return [rows[key] for key in sorted(rows)]
+
+
+def hongguo_public_mp4(player):
+    if not re.fullmatch(re.escape(H)+r"/player/[0-9]{8,24}(?:/[0-9]+)?/?",player):
+        raise ValueError("Cần liên kết phát công khai của Hồng quả.")
+    response=requests.get(player,timeout=25)
+    response.raise_for_status()
+    doc=BeautifulSoup(response.content,"html.parser",from_encoding="utf8")
+    for item in doc.select('meta[property="og:video"],video[src],video source[src]'):
+        url=urljoin(H+"/",item.get("content") or item.get("src") or "")
+        if url.startswith(H+"/") and urlsplit(url).path.lower().endswith(".mp4"):
+            return url
+    raise ValueError("Tập này chưa có MP4 công khai trên web Hồng quả.")
+
+
 def hongguo(release,root,q,cat,topic,page):
     if q:
         match=re.search(r"(?:^|series_id=|/player/)(\d{8,24})(?:$|[/?&#\s])",q)
@@ -365,6 +411,7 @@ def mango(q,cat,topic,page,scan):
 
 class Catalog:
     def __init__(self,release,root,translate,scan):
+        self.hongguo_web=False
         self.release,self.root,self.translate,self.scan=release,root,translate,scan
         self.cache=root/"title-translations.json" if os.getenv("SD_STUDIO_QT_VIDEO_TEST_STATE") else root.parent/"SD Studio"/"Downloads"/"state"/"title-translations.json"
 
@@ -378,7 +425,9 @@ class Catalog:
 
     def episodes(self,source,id,address,title):
         validate(source,id,address,title)
-        if source=="Hongguo":
+        if source=="Hongguo" and self.hongguo_web:
+            rows=hongguo_web_episodes(id)
+        elif source=="Hongguo":
             data=file_query(self.release,"hongguo-bridge","list",id)
             rows=[dict(number=int(e["index"]),title=e.get("title"),address=f"{H}/player/{id}/{e['id']}",
                        durationSeconds=e["duration"],requireFull=True) for e in data["episodes"] if not e.get("locked")]
@@ -446,7 +495,8 @@ class Catalog:
         # Only cache catalogue metadata, never signed stream resolutions or login fields.
         request={k:r[k] for k in ("action","source","id","address","title","query","category","page","topic","translate","genre") if k in r}
         if action in ("mango-page","wetv-page","iqiyi-page","hongguo-page","huolong-page"):request["search_revision"]=224
-        if drama:request["drama_revision"]=225
+        if drama:request["drama_revision"]=226
+        if episodes and self.hongguo_web and r.get("source")=="Hongguo":request["public_web"]=True
         if action=="mango-page":request["episode_labels"]=1
         if action in ("wetv-page","iqiyi-page"):request["native_batches"]=2
         key=hashlib.sha256(json.dumps([request,self.scan,self.translate],sort_keys=True).encode()).hexdigest()
@@ -667,6 +717,32 @@ def direct_mp4(url,dest,result,report):
             return
     raise ValueError("Không thể tải tiếp. Hãy thử lại.")
 
+def drama_mp4(url, result, report):
+    """Transfer an unlocked public MP4. HLS keeps the yt-dlp path."""
+    import time
+    headers = {"Referer": "https://www.dramaboxdb.com/",
+               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+               "Accept-Encoding": "identity"}
+    with requests.get(url, headers=headers, stream=True, timeout=30) as response:
+        response.raise_for_status()
+        total = int(response.headers.get("Content-Length") or 0)
+        previous = 0
+        tick = time.monotonic()
+        with result.open("xb") as output:
+            for block in response.iter_content(131072):
+                output.write(block)
+                now = time.monotonic()
+                elapsed = now - tick
+                if elapsed >= .2:
+                    count = output.tell()
+                    speed = (count-previous)/elapsed
+                    eta = int((total-count)/speed) if total > count and speed > 0 else "NA"
+                    report(f"drama {count} {total} NA {speed} {eta}")
+                    previous, tick = count, now
+            if total and output.tell() != total:
+                raise ValueError("Tệp DramaBox chưa đủ dữ liệu.")
+
+
 def fragment_folder(job):
     import hashlib
     target=Path(job["Path"])
@@ -731,6 +807,8 @@ def transfer(release,j,report):
         result=Path(stage)/"result.mp4"
         if source=="Video" and u.path.lower().endswith(".mp4"):
             direct_mp4(url,dest,result,report)
+        elif source=="Hongguo" and j.get("PublicWeb"):
+            direct_mp4(hongguo_public_mp4(url),dest,result,report)
         elif source=="Hongguo":
             vid=u.path.rstrip("/").split("/")[-1]
             run(node(release,"hongguo-bridge",vid,result,expected,height),600,report)
@@ -788,19 +866,23 @@ def transfer(release,j,report):
                     raise ValueError("Tập chưa có luồng phát công khai.")
                 url=media["url"]
                 expected=media.get("duration") or expected
-            resume=fragment_options(j,url)
-            try:
-                run(opts+resume+["--ffmpeg-location",release/"HongguoBridge","--newline","--progress","--progress-delta","0.25",
-                      "--progress-template","download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s",
-                      "-f",fmt,"-S",(f"res:{height}" if height else "res")+",vcodec:h264,acodec:aac","--merge-output-format","mp4",
-                      "--remux-video","mp4","--paths",stage,"--output","result.%(ext)s","--",url],1800,report)
-            except ValueError as exc:
-                if source=="Huolong" and re.search("not available in your (country|region|area)|geo.?restrict(ed|ion)|region.?restricted|仅限中国大陆|您所在区域暂无此内容版权|所在地区无法播放",str(exc),re.I):
-                    from huolong_region import RegionError
-                    raise RegionError() from exc
-                if source!="BiliBili" or not re.search("unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",str(exc),re.I):
-                    raise
-                bili_public(url,quality,result)
+            if source=="DramaBox" and media.get("direct"):
+                drama_mp4(url,result,report)
+            else:
+                from transfer_metrics import DRAMA_PROGRESS
+                resume=fragment_options(j,url)
+                try:
+                    run(opts+resume+["--ffmpeg-location",release/"HongguoBridge","--newline","--progress","--progress-delta","0.25",
+                          "--progress-template",DRAMA_PROGRESS if source=="DramaBox" else "download:SD_PROGRESS %(progress._percent_str)s %(progress._speed_str)s",
+                          "-f",fmt,"-S",(f"res:{height}" if height else "res")+",vcodec:h264,acodec:aac","--merge-output-format","mp4",
+                          "--remux-video","mp4","--paths",stage,"--output","result.%(ext)s","--",url],1800,report)
+                except ValueError as exc:
+                    if source=="Huolong" and re.search("not available in your (country|region|area)|geo.?restrict(ed|ion)|region.?restricted|仅限中国大陆|您所在区域暂无此内容版权|所在地区无法播放",str(exc),re.I):
+                        from huolong_region import RegionError
+                        raise RegionError() from exc
+                    if source!="BiliBili" or not re.search("unable to download video data|requested format is not available|fragment .*not found|connection reset|timed out|incomplete read",str(exc),re.I):
+                        raise
+                    bili_public(url,quality,result)
         info=json.loads(run([release/"HongguoBridge"/"ffprobe.exe","-v","error","-select_streams","v:0",
                              "-show_entries","stream=duration,width,height:format=duration","-of","json",result],30))
         if not info["streams"]:

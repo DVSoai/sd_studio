@@ -1,12 +1,34 @@
 // Public Vietnamese DramaBox catalog. Resolve media again at download time.
 const base='https://www.dramaboxdb.com', vi=base+'/vi';
-const headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Accept-Language':'vi-VN,vi;q=0.9,en;q=0.7',Referer:base+'/'};
+const headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36','Accept-Language':'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',Referer:base+'/'};
 async function load(path){
   const res=await fetch(base+path,{headers,signal:AbortSignal.timeout(14000)});
   if(!res.ok) throw Error('DramaBox HTTP '+res.status+(res.status===404?' · Phim đã chuyển hoặc gỡ.':''));
   const raw=(await res.text()).match(/id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
   if(!raw) throw Error('Không đọc được trang DramaBox.');
   return JSON.parse(raw[1]).props.pageProps;
+}
+// /watch can be an incomplete landing page. Prefer the public Vietnamese movie
+// page's own Next data, and never retry a VIP or region denial via another route.
+async function movie(id){
+  if(!/^\d{1,20}$/.test(id))throw Error('Mã phim không hợp lệ.');
+  try{
+    const home=await fetch(vi+'/',{headers,signal:AbortSignal.timeout(15000)});
+    if(!home.ok)throw Error('Không đọc được trang chủ.');
+    const build=(await home.text()).match(/_next\/static\/([\w-]+)\/_buildManifest\.js/)?.[1];
+    if(!build)throw Error('Không tìm thấy phiên bản trang.');
+    const res=await fetch(base+'/_next/data/'+build+'/vi/movie/'+id+'.json',{
+      headers:{'User-Agent':headers['User-Agent'],Accept:'application/json,text/plain,*/*',Referer:vi+'/movie/'+id},
+      signal:AbortSignal.timeout(15000)
+    });
+    if(res.status===401||res.status===403||res.status===429)throw Object.assign(Error('DramaBox HTTP '+res.status),{denied:true});
+    if(res.ok){
+      const data=(await res.json())?.pageProps;
+      if(data?.bookInfo && !data.__N_REDIRECT &&
+         (data.bookInfo.vnBlocked || data.chapterList?.length))return data;
+    }
+  }catch(error){if(error.denied)throw error;}
+  return load('/vi/movie/'+id+'/watch');
 }
 function books(obj,out=new Map()){
   if(obj && typeof obj==='object'){
@@ -26,7 +48,7 @@ async function browse(kind,page,topic,q){
   const topics=(filters.types||[]).filter(t=>+t.id>0).map(t=>({slug:String(t.id),label:t.name}));
   const link=q.match(/^https?:\/\/(?:(?:www|m)\.)?dramaboxdb\.com\/(?:[a-z]{2}\/)?(?:movie|ep)\/(\d+)(?:[_/?#]|$)/);
   if(link||/^\d{6,20}$/.test(q)){
-    const film=await load('/vi/movie/'+(link?link[1]:q)+'/watch');
+    const film=await movie(link?link[1]:q);
     data=books(film.bookInfo);
   } else if(q){
     const path='/search?searchValue='+encodeURIComponent(q);
@@ -68,24 +90,24 @@ async function browse(kind,page,topic,q){
 async function main([action,a,b,c,d]){
   if(action==='browse') return browse(+a,+b,c,d||'');
   if(!/^\d{1,20}$/.test(a)) throw Error('Mã phim không hợp lệ.');
-  const film=await load('/vi/movie/'+a+'/watch');
+  const film=await movie(a);
   if(action==='cover')return books(film.bookInfo)[0]||{};
   const blocked=!!film.bookInfo?.vnBlocked;
   const rows=film.chapterList||film.bookInfo?.chapterList;
   if(!rows?.length) throw Error('DramaBox chưa trả danh sách tập.');
-  const locked=x=>!x.unlock||!(x.mp4||x.m3u8Url);
+  const locked=x=>!x.unlock||!(x.mp4?.trim()||x.m3u8Url?.trim());
   if(action==='episodes') return rows.map((x,i)=>{
-    const number=Number(x.index??i)+1;
-    return {number,address:vi+'/ep/'+a+'_watch/'+x.id+'_Episode-'+number,title:'Tập '+number+' · '+film.bookInfo.bookName,
-      durationSeconds:Number(x.duration||0)/1000,vip:!x.unlock,blocked:blocked&&locked(x),noStream:!!x.unlock&&locked(x)};
+    const number=Number(x.index)>=0 && x.index!=null ? Number(x.index)+1 : i+1;
+    return {number,address:vi+'/ep/'+a+'_watch/'+x.id+'_Episode-'+number,title:film.bookInfo.bookName.trim()+' · Tập '+number,
+      durationSeconds:Number(x.duration||0)/(x.duration>=1000?1000:1),vip:!x.unlock,blocked,noStream:!!x.unlock&&locked(x)};
   });
   if(action!=='media') throw Error('Yêu cầu không hợp lệ.');
   const x=rows.find(x=>String(x.id)===b);
   if(!x)throw Error('Không tìm thấy tập trên DramaBox.');
-  if(locked(x))return {vip:!x.unlock,blocked,noStream:!!x.unlock};
-  const url=new URL(x.mp4||x.m3u8Url);
+  if(blocked||locked(x))return {vip:!x.unlock,blocked,noStream:!!x.unlock};
+  const url=new URL(x.mp4?.trim()||x.m3u8Url.trim());
   if(url.protocol!=='https:'||url.port||url.username||url.password||!url.hostname.endsWith('.dramaboxdb.com'))throw Error('Địa chỉ video không hợp lệ.');
-  return {url:url.href,duration:Number(x.duration||0)/1000};
+  return {url:url.href,direct:!!x.mp4?.trim(),duration:Number(x.duration||0)/(x.duration>=1000?1000:1)};
 }
 main(process.argv.slice(2)).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e.message);process.exitCode=1});
 

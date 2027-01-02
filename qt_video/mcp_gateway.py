@@ -582,7 +582,7 @@ class McpGateway(QObject):
         if name == "project_info":
             return dict(info=s.edit_session.info())
         if name.startswith("preferences_"):
-            limits = {"review-density":(25,100),"review-rate":(50,200),"voiceover-speed":(50,200),"voiceover-gap-ms":(0,1000)}
+            limits = {"review-density":(25,100),"review-rate":(50,150),"voiceover-speed":(50,200),"voiceover-gap-ms":(0,1000)}
             if name=="preferences_update":
                 key, value = a["key"],a["value"]
                 lo,hi = limits[key]

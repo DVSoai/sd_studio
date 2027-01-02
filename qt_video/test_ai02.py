@@ -22,6 +22,32 @@ class WebCases(unittest.TestCase):
         self.profile=Profile(self.root,self.root)
         self.profile.saved.update({"voiceover-web-browsers":"2","voiceover-web-tabs":"4"})
 
+    def test_upload_login_does_not_block_guest_text(self):
+        f=self.root/"frame.jpg"
+        image=QImage(180,128,QImage.Format_RGB32)
+        image.fill(0xff00ff00)
+        self.assertTrue(image.save(str(f)))
+        with patch.object(web.WebWindow,"admit"), patch.object(web,"run_lane",
+                side_effect=[[("image_login","")],[("image_login","")],[("ok","42")]]) as run:
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError,"đăng nhập.*ảnh"):
+                    web.reply(self.profile,web.GEM,["color"],self.root,image_paths=[f])
+            self.assertEqual(web.reply(self.profile,web.GEM,["17+25"],self.root),["42"])
+            self.assertEqual(run.call_count,3)
+
+    def test_background_chromium_is_scoped(self):
+        exe=self.root/"Google"/"Chrome"/"Application"/"chrome.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        with patch.dict(os.environ,{"ProgramFiles":str(self.root)}),patch.object(subprocess,"Popen") as pop:
+            for hidden,mini in [(True,True),(True,False),(False,False)]:
+                web.launch(self.root/"session","about:blank",hidden,minimized=mini)
+                flags=pop.call_args.args[0]
+                self.assertEqual("--start-minimized" in flags,mini)
+                self.assertEqual("--headless=new" in flags,hidden and not mini)
+                self.assertEqual("--remote-debugging-address=127.0.0.1" in flags,hidden)
+                self.assertIn("--user-data-dir="+str(self.root/"session"),flags)
+
     def test_images(self):
         p=self.root/"image.png"
         img=QImage(10,6,QImage.Format_RGB32)

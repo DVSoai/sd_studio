@@ -29,9 +29,16 @@ class FastProjectTest(unittest.TestCase):
         save(self.p, dict(version=1, records=[], output=str(path)))
         host = SimpleNamespace(projects=SimpleNamespace(exe=root/"bin/Release/SD Studio.exe"))
         self.w = FastEdit(host)
-        self.addCleanup(self.w.deleteLater)
+        self.addCleanup(self.dispose_editor)
         self.w.load(self.p)
         self.w.add([str(path/f"{i}.mp4") for i in range(3)])
+
+    def dispose_editor(self):
+        from PySide6.QtCore import QEvent
+        # unittest has no outer Qt event loop to drain deferred deletes.
+        self.w.hide()
+        self.w.deleteLater()
+        self.app.sendPostedEvents(self.w, QEvent.Type.DeferredDelete)
 
     def test_names_dialog_per_film(self):
         from PySide6.QtWidgets import QDialog,QPlainTextEdit
@@ -88,7 +95,7 @@ class FastProjectTest(unittest.TestCase):
                 self.assertEqual(w.pending,[1,2] if resume else [])
                 self.assertEqual(w.cancelled,not resume)
                 self.assertEqual(w.records[0]["result"],"completed.mp4")
-                schedule.assert_called_once_with(0,w.next_job)
+                schedule.assert_called_once_with(0,w,w.next_job)
                 schedule.reset_mock()
         w.busy=False
 
@@ -594,6 +601,26 @@ class FastProjectTest(unittest.TestCase):
             QTest.mouseClick(t,Qt.LeftButton,Qt.NoModifier,QPoint(594,9))
             self.assertFalse(t.selected)
         self.assertFalse(t.grab().isNull())
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        from PySide6.QtCore import QEvent, QObject
+        # No application-wide event traffic before display or after hiding.
+        probe = QObject()
+        seen = []
+        original = FastEdit.eventFilter
+        def observe(page, obj, event):
+            if page is w and obj is probe and event.type() == QEvent.User:
+                seen.append(page.isVisible())
+            return original(page, obj, event)
+        with patch.object(FastEdit, "eventFilter", observe), patch.object(w, "toggle") as toggle:
+            self.app.sendEvent(probe, QEvent(QEvent.User))
+            for _ in range(2):
+                w.show()
+                self.app.sendEvent(probe, QEvent(QEvent.User))
+                QTest.keyClick(w.body, Qt.Key_Space)
+                w.hide()
+                self.app.sendEvent(probe, QEvent(QEvent.User))
+            self.assertEqual(seen, [True, True])
+            self.assertEqual(toggle.call_count, 2)
 
     def test_timeline_voice_bounds_and_undo(self):
         from PySide6.QtCore import QPointF

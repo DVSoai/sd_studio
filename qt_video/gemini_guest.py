@@ -73,16 +73,25 @@ SEND="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
 const b=document.querySelector('button.send-button,button[aria-label="Send message"],button[aria-label="Send"],button[aria-label="Gửi"]');
 if(!b||b.disabled||!b.getClientRects().length)return false;b.click();return true})()"""
 
-ATTACH="""(()=>{if(location.origin!=='https://gemini.google.com')return false;
- const buttons=[...document.querySelectorAll('button,[role=menuitem]')].filter(b=>b.getClientRects().length);
- const files=buttons.find(b=>/^(files|upload files|tệp|tải tệp lên)$/i.test(b.innerText.trim()));
+ATTACH=r"""(()=>{
+ if(location.origin!=='https://gemini.google.com')return false;
+ const editor=__EDITOR__;
+ if(!editor||editor.innerText.trim())return false;
+ const buttons=[...document.querySelectorAll('button,[role=button],[role=menuitem]')]
+    .filter(b=>b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden'
+       &&!b.closest('model-response,user-query,.user-query'));
+ const matches=(button,pattern)=>[button.getAttribute('aria-label'),button.title,button.innerText]
+    .some(s=>s&&pattern.test(s.trim()));
+ const files=buttons.find(b=>matches(b,/^(?:files|upload files?|upload from computer|tệp|tải tệp lên|tải lên từ máy tính)$/i));
+ const disabled=b=>b.disabled||b.getAttribute('aria-disabled')==='true';
+ if(buttons.some(b=>matches(b,/^(?:sign in to (?:try tools|upload|add files)|đăng nhập để (?:thử công cụ|tải|thêm tệp))/i)))return 'login';
  if(files){
-   if(files.disabled||files.getAttribute('aria-disabled')==='true')return 'login';
+   if(disabled(files))return 'login';
    files.click();return true;
  }
- const open=buttons.find(b=>/^(upload & tools|tải lên và công cụ|add files|thêm tệp)/i.test(b.getAttribute('aria-label')||''));
- if(open && open.getAttribute('aria-expanded')!=='true')open.click();
- return false})()"""
+ const open=buttons.find(b=>matches(b,/^(?:upload & tools|open input menu|tải lên và công cụ|mở trình đơn nhập|add files|thêm tệp)/i));
+ if(open&&!disabled(open)&&open.getAttribute('aria-expanded')!=='true'&&!document.querySelector('[role=menu]'))open.click();
+ return false})()""".replace("__EDITOR__",EDITOR)
 
 class Page(QWebEnginePage):
     pending=()

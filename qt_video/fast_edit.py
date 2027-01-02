@@ -132,8 +132,6 @@ class FastEdit(QStackedWidget,Tools):
         self.scan_pool.setMaxThreadCount(2)
         self.browser()
         self.workspace()
-        from PySide6.QtWidgets import QApplication
-        QApplication.instance().installEventFilter(self)
         self.speech_snapshot={key:self.speech_defaults(key) for key in self.modes}
         self.recent()
         self.setCurrentIndex(0)
@@ -532,6 +530,8 @@ class FastEdit(QStackedWidget,Tools):
             self.setCurrentIndex(0)
 
     def hideEvent(self,event):
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().removeEventFilter(self)
         self.player.pause()
         super().hideEvent(event)
 
@@ -1019,6 +1019,9 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
 
     def showEvent(self,event):
         super().showEvent(event)
+        # Only the visible editor needs page-wide Space and resize events.
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().installEventFilter(self)
         if hasattr(self,"output") and not self.busy:
             path=pref(state_folder(),"video-export-folder")
             if path:self.output.setText(path)
@@ -2036,7 +2039,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.run.setVisible(not busy)
         self.work.layout().activate()
         self.place_progress()
-        QTimer.singleShot(0,self.place_progress)
+        QTimer.singleShot(0,self,self.place_progress)
         self.timeline.setDisabled(busy)
         self.strip.selection_changed()
         self.see.setEnabled(False)
@@ -2162,7 +2165,7 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
                     self.pending.clear()
                     r["state"]="Đã dừng"
                 self.persist()
-                QTimer.singleShot(0,self.next_job)
+                QTimer.singleShot(0,self,self.next_job)
                 return
             r["state"]="Chờ AI" if r.get("waiting_for_ai") else "Lỗi"
             r["error"]=r.get("error") or self.tail or "Không xuất được video"
@@ -2170,5 +2173,5 @@ QPlainTextEdit{background:transparent;color:#e2efff;border:none;font:11px Consol
         self.label(self.job)
         self.sync_sound()
         self.persist()
-        QTimer.singleShot(0,self.next_job)
+        QTimer.singleShot(0,self,self.next_job)
 

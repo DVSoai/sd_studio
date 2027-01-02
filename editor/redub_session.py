@@ -246,6 +246,9 @@ class Session:
             self.bucket = {}
         self.history = self.bucket.get("history",[])
         self.pending = set(self.bucket.get("pending",[]))
+        self.redubbed = set(self.bucket.get("redubbed", []))
+        self.reasons = {int(k):v for k,v in self.bucket.get("ai_reasons", {}).items()
+                        if str(k).isdigit() and 0 <= int(k) < len(self.rows) and isinstance(v,str)}
         self.voices = {int(i):v for i,v in self.bucket.get("voices",{}).items()}
         self.saved = list(self.rows)
         self.base = None
@@ -273,6 +276,8 @@ class Session:
     def capture(self,label):
         item = dict(label=label, date=datetime.now().strftime("%d/%m %H:%M:%S"),
                     texts=[t for a,b,t in self.saved], pending=sorted(self.bucket.get("pending",[])),
+                    redubbed=self.bucket.get("redubbed", []),
+                    ai_reasons=self.bucket.get("ai_reasons", {}),
                     voices=self.bucket.get("voices",{}))
         if self.fast:
             item["artifact"] = self.artifact
@@ -408,11 +413,19 @@ class Session:
         if restore is not None:
             self.rows = restored
             self.pending = set(state["pending"])
+            self.redubbed = set(state.get("redubbed", []))
+            self.reasons = {int(k):v for k,v in state.get("ai_reasons", {}).items()}
             self.voices = {int(i):v for i,v in state["voices"].items()}
         self.base = None
         self.pending.difference_update(indices)
+        self.redubbed.difference_update(self.pending)
+        self.redubbed.update(indices)
+        for i in indices:
+            self.reasons.pop(i,None)
         self.saved = list(self.rows)
-        self.bucket = dict(key=self.key,pending=sorted(self.pending),voices={str(k):v for k,v in self.voices.items()})
+        self.bucket = dict(key=self.key, pending=sorted(self.pending), redubbed=sorted(self.redubbed),
+                           ai_reasons={str(k):v for k,v in self.reasons.items()},
+                           voices={str(k):v for k,v in self.voices.items()})
         label = "Khôi phục" if restore is not None else f"Tạo lại {len(indices)} câu" if wav else "Lưu phụ đề"
         entry = self.capture(label)
         changed = [(a,old,new) for (a,_,old),(_,_,new) in zip(before,self.rows) if old != new]

@@ -6,6 +6,10 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QComboBox,QLineEdit,QPlainTex
 from general_settings import button,label,row
 from dubbing_settings import Dubbing,ENGINES,ONLINE,decode
 
+def profile_id(value):
+    return {"visual_video_review":"visual_scenes"}.get(value,value)
+
+
 class Review(Dubbing):
     prefix="review-"
     page_index=3
@@ -26,7 +30,7 @@ class Review(Dubbing):
         self.pending_tags=[]
         d.review_nav.setContentsMargins(0,5,0,0)
         for tabs,widths,buttons in [
-            (["Cục bộ","Trực tuyến","Nhịp review","Thể loại, ngữ cảnh"],[77,96,106,142],self.primary),
+            (["Cục bộ","Trực tuyến","Nhịp review","Thể loại ngữ cảnh"],[77,96,106,142],self.primary),
             (["Viết lời dẫn","Giọng đọc"],[101,94],self.secondary)]:
             for i,(name,width) in enumerate(zip(tabs,widths)):
                 b=button(name,lambda j=i,sub=buttons is self.secondary:self.select(j,sub))
@@ -122,7 +126,7 @@ class Review(Dubbing):
             spin.setFixedHeight(38)
             if i==2:spin.setSpecialValueText("0 ms · Liền mạch")
             self.timing.append(spin)
-        f.addRow(label("Ở mức 70%, khoảng 30% mỗi đoạn dành cho hình ảnh và tiếng gốc. Giảm để nói ít hơn. Mức 100% ưu tiên lời kể liền mạch. Mật độ không đổi tốc độ giọng hoặc thời lượng video.","hint"))
+        f.addRow(label("Ở mức 70%, khoảng 30% mỗi đoạn dành cho hình ảnh và tiếng gốc. Giảm để nói ít hơn. Mức 100% ưu tiên lời kể liền mạch. Mặc định không chèn nghỉ giữa các phần, giọng vẫn ngắt theo dấu câu. Mật độ không đổi tốc độ giọng hoặc thời lượng video.","hint"))
         info=label("","hint")
         def update():
             a,b,c,h=[s.value() for s in self.timing]
@@ -141,7 +145,12 @@ class Review(Dubbing):
         path=root/"review_context_catalog.json"
         if not path.is_file():path=Path(__file__).resolve().parents[3]/"editor/review_context_catalog.json"
         catalog=json.loads(path.read_text("utf-8"))
-        self.templates={v["id"]:v for v in sorted(catalog,key=lambda v:v["id"]!="visual_scenes")}
+        self.templates={v["id"]:v for v in sorted(catalog,key=lambda v:v["id"]!="chinese_movie_story")}
+        # Normalize only the dialog's view. Opening settings must not rewrite
+        # saved profiles or append obsolete choices to the generic combo box.
+        style=profile_id(self.d.values.get("review-style"))
+        self.d.values={**self.d.values,"review-tone":"",
+                       "review-style":style if style in self.templates else "chinese_movie_story"}
         self.value("context-profiles","")
         create=button("Tạo hồ sơ…",lambda:self.profiles(True))
         create.setIcon(self.d.shell.icon("add"))
@@ -154,21 +163,22 @@ class Review(Dubbing):
         actions=row(create,manage,sample,None)
         actions.layout().setSpacing(11)
         f.addRow(actions)
-        self.style=self.d.field("review-style","Thể loại",catalog[1]["id"],{v["id"]:v["name"] for v in self.templates.values()})
-        self.tone=self.d.field("review-tone","Phong cách","",{"":"Theo hồ sơ ngữ cảnh","neutral":"Trung lập","dramatic":"Kịch tính"})
+        self.style=self.d.field("review-style","Thể loại","chinese_movie_story",{v["id"]:v["name"] for v in self.templates.values()})
+        self.tone=self.d.field("review-tone","Phong cách","",{"":"Theo hồ sơ ngữ cảnh"})
+        self.tone.setAccessibleName("Phong cách viết review")
+        self.tone.setToolTip("Dùng văn phong của hồ sơ đang chọn, giữ nhịp đọc gọn, đều và tự nhiên.")
         details=label("","hint")
         details.setWordWrap(True)
         def describe():
             item=self.templates.get(self.style.currentData(),{})
-            tone={"neutral":"Giữ giọng kể trung lập.","dramatic":"Nhấn mạnh kịch tính theo diễn biến có thật."}.get(self.tone.currentData(),"Giữ phong cách trong hồ sơ ngữ cảnh.")
-            details.setText(item.get("description","")+"\n"+tone)
+            details.setText(item.get("description","")+" Follow the selected review_context; no additional tone override.")
         self.style.currentIndexChanged.connect(describe)
         self.tone.currentIndexChanged.connect(describe)
         describe()
         f.addRow(details)
         self.notes=QPlainTextEdit()
         self.notes.setAccessibleName("Ngữ cảnh viết review")
-        self.d.bind("review-context",catalog[1]["notes"],self.notes.toPlainText,self.notes.setPlainText)
+        self.d.bind("review-context",self.templates[self.style.currentData()]["notes"],self.notes.toPlainText,self.notes.setPlainText)
         self.notes.textChanged.connect(self.d.changed)
         self.notes.setMinimumHeight(165)
         self.notes.setMaximumHeight(313)
@@ -194,7 +204,7 @@ class Review(Dubbing):
     def show_profile(self,*_):
         saved=decode(self.data["context-profiles"],{})
         name=next((k for k,v in saved.items() if isinstance(v,dict)
-                   and v.get("id")==self.style.currentData() and v.get("tone","")==self.tone.currentData()
+                   and profile_id(v.get("id"))==self.style.currentData()
                    and v.get("notes")==self.notes.toPlainText().strip()),"") if isinstance(saved,dict) else ""
         self.selected_profile.setText("Hồ sơ đã chọn · "+name)
         self.selected_profile.setVisible(bool(name))
@@ -281,7 +291,7 @@ class ReviewProfiles(QDialog):
         if new:self.create()
         else:
             for i,v in enumerate(self.entries):
-                if v.get("notes")==self.body() and v.get("id")==self.genre.currentData():
+                if v.get("notes")==self.body() and profile_id(v.get("id"))==self.genre.currentData():
                     self.choices.setCurrentRow(i)
                     break
         self.buttons()
@@ -316,7 +326,7 @@ class ReviewProfiles(QDialog):
         if i<0:return
         v=self.entries[i]
         self.name.setText(list(self.saved)[i] if i<len(self.saved) else "")
-        self.genre.setCurrentIndex(max(0,self.genre.findData(v.get("id"))))
+        self.genre.setCurrentIndex(max(0,self.genre.findData(profile_id(v.get("id")))))
         self.tone.setCurrentIndex(max(0,self.tone.findData(v.get("tone",""))))
         self.notes.setPlainText(v.get("notes",""))
         self.buttons()

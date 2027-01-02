@@ -66,6 +66,11 @@ class Review221(TestCase):
             self.assertEqual(plot_notes(opts,None),"Mở đầu\nKết thúc")
             self.assertIn("kết",ask.call_args.args[-1])
         self.assertIn("Infer the genre",review_direction(opts))
+        from dataclasses import replace
+        for legacy in ("genre","neutral","dramatic"):
+            restored=replace(opts,tone=legacy)
+            self.assertEqual(restored.tone,"")
+            self.assertEqual(restored.context,opts.context)
 
     def test_preview_and_export_peaks(self):
         edge=SimpleNamespace(effect="flash_white",params={"curve":2})

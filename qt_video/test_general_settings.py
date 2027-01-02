@@ -1,13 +1,15 @@
 import base64,json,unittest
 from PySide6.QtWidgets import QApplication,QWidget,QListWidget
 from PySide6.QtGui import QIcon
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt,QEvent
 from general_settings import Settings
 
 class Tests(unittest.TestCase):
     def setUp(self):
         self.app=QApplication.instance() or QApplication([])
         self.shell=QWidget()
+        self.addCleanup(self.app.sendPostedEvents,self.shell,QEvent.Type.DeferredDelete)
+        self.addCleanup(self.shell.deleteLater)
         self.shell.icon=lambda *_:QIcon()
         self.sent=[]
         self.d=Settings(self.shell,dict(settings={"comic-font-size":"18","comic-ai-mode":"local"},
@@ -149,12 +151,16 @@ class Tests(unittest.TestCase):
         d=self.d
         d.nav.setCurrentRow(3)
         r=d.review
+        self.assertEqual([r.style.itemData(i) for i in range(r.style.count())],
+                         ["chinese_movie_story","street_food_south_asia","visual_scenes"])
+        self.assertEqual(r.tone.count(),1)
+        self.assertEqual(r.tone.currentData(),"")
+        self.assertEqual(r.tone.accessibleName(),"Phong cách viết review")
         def save():
             w=self.app.activeModalWidget()
             w.name.setText("Thử")
             w.notes.setPlainText("Lời dẫn")
-            w.genre.setCurrentIndex(0)
-            w.tone.setCurrentIndex(1)
+            w.genre.setCurrentIndex(w.genre.findData("visual_scenes"))
             w.save.click()
         QTimer.singleShot(0,save)
         r.profiles(True)
@@ -438,8 +444,12 @@ class Tests(unittest.TestCase):
             v.fetch.click()
             loop=QEventLoop()
             v.worker.finished.connect(loop.quit)
-            QTimer.singleShot(12000,loop.quit)
+            deadline=QTimer(loop)
+            deadline.setSingleShot(True)
+            deadline.timeout.connect(loop.quit)
+            deadline.start(12000)
             loop.exec()
+            deadline.stop()
         self.assertEqual(v.pickers[False][-1].currentData(),"demo",d.msg.text())
         d.submit()
         payload=json.loads(base64.b64decode(self.sent[-1].split()[1]))

@@ -99,6 +99,12 @@ class EditorHost(QObject):
         words = line.split()
         if not words:
             return
+        if words == ["review-settings-changed"]:
+            from review_dialog import ReviewDialog
+            for dialog in self.editor.findChildren(ReviewDialog):
+                if dialog.isVisible() and not dialog.dubbing:
+                    dialog.refresh_settings()
+            return
         if words[0] == "view" and len(words) == 4:
             active = words[3] == "1"
             if not active:

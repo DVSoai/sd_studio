@@ -23,6 +23,7 @@ QDialog#sdDub QPushButton {background:#18243e;color:#dbe7ff;border:1px solid #30
 QDialog#sdDub QPushButton:hover {border-color:#93a2ff;background:#233155}
 QDialog#sdDub QPushButton:checked,QDialog#sdDub QPushButton#primary {color:white;background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6569f5,stop:1 #7038e9);border-color:#9895ff}
 QDialog#sdDub QPushButton#primary:disabled,QDialog#sdDub QPushButton:disabled {background:#141b2c;color:#67758d;border-color:#202b42}
+QDialog#sdDub QPushButton[redubAction=true] {min-height:22px}
 QDialog#sdDub QPushButton#filter {border-radius:1px;min-width:56px}
 QDialog#sdDub QFrame#card {background:#131c30;border:1px solid #222f49;border-radius:12px}
 QDialog#sdDub QFrame#card[active=true] {background:#182442;border:2px solid #8b95ff}
@@ -161,17 +162,15 @@ class CueEdit(QDialog):
                                       (model,"profile:"+path.parent.name,locale))
         self.speed = QSpinBox(minimum=50,maximum=150,singleStep=5,value=speed,suffix="%")
         line(layout,QLabel("Giọng đọc"),self.pick,QLabel("Tốc độ"),self.speed,None,count)
-        self.save = button("Lưu câu này",self.accept)
-        self.generate = button("↻ Lưu && Tạo lại âm lồng",lambda:self.done(2),True)
+        self.save = button("Áp dụng",self.accept,True)
         history = session.history
         first = history[0]["texts"][i] if history else session.saved[i][2]
         line(layout,button("↺ Về câu gốc",lambda:self.content.setPlainText(first)),None,
-             button("Hủy",self.reject),self.save,self.generate)
+             button("Hủy",self.reject),self.save)
         def update():
             value = self.content.toPlainText().strip()
             count.setText(f"{len(value)} ký tự · {len(value.split())} từ")
             self.save.setEnabled(bool(value))
-            self.generate.setEnabled(bool(value))
         self.content.textChanged.connect(update)
         update()
 
@@ -207,10 +206,15 @@ class DubbingDialog(QDialog):
         self.track.setCurrentIndex(initial)
         self.track.setVisible(len(tracks)>1)
         self.track.activated.connect(self.switch)
+        self.proof = button("✨  Sửa bằng AI",self.open_ai,True)
+        self.proof.setToolTip("Rà soát toàn bộ phụ đề bằng nguồn AI có API Key")
+        self.pulse = QTimer(self,interval=420)
+        self.pulse.timeout.connect(self.tick_pulse)
+        self.pulse_step = 0
         self.history_btn = button("◷ Lịch sử",self.history)
         self.history_btn.setToolTip("Xem lịch sử thay đổi & hoàn tác về bản gốc hoặc bản sửa trước")
         line(layout,QLabel("Chỉnh sửa phụ đề & Lồng tiếng · "+self.session.title,objectName="title"),
-             None,self.track,self.history_btn)
+             None,self.track,self.proof,self.history_btn)
         layout.addWidget(QLabel("Bấm mốc thời gian để nghe, tua nhanh đến đoạn cần sửa, và tạo lại âm lồng riêng cho từng câu.",objectName="hint"))
         scrub = QFrame(objectName="card")
         bar = QHBoxLayout(scrub)
@@ -223,6 +227,7 @@ class DubbingDialog(QDialog):
         self.jump = QLineEdit(placeholderText="00:03:12")
         self.jump.setFixedWidth(116)
         self.jump.returnPressed.connect(self.go)
+        self.jump.setStyleSheet("min-height:24px")
         self.jump.setFixedHeight(40)
         for w in (self.slider,self.time,self.jump,button("Nhảy tới",self.go)):
             bar.addWidget(w)
@@ -234,7 +239,10 @@ class DubbingDialog(QDialog):
         self.loading.hide()
         layout.addWidget(self.loading)
         self.search = QLineEdit(placeholderText="Tìm câu thoại…")
-        self.search.setFixedSize(280,40)
+        self.search.setStyleSheet("min-height:24px")
+        self.search.setFixedHeight(40)
+        self.search.setMaximumWidth(233)
+        self.search.setMinimumWidth(120)
         self.time.setMinimumWidth(106)
         self.search.textChanged.connect(lambda:self.show_page(0))
         self.all = button("",lambda:self.filter(False))
@@ -243,10 +251,13 @@ class DubbingDialog(QDialog):
         self.edited.setObjectName("filter")
         self.all.setCheckable(True)
         self.edited.setCheckable(True)
+        self.redubbed = button("",lambda:self.filter("redubbed"))
+        self.redubbed.setObjectName("filter")
+        self.redubbed.setCheckable(True)
         self.prev = button("‹ Trước",lambda:self.show_page(self.page-1))
         self.next = button("Sau ›",lambda:self.show_page(self.page+1))
         self.counter = QLabel()
-        line(layout,self.search,self.all,self.edited,None,self.prev,self.counter,self.next)
+        line(layout,self.search,self.all,self.edited,self.redubbed,None,self.prev,self.counter,self.next).setStretch(0,2)
         self.scroll = QScrollArea(widgetResizable=True)
         self._wheel_after = 0
         self.scroll.viewport().installEventFilter(self)
@@ -259,8 +270,11 @@ class DubbingDialog(QDialog):
         self.save.setMinimumSize(96,36)
         self.batch = button("",lambda:self.generate(set(self.session.pending)),True)
         self.batch.setMinimumSize(186,36)
+        self.batch.setProperty("redubAction",True)
         close = button("Đóng",self.reject)
         close.setMinimumSize(66,36)
+        for action in (close,self.save,self.batch):
+            action.setFixedHeight(36)
         line(layout,self.status,close,self.save,self.batch).setStretch(0,1)
         self.reset()
 
@@ -281,6 +295,7 @@ class DubbingDialog(QDialog):
     def reset(self):
         self.player.stop()
         self.player.setSource(QUrl())
+        self.stop_pulse()
         self.recent.clear()
         self.slider.setMaximum(self.session.duration)
         self.status.setText(f"Sẵn sàng · {len(self.session.rows)} câu phụ đề trong lớp «{self.session.name}».")
@@ -296,6 +311,7 @@ class DubbingDialog(QDialog):
         if selected:
             focus = next((i for i,c in enumerate(self.session.texts) if c.id==selected),focus)
         self.seek(self.session.rows[focus][0],focus)
+        self.jump.clear()
 
     def discard(self):
         return (self.session.rows == self.session.saved and self.session.pending == set(self.session.bucket.get("pending",[]))) or QMessageBox.question(self,"Chưa lưu","Bỏ các câu vừa sửa chưa lưu?")==QMessageBox.Yes
@@ -310,14 +326,15 @@ class DubbingDialog(QDialog):
     def filter(self,edited):
         self.only = edited
         self.all.setChecked(not edited)
-        self.edited.setChecked(edited)
+        self.edited.setChecked(edited is True)
+        self.redubbed.setChecked(edited=="redubbed")
         self.show_page(0)
 
     def show_page(self,page):
         s = self.session
         query = self.search.text().strip().casefold()
         items = [i for i,(_,_,text) in enumerate(s.rows)
-                 if (not self.only or i in s.pending) and
+                 if (not self.only or i in (s.redubbed if self.only=="redubbed" else s.pending)) and
                  (not query or query in text.casefold() or query in s.original(i).casefold())]
         self.filtered = items
         changes = len(s.history)-1
@@ -331,6 +348,7 @@ class DubbingDialog(QDialog):
         self.next.setEnabled(self.page<last)
         self.all.setText(f"Tất cả ({len(s.rows)})")
         self.edited.setText(f"Đã sửa ({len(s.pending)})")
+        self.redubbed.setText(f"Đã tạo lại âm lồng ({len(s.redubbed)})")
         self.batch.setText(f"↻ Tạo lại câu đã sửa ({len(s.pending)})")
         self.batch.setEnabled(bool(s.pending) and not self.work)
         pane = QWidget(objectName="list")
@@ -352,8 +370,11 @@ class DubbingDialog(QDialog):
             hear.setFixedWidth(128)
             hear.setStyleSheet("font-family:Consolas")
             left.addWidget(hear)
-            if i in s.pending or i in self.recent:
-                left.addWidget(QLabel("● Đã sửa" if i in s.pending else "✓ Vừa xong"))
+            if i in s.pending or i in s.redubbed:
+                badge = QLabel("● Đã sửa" if i in s.pending else
+                               ("✓ Vừa tạo lại" if i in self.recent else "✓ Đã tạo lại"))
+                badge.setStyleSheet("color:"+("#fbc870" if i in s.pending else "#5eeac6"))
+                left.addWidget(badge)
             left.addStretch()
             row.addLayout(left)
             body = QFrame(objectName="body")
@@ -364,6 +385,10 @@ class DubbingDialog(QDialog):
                     label = QLabel(value,objectName=name,wordWrap=True,textFormat=Qt.PlainText)
                     label.setToolTip(value)
                     words.addWidget(label)
+            if s.reasons.get(i):
+                why = QLabel("✨ AI sửa: "+s.reasons[i],objectName="hint",wordWrap=True,textFormat=Qt.PlainText)
+                why.setToolTip(s.reasons[i])
+                words.addWidget(why)
             inner.addLayout(words,1)
             inner.addWidget(button("✎ Sửa",lambda i=i:self.edit(i)))
             row.addWidget(body,1)
@@ -456,6 +481,7 @@ class DubbingDialog(QDialog):
             return
         self.loading.show()
         self.slider.setEnabled(False)
+        self.proof.setEnabled(False)
         self.history_btn.setEnabled(False)
         self.track.setEnabled(False)
         self.scroll.setEnabled(False)
@@ -472,6 +498,7 @@ class DubbingDialog(QDialog):
         worker,self.work = self.work,None
         self.loading.hide()
         self.slider.setEnabled(True)
+        self.proof.setEnabled(True)
         self.history_btn.setEnabled(True)
         self.track.setEnabled(True)
         self.scroll.setEnabled(True)
@@ -492,6 +519,61 @@ class DubbingDialog(QDialog):
                 ids,self.queued = self.queued,None
                 self.generate(ids)
 
+    def stop_pulse(self):
+        self.pulse.stop()
+        self.batch.setStyleSheet("")
+
+    def tick_pulse(self):
+        self.pulse_step += 1
+        if self.pulse_step >= 28 or not self.session.pending:
+            self.stop_pulse()
+        else:
+            self.batch.setStyleSheet("QPushButton#primary{border:2px solid #7fffea;background:#455bde}"
+                                     if self.pulse_step%2 else "")
+
+    def mark_pending(self):
+        self.stop_pulse()
+        if self.session.pending:
+            self.pulse_step = 0
+            self.pulse.start()
+            self.status.setText(f"● Đã sửa {len(self.session.pending)} câu · Bấm «↻ Tạo lại câu đã sửa» để cập nhật âm lồng.")
+
+    def open_ai(self):
+        if self.work:
+            return
+        from proofread_api import providers
+        from ai_subtitle_proofread import ProofreadDialog
+        if not self.session.rows:
+            QMessageBox.information(self,"Chưa có phụ đề","Hiện chưa có câu phụ đề nào để rà soát.")
+            return
+        sources = providers()
+        if not sources:
+            QMessageBox.information(self,"Cần cấu hình API Key",
+                "Sửa bằng AI cần ít nhất một nguồn đã kết nối bằng API Key để đọc toàn bộ phụ đề.\n\n"
+                "Hãy vào Thiết lập chung → Cấu hình AI để nhập API Key rồi thử lại.")
+            return
+        self.player.pause()
+        dlg = ProofreadDialog(self,self.session,sources)
+        try:
+            if dlg.exec() == QDialog.Accepted:
+                self.apply_proposals(dlg.chosen)
+                QMessageBox.information(self,"Đã áp dụng thay đổi từ AI",
+                    f"Đã đánh dấu ● Đã sửa cho {len(dlg.chosen)} câu.\n\n"
+                    f"Giọng đọc chưa được tạo lại. Bấm «↻ Tạo lại câu đã sửa ({len(self.session.pending)})» ở góc dưới phải.")
+        finally:
+            dlg.deleteLater()
+
+    def apply_proposals(self, chosen):
+        s = self.session
+        for i, (_,text,reason) in chosen.items():
+            s.rows[i] = (*s.rows[i][:2],text)
+            s.pending.add(i)
+            s.redubbed.discard(i)
+            self.recent.discard(i)
+            s.reasons[i] = reason
+        self.show_page(self.page)
+        self.mark_pending()
+
     def edit(self,i):
         self.player.pause()
         self.preview = dlg = CueEdit(self,i)
@@ -502,20 +584,27 @@ class DubbingDialog(QDialog):
         if result:
             s = self.session
             text = dlg.content.toPlainText().strip()
+            if s.rows[i][2] != text:
+                s.reasons.pop(i,None)
             s.rows[i] = (*s.rows[i][:2],text)
             s.voices[i] = (*dlg.pick.currentData(),dlg.speed.value())
-            if text != s.saved[i][2].strip() or i in s.bucket.get("pending",[]):
+            saved_voice = s.bucket.get("voices",{}).get(str(i),s.default)
+            if (text != s.saved[i][2].strip() or i in s.bucket.get("pending",[])
+                    or tuple(s.voices[i]) != tuple(saved_voice)):
                 s.pending.add(i)
+                s.redubbed.discard(i)
                 self.recent.discard(i)
             else:
                 s.pending.discard(i)
+                if i in s.bucket.get("redubbed",[]):
+                    s.redubbed.add(i)
             pos = self.scroll.verticalScrollBar().value()
             self.show_page(self.page)
             self.scroll.verticalScrollBar().setValue(pos)
-            if result==2:
-                self.generate({i})
+            self.mark_pending()
 
     def generate(self,indices):
+        self.stop_pulse()
         if self.work:
             # A preview may still be mixing the source when the user submits.
             self.queued = set(indices)
@@ -532,6 +621,7 @@ class DubbingDialog(QDialog):
         except Exception as exc:
             QMessageBox.warning(self,"Không thể lưu",str(exc))
             return
+        self.stop_pulse()
         self.recent = set(indices)
         self.show_page(self.page)
         if clear:

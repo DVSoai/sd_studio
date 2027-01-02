@@ -73,7 +73,10 @@ class TransferDialog(QDialog):
         self.direct_links = series.get("directLinks",False)
         self.paths = series.get("paths", [])
         self.received = {}
-        self.rates = {}
+        from transfer_metrics import TransferSpeeds
+        self.transfer_speeds = TransferSpeeds()
+        self.rates = self.transfer_speeds.samples
+        self.eta = {}
         self.stopping = False
         tv_labels={}
         if series.get("source")=="Phim truyền hình":
@@ -236,8 +239,10 @@ class TransferDialog(QDialog):
             value /= 1024
 
     def refresh_speed(self):
-        now = time.monotonic()
-        rate = sum(bps for bps,stamp in self.rates.values() if now-stamp < 4)
+        downloading = [key for key,(state,_,_) in self.states.items() if state=="Đang tải"]
+        rate = sum(self.transfer_speeds.rate(key) for key in downloading)
+        if downloading and not rate:
+            rate = self.transfer_speeds.recent_rate()
         received = sum(self.received.values())
         if not rate or self.stopping:
             self.speed.setText("Tốc độ —")
@@ -281,30 +286,17 @@ class TransferDialog(QDialog):
         if url not in self.rows:
             return
         i = self.rows[url]
-        speed = 0
-        if value in ("Hoàn tất", "Lỗi"):
-            status, percent = value, 100 if value=="Hoàn tất" else 0
-        else:
-            parts = value.split()
-            try:
-                percent = max(0, min(99, int(float(parts[0].rstrip("%")))))
-                match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B/s", " ".join(parts[1:]), re.I)
-                if match:
-                    speed = float(match[1]) * 1024**(" KMGT".index(match[2].upper() or " "))
-            except (ValueError, IndexError):
-                percent = 0
-            if len(parts)==3 and parts[1].isdigit() and parts[2].isdigit():
-                self.received[url] = int(parts[1])
-                speed = int(parts[2])
-            status = "Đang hoàn tất" if percent==99 else "Đang tải"
-        if self.states.get(url, ("",))[0] in ("Hoàn tất","Lỗi"):
+        if self.states.get(url, ("",))[0] in ("Hoàn tất","Lỗi","Đã dừng"):
             return
-        if status != "Đang tải":
-            self.rates.pop(url, None)
-        elif speed:
-            self.rates[url] = (speed, time.monotonic())
+        from transfer_metrics import measure
+        status, percent, speed, received = measure(event,self.transfer_speeds)
+        if received is not None:
+            self.received[url] = received
+        self.eta[url] = event.get("eta")
         self.states[url] = status, percent, speed
         self.table.item(i, 1).setText(status)
+        eta = self.eta[url]
+        self.table.item(i, 1).setToolTip(f"Còn khoảng {eta} giây" if eta is not None else "")
         self.table.item(i, 1).setForeground(QColor({"Đang hoàn tất":"#8a8dff","Lỗi":"#ff899d","Hoàn tất":"#65d5dc"}.get(status,"#ecf3ff")))
         cell = self.table.cellWidget(i, 2)
         cell.findChild(QProgressBar).setValue(percent)

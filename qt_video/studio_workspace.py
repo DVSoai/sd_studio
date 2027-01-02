@@ -727,6 +727,10 @@ class Workspace(QWidget):
                 self.clone_settings_pending=False
                 if self.settings_index==4:self.prefs.tts.select(0)
             self.prefs.finished.connect(lambda *_:setattr(self,"prefs",None))
+            review_owner = getattr(self, "review_settings_owner", None)
+            if review_owner is not None:
+                self.review_settings_owner = None
+                self.prefs.finished.connect(review_owner.refresh_review_settings)
             owner=getattr(self,"comic_settings_owner",None)
             self.comic_settings_owner=None
             if owner is not None and owner.isVisible():

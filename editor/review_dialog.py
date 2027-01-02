@@ -5,29 +5,30 @@ from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
-from xml.etree import ElementTree
-from zipfile import BadZipFile
+from review_plot import ReviewPlotDialog
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QPushButton, QSpinBox, QVBoxLayout, QWidget, QScrollArea,
 )
 
 from editor_icons import editor_icon
 from dubbing_local_voice import ENGINES as LOCAL_ENGINES, choices as local_voice_choices, model_directory
 from review_providers import capcut_service_url, capcut_voices, gemini_models, tag_capcut_voice
 from studio_preferences import dubbing_number, preference, voiceover_rate
-from timeline_review import ReviewOptions, read_context, review_defaults, review_profile_notes, review_timing
-from timeline_widget import clock
+from timeline_review import ReviewOptions, review_defaults, review_profile_notes, review_timing
+from review_selection import SourceObjectSelectionDialog
 
 
 class ReviewDialog(QDialog):
     def __init__(self, parent, project, selected, voices, directory, *, dubbing=False):
         super().__init__(parent)
         self.dubbing = dubbing
+        self.subtitle_width = project.width
+        self.plot_context = ""
         self.position = parent.position if dubbing else 0
         heading = "Lồng tiếng AI" if dubbing else "Review phim"
         self.setWindowTitle("Lồng tiếng" if dubbing else heading)
@@ -48,6 +49,17 @@ class ReviewDialog(QDialog):
             QPushButton#movieSpeechPrimary { background:#9eb2dd; color:#141d30; font-weight:700; border-radius:5px; }
             QPushButton#movieSpeechPrimary:disabled { background:#354256; color:#a5b1c6; }
         """)
+        if not dubbing:
+            self.setStyleSheet(self.styleSheet() + """
+                QDialog#movieSpeechDialog, QScrollArea {background:#101620;}
+                QGroupBox#movieSpeechCard {background:#151d2b; padding:13px 10px 10px; margin-top:8px;}
+                QWidget#movieSpeechBar {background:#202b45;}
+                QLabel {font-weight:400;}
+                QComboBox,QLineEdit {background:#223047; border:1px solid #41506a; border-radius:5px;}
+                QPushButton#movieSpeechMode:checked {background:#222c48; border-color:#706bff;}
+                QPushButton#movieSpeechPrimary {background:#6563ef; color:#101923;}
+                QLabel#movieSpeechMuted {font-size:11px;}
+            """)
         self.voices = voices
         self.capcut_catalog = []
         self.lookups = {}
@@ -69,10 +81,10 @@ class ReviewDialog(QDialog):
         self.choices = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(17, 12, 17, 13)
-        layout.setSpacing(9)
+        layout.setSpacing(9 if dubbing else 11)
         header = QHBoxLayout()
         icon = QLabel()
-        icon.setPixmap(editor_icon("voice" if dubbing else "media").pixmap(19, 19))
+        icon.setPixmap(editor_icon("voice" if dubbing else "media").pixmap(19 if dubbing else 26))
         header.addWidget(icon)
         names = QVBoxLayout()
         names.setSpacing(3)
@@ -85,11 +97,16 @@ class ReviewDialog(QDialog):
         if not dubbing:
             self.review_kind=QComboBox()
             self.review_kind.setAccessibleName("Kiểu review")
-            self.review_kind.addItem("Review đầy đủ","detailed")
+            self.review_kind.addItem("Review","detailed")
             self.review_kind.addItem("Review tóm tắt","summary")
             from timeline_review import normalize_review_mode
             self.review_kind.setCurrentIndex(self.review_kind.findData(normalize_review_mode(preference("review-mode"))))
-            header.addWidget(self.review_kind)
+            self.kind_hint = QLabel(objectName="movieSpeechMuted")
+            self.kind_hint.setWordWrap(True)
+            self.review_kind.currentIndexChanged.connect(self.update_kind_hint)
+            self.update_kind_hint()
+        if not dubbing:
+            header.setContentsMargins(0, 0, 0, 10)
         setup_button = QPushButton("Thiết lập trước khi chạy")
         setup_button.setCheckable(True)
         header.addWidget(setup_button)
@@ -97,11 +114,21 @@ class ReviewDialog(QDialog):
         bar = QWidget(objectName="movieSpeechBar")
         bar_row = QHBoxLayout(bar)
         bar_row.setContentsMargins(12, 4, 8, 4)
+        if not dubbing:
+            bar.setFixedHeight(48)
+            globe = QLabel()
+            globe.setPixmap(editor_icon("globe").pixmap(18, 18))
+            bar_row.addWidget(globe)
         bar_row.addWidget(QLabel("AI dịch lời thoại" if dubbing else "AI viết lời dẫn"))
         self.provider_summary = QLabel()
         bar_row.addWidget(self.provider_summary, 1)
         open_setup = QPushButton("Thiết lập nguồn ›", objectName="movieSpeechLink")
-        open_setup.clicked.connect(setup_button.toggle)
+        host = getattr(parent, "host", None)
+        if not dubbing and callable(getattr(host, "notify", None)):
+            open_setup.setText("Thiết lập chung ›")
+            open_setup.clicked.connect(lambda: host.notify("review-settings"))
+        else:
+            open_setup.clicked.connect(setup_button.toggle)
         bar_row.addWidget(open_setup)
         layout.addWidget(bar)
         setup = QGroupBox("Dịch lời thoại" if dubbing else "Viết lời dẫn", objectName="movieSpeechCard")
@@ -141,10 +168,39 @@ class ReviewDialog(QDialog):
         self.remote_notice.setWordWrap(True)
         settings.addRow(self.remote_notice)
         layout.addWidget(setup)
+        self.setup = setup
+        if not dubbing:
+            setup_button.toggled.connect(self.refresh)
 
         columns = QHBoxLayout()
+        if not dubbing:
+            self.scroll = QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            self.scroll.setFrameShape(QScrollArea.NoFrame)
+            self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            cards = QWidget()
+            columns.setContentsMargins(0, 0, 4, 0)
+            columns.setSpacing(12)
+            cards.setLayout(columns)
+            self.scroll.setWidget(cards)
+            layout.addWidget(self.scroll, 1)
         source_box = QGroupBox("01   Nội dung nguồn", objectName="movieSpeechCard")
         source = QVBoxLayout(source_box)
+        def card_heading(box, column, number, title):
+            box.setTitle("")
+            line = QHBoxLayout()
+            badge = QLabel(number)
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setFixedSize(23, 23)
+            badge.setStyleSheet("background:#202a43;border:1px solid #8889ea;border-radius:5px;font-weight:700")
+            label = QLabel(title)
+            label.setStyleSheet("font-size:14px;font-weight:600")
+            line.addWidget(badge)
+            line.addWidget(label)
+            line.addStretch()
+            column.addLayout(line)
+        if not dubbing:
+            card_heading(source_box, source, "01", "Nội dung nguồn")
         modes = QHBoxLayout()
         group = QButtonGroup(self)
         source_modes = [("subtitles", "Layer phụ đề", "subtitle"), ("audio", "Âm thanh gốc", "audio")]
@@ -153,7 +209,9 @@ class ReviewDialog(QDialog):
         if self.visual_review:
             source_modes = [("visual","Đọc cảnh cục bộ · không dùng âm thanh gốc","video")]
         for mode, label, icon in source_modes:
-            button = QPushButton(editor_icon(icon), label)
+            button = QPushButton(editor_icon("text" if not dubbing and mode == "subtitles" else icon), label)
+            if not dubbing:
+                button.setMinimumHeight(32)
             button.setCheckable(True)
             button.setChecked(mode == self.mode)
             button.setEnabled(mode == "manual" or bool(self.sources[mode]))
@@ -165,21 +223,19 @@ class ReviewDialog(QDialog):
         self.layer = QComboBox()
         self.layer_heading = QLabel()
         self.layer_heading.setObjectName("movieSpeechMuted")
-        self.items = QListWidget()
-        self.items.setMinimumHeight(100)
-        self.items.setMaximumHeight(145)
+        self.layer_clips = []
         source.addWidget(self.layer_heading)
         source.addWidget(self.layer)
         self.selection = QPushButton(objectName="movieSpeechLink")
-        self.selection.setCheckable(True)
-        self.selection.toggled.connect(self.items.setVisible)
+        self.selection.clicked.connect(self.edit_selection)
         source.addWidget(self.selection, 0, Qt.AlignmentFlag.AlignRight)
-        source.addWidget(self.items)
-        self.items.hide()
         self.manual = QPlainTextEdit()
         self.manual.setPlaceholderText("Nhập lời thoại để đọc tại đầu phát.")
         self.manual.setMaximumHeight(115)
         source.addWidget(self.manual)
+        if not dubbing:
+            self.source_detail = QLabel(objectName="movieSpeechMuted")
+            source.addWidget(self.source_detail)
         context_form = QFormLayout()
         self.language = QComboBox()
         for label, value in (("Tự nhận diện", ""), ("Tiếng Việt", "vi"), ("Tiếng Anh", "en"),
@@ -187,35 +243,41 @@ class ReviewDialog(QDialog):
             self.language.addItem(label, value)
         self.language.setCurrentIndex(max(0, self.language.findData(preference("stt-language"))))
         context_form.addRow("Ngôn ngữ nguồn", self.language)
+        self.context_form = context_form
+        if not dubbing:
+            self.detected = QLabel(objectName="movieSpeechMuted")
+            self.detected.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            context_form.addRow("Ngôn ngữ nguồn", self.detected)
+        if not dubbing:
+            context_form.addRow("Kiểu review", self.review_kind)
+            context_form.addRow(self.kind_hint)
         self.character = QLineEdit()
         self.character.setPlaceholderText("Tên nhân vật chính (tùy chọn)")
         context_form.addRow("Nhân vật chính", self.character)
         source.addLayout(context_form)
-        context_label = QHBoxLayout()
-        context_label.addWidget(QLabel("Ngữ cảnh cốt truyện"))
-        context_label.addStretch(1)
-        import_context = QPushButton("Mở Word / TXT…")
-        import_context.clicked.connect(self.import_context)
-        context_label.addWidget(import_context)
-        if not dubbing:
-            source.addLayout(context_label)
-        else:
-            import_context.hide()
+        if dubbing:
             self.character.hide()
             context_form.labelForField(self.character).hide()
-        self.context = QPlainTextEdit()
-        self.context.setPlainText(preference("review-context") if dubbing else review_profile_notes(preference("review-style")))
-        self.context.setPlaceholderText("Bổ sung tóm tắt hoặc bối cảnh (tùy chọn)")
-        self.context.setFixedHeight(62)
-        if not dubbing:
-            source.addWidget(self.context)
         else:
-            self.context.hide()
+            self.character.setPlaceholderText("Tự nhận diện hoặc nhập tên muốn dùng")
+            context_label = QHBoxLayout()
+            context_label.addWidget(QLabel("Mô tả video / cốt truyện"))
+            context_label.addStretch()
+            self.plot_button = QPushButton("Bổ sung…", objectName="movieSpeechLink")
+            self.plot_button.clicked.connect(self.edit_plot)
+            context_label.addWidget(self.plot_button)
+            source.addLayout(context_label)
+            self.plot_status = QLabel(objectName="movieSpeechMuted")
+            self.plot_status.setWordWrap(True)
+            self.update_plot_status()
+            source.addWidget(self.plot_status)
         source.addStretch()
         columns.addWidget(source_box, 1)
 
         voice_box = QGroupBox("02   Giọng đọc & đầu ra", objectName="movieSpeechCard")
         voice_column = QVBoxLayout(voice_box)
+        if not dubbing:
+            card_heading(voice_box, voice_column, "02", "Giọng đọc & đầu ra")
         voice_form = QFormLayout()
         self.engine = QComboBox()
         default_engine = preference("voiceover-engine") if dubbing else ""
@@ -255,8 +317,19 @@ class ReviewDialog(QDialog):
             self.engine.setCurrentIndex(engine_index)
         self.voice_language = QComboBox()
         self.voice = QComboBox()
-        voice_form.addRow("Nguồn giọng", self.engine)
-        voice_form.addRow("Ngôn ngữ", self.voice_language)
+        if not dubbing:
+            self.engine_label = QLabel()
+            engine_row = QHBoxLayout()
+            engine_row.addWidget(QLabel("Nguồn giọng"))
+            engine_row.addStretch()
+            engine_row.addWidget(self.engine_label)
+            voice_form.addRow(engine_row)
+            settings.addRow("Nguồn giọng", self.engine)
+        else:
+            voice_form.addRow("Nguồn giọng", self.engine)
+        if not dubbing:
+            voice_form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        voice_form.addRow("Ngôn ngữ" if dubbing else "Ngôn ngữ giọng đọc", self.voice_language)
         voice_form.addRow("Giọng đọc", self.voice)
         voice_column.addLayout(voice_form)
         self.capcut_setup = QWidget()
@@ -314,14 +387,22 @@ class ReviewDialog(QDialog):
                 picker.activated.connect(lambda _, role=gender, control=picker: self.cast_choices.__setitem__(
                     self.cast_key(role), control.currentData()))
             voice_column.addWidget(self.original_captions)
-            self.subtitle_lines = QComboBox()
-            for count in (1,2,3):
-                self.subtitle_lines.addItem(f"{count} dòng", count)
-            voice_form.addRow("Số dòng phụ đề", self.subtitle_lines)
             voice_column.addWidget(self.cover_original)
+        self.subtitle_lines = QComboBox()
+        for count in (1, 2, 3):
+            self.subtitle_lines.addItem(f"{count} dòng", count)
+        voice_form.addRow("Số dòng phụ đề", self.subtitle_lines)
         voice_column.addStretch(1)
         columns.addWidget(voice_box, 1)
-        layout.addLayout(columns, 1)
+        if dubbing:
+            layout.addLayout(columns, 1)
+        else:
+            for field in (self.engine, self.layer, self.language, self.review_kind, self.character,
+                          self.voice_language, self.voice, self.subtitle_lines):
+                field.setMinimumHeight(34)
+                if isinstance(field, QComboBox):
+                    field.setMinimumContentsLength(10)
+                    field.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
 
         output_box = QGroupBox("Thư mục lưu kết quả", objectName="movieSpeechCard")
         output = QHBoxLayout(output_box)
@@ -332,7 +413,7 @@ class ReviewDialog(QDialog):
         output.addWidget(browse)
         layout.addWidget(output_box)
         self.status = QLabel("Giữ nguyên video gốc · Thêm âm thanh vào timeline." if dubbing
-                             else "Lời dẫn sẽ được thêm vào lớp Review phim trên timeline.")
+                             else "Tạo lời dẫn độc lập từ nội dung đã chọn.")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         footer = QHBoxLayout()
@@ -345,13 +426,15 @@ class ReviewDialog(QDialog):
         self.confirm.clicked.connect(self.accept)
         footer.addWidget(cancel)
         footer.addWidget(self.confirm)
+        if not dubbing:
+            footer.setContentsMargins(0, 10, 0, 0)
+            self.confirm.setMinimumSize(151, 38)
         layout.addLayout(footer)
 
         self.provider.currentIndexChanged.connect(self.refresh)
         self.key.textChanged.connect(self.refresh)
         self.model.currentTextChanged.connect(self.refresh)
         self.layer.currentIndexChanged.connect(self.populate_items)
-        self.items.itemChanged.connect(self.remember_items)
         self.engine.currentIndexChanged.connect(self.populate_languages)
         self.voice_language.currentIndexChanged.connect(self.populate_voices)
         self.voice.currentIndexChanged.connect(self.refresh)
@@ -370,11 +453,15 @@ class ReviewDialog(QDialog):
         self.layer.setVisible(not manual)
         self.layer_heading.setVisible(not manual)
         self.selection.setVisible(not manual)
-        self.items.setVisible(not manual and self.selection.isChecked())
         self.layer_heading.setText("Âm thanh để tạo phụ đề" if mode == "audio" else "Layer phụ đề")
         if mode == "visual":
             self.layer_heading.setText("Layer video" if self.sources["visual"] else "Review đọc cảnh cần có video.")
+        if not self.dubbing and mode == "subtitles":
+            self.layer_heading.setText("Layer sử dụng")
         self.language.setEnabled(mode == "audio" or self.dubbing)
+        if not self.dubbing:
+            self.context_form.setRowVisible(self.language, mode == "audio")
+            self.context_form.setRowVisible(self.detected, mode == "subtitles")
         self.layer.blockSignals(True)
         self.layer.clear()
         available = {clip.track for clip in self.sources.get(mode, ())}
@@ -389,27 +476,32 @@ class ReviewDialog(QDialog):
         self.populate_items()
 
     def populate_items(self):
-        self.items.blockSignals(True)
-        self.items.clear()
-        for clip in sorted(self.sources.get(self.mode, ()), key=lambda item: item.start):
-            if clip.track == self.layer.currentData():
-                label = clip.text if self.mode == "subtitles" else Path(clip.path).name
-                text = " ".join(label.split())
-                item = QListWidgetItem(f"{clock(clip.start)}    {text[:140]}")
-                item.setToolTip(text)
-                item.setData(Qt.ItemDataRole.UserRole, clip.id)
-                item.setCheckState(self.choices.get(clip.id, Qt.CheckState.Checked))
-                self.items.addItem(item)
-        self.items.blockSignals(False)
-        self.refresh()
-
-    def remember_items(self, item):
-        self.choices[item.data(Qt.ItemDataRole.UserRole)] = item.checkState()
+        self.layer_clips = sorted((c for c in self.sources.get(self.mode, ())
+                                   if c.track == self.layer.currentData()), key=lambda c: c.start)
+        if not self.dubbing and self.mode == "subtitles":
+            from review_language import layer_language
+            self.detected.setText(layer_language(c.text for c in self.layer_clips))
+        self.selection.setEnabled(bool(self.layer_clips))
         self.refresh()
 
     def checked_ids(self):
-        return {self.items.item(index).data(Qt.ItemDataRole.UserRole) for index in range(self.items.count())
-                if self.items.item(index).checkState() == Qt.CheckState.Checked}
+        key = (self.mode, self.layer.currentData())
+        return self.choices.get(key, {clip.id for clip in self.layer_clips})
+
+    def edit_selection(self):
+        if not self.layer_clips:
+            return
+        key = (self.mode, self.layer.currentData())
+        dialog = SourceObjectSelectionDialog(
+            self, self.layer.currentText(), self.layer_clips, self.checked_ids(),
+            media=self.mode != "subtitles", activity=self.windowTitle())
+        if dialog.exec() == QDialog.Accepted:
+            if len(dialog.selected_ids) == len(self.layer_clips):
+                self.choices.pop(key, None)
+            else:
+                self.choices[key] = dialog.selected_ids
+            self.refresh()
+        dialog.deleteLater()
 
     def saved_dubbing_voices(self, source):
         prefix = "voiceover-" if self.dubbing else "review-"
@@ -465,7 +557,8 @@ class ReviewDialog(QDialog):
         languages = dict.fromkeys(item["language"] for item in self.available_voices())
         for language in languages:
             name = {"vi": "Tiếng Việt", "en": "Tiếng Anh"}.get(language.split("-")[0], language)
-            self.voice_language.addItem(f"{name} · {language}", language)
+            same_base = sum(key.split("-")[0] == language.split("-")[0] for key in languages)
+            self.voice_language.addItem(f"{name} · {language}" if self.dubbing or same_base > 1 else name, language)
         self.voice_language.blockSignals(False)
         source = self.engine.currentData()
         selected_voice = (preference("voiceover-online-voice-"+source) if self.dubbing and source in ("capcut", "edge", "google")
@@ -488,7 +581,10 @@ class ReviewDialog(QDialog):
         self.voice.clear()
         for item in self.available_voices():
             if item["language"] == self.voice_language.currentData():
-                self.voice.addItem(item["name"], item.get("id", item["name"]))
+                label = item["name"]
+                if not self.dubbing and item["language"] not in label:
+                    label += " · " + item["language"]
+                self.voice.addItem(label, item.get("id", item["name"]))
         source = self.engine.currentData()
         selected_voice = (preference("voiceover-local-voice" if self.dubbing else "review-local-voice") if source in LOCAL_ENGINES else
                           preference("voiceover-online-voice-"+source) if self.dubbing and source in ("capcut", "edge", "google")
@@ -529,7 +625,7 @@ class ReviewDialog(QDialog):
         self.provider_summary.setText(self.provider.currentText())
         if self.dubbing:
             self.rate.setEnabled(engine == "windows" and self.dub_speed.value() == 100)
-        self.capcut_setup.setVisible(engine == "capcut")
+        self.capcut_setup.setVisible(engine == "capcut" and (self.dubbing or not self.setup.isHidden()))
         self.remote.setVisible(remote)
         self.remote_notice.setText({
             "online": "Lời thoại được gửi tới các nguồn trực tuyến đã chọn trong Cấu hình AI.",
@@ -550,7 +646,20 @@ class ReviewDialog(QDialog):
                 pass
         self.get_voices.setEnabled((not address or valid_address) and "capcut" not in self.lookups)
         selected = len(self.checked_ids())
-        self.selection.setText(f"Tùy chỉnh chọn · {selected}/{self.items.count()} đối tượng")
+        self.selection.setText(f"Tùy chỉnh chọn · {selected}/{len(self.layer_clips)} đối tượng")
+        if not self.dubbing:
+            unit = "câu phụ đề" if self.mode == "subtitles" else "đối tượng"
+            engine_name = self.engine.currentText().split(" · ")[0]
+            location = "Cục bộ" if engine in LOCAL_ENGINES or engine == "windows" else "Trực tuyến"
+            self.engine_label.setText(f"{engine_name} · {location}")
+            if source == "configured":
+                mode, provider = review_defaults()
+                name = {"gemini-web":"Gemini Web", "chatgpt-web":"ChatGPT Web"}.get(provider, provider)
+                self.provider_summary.setText(" · ".join(filter(None, (
+                    "Trực tuyến" if mode == "online" else "Cục bộ", name or "Theo Cấu hình AI",
+                    "Review phim", preference("review-genre") or "Tự động theo thể loại",
+                    "Ngữ cảnh tùy chỉnh" if preference("review-context") else ""))))
+            self.source_detail.setText(f"{self.layer.currentText()} · {selected} {unit} · {engine_name}")
         if self.mode == "manual":
             selected = bool(self.manual.toPlainText().strip())
         if engine == "edge":
@@ -578,6 +687,8 @@ class ReviewDialog(QDialog):
         else:
             hint = "Tạo giọng đọc trên máy."
         self.voice_notice.setText(hint)
+        if not self.dubbing:
+            self.voice_notice.setVisible(not self.setup.isHidden() or not self.voice.count())
         cloud_ready = self.dubbing or engine != "google" or self.voice.currentData() in ("vi","en","zh-CN") or bool(
             os.environ.get("GOOGLE_TTS_ACCESS_TOKEN") and os.environ.get("GOOGLE_TTS_PROJECT"))
         voice_ready = self.voice.count() and (engine != "capcut" or not address or valid_address)
@@ -639,13 +750,35 @@ class ReviewDialog(QDialog):
         if name:
             self.directory.setText(name)
 
-    def import_context(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Mở ngữ cảnh cốt truyện", "", "Word hoặc TXT (*.docx *.txt)")
-        if filename:
-            try:
-                self.context.setPlainText(read_context(Path(filename)))
-            except (OSError, ValueError, BadZipFile, KeyError, ElementTree.ParseError):
-                self.status.setText("Không đọc được ngữ cảnh. Hãy chọn Word DOCX hoặc TXT mã hóa UTF-8.")
+    def refresh_settings(self):
+        """Refresh shared defaults while keeping this job's plot and selections."""
+        engine = preference("review-voice-engine") or "capcut-direct"
+        address = "" if engine == "capcut-direct" else preference("review-capcut-url")
+        self.capcut_url.setText(address)
+        if address:
+            self.capcut_catalog = [tag_capcut_voice(item) for item in self.saved_dubbing_voices("capcut")]
+        index = self.engine.findData("capcut" if engine == "capcut-direct" else engine)
+        if index >= 0:
+            self.engine.setCurrentIndex(index)
+        self.populate_languages()
+        self.refresh()
+
+    def update_kind_hint(self):
+        summary = self.review_kind.currentData() == "summary"
+        self.kind_hint.setText(
+            "Tóm tắt cốt truyện cô đọng, bám thẳng các bước ngoặt chính theo mạch thời gian, bỏ thoại vụn và bình luận dài dòng."
+            if summary else "Review đầy đủ theo diễn biến phim, có nhận xét, phản ứng và văn phong theo hồ sơ ngữ cảnh.")
+
+    def update_plot_status(self):
+        self.plot_status.setText(f"Đã thêm {len(self.plot_context):,} ký tự cho lượt review này"
+                                 if self.plot_context else "Tùy chọn · Nhập trực tiếp hoặc đọc từ Word, TXT")
+
+    def edit_plot(self):
+        dialog = ReviewPlotDialog(self, self.plot_context)
+        if dialog.exec() == QDialog.Accepted:
+            self.plot_context = dialog.context
+            self.update_plot_status()
+        dialog.deleteLater()
 
     def accept(self):
         if not self.dubbing and os.getenv("LOCALAPPDATA"):
@@ -665,11 +798,20 @@ class ReviewDialog(QDialog):
 
     def job(self):
         selected = self.checked_ids()
-        clips = [clip for clip in self.sources.get(self.mode, ()) if clip.id in selected]
+        clips = []
+        for index, clip in enumerate(self.layer_clips):
+            if clip.id not in selected:
+                continue
+            if (index and self.layer_clips[index-1].id not in selected and
+                    getattr(clip, "subtitle_continues", False)):
+                clip = replace(clip, subtitle_continues=False)
+            clips.append(clip)
         source = self.provider.currentData()
         remote = source is True
+        notes = preference("review-context") if self.dubbing else review_profile_notes(preference("review-style"))
+        context = "\n\n".join(s for s in (notes.strip(), self.plot_context) if s)
         options = ReviewOptions(self.mode, self.language.currentData(), self.character.text().strip(),
-                                self.context.toPlainText().strip(), self.voice.currentData(),
+                                context, self.voice.currentData(),
                                 self.voice_language.currentData(), self.engine.currentData(), True,
                                 Path(self.directory.text().strip()).expanduser(), self.model.currentText().strip() if remote else "",
                                 self.key.text().strip() if remote else "", self.capcut_url.text().strip(),
@@ -685,7 +827,9 @@ class ReviewDialog(QDialog):
             mode, preferred = review_defaults()
             if source is False:
                 mode, preferred = "local", "extract"
-            options = replace(options, review_mode=self.review_kind.currentData(), **review_timing(), writer_mode=mode if not remote else "", configured_pacing=True,
+            options = replace(options, review_mode=self.review_kind.currentData(), **review_timing(),
+                              subtitle_lines=self.subtitle_lines.currentData(), subtitle_width=self.subtitle_width,
+                              writer_mode=mode if not remote else "", configured_pacing=True,
                               writer_provider=preferred, reference_audio=preference("review-reference")
                               if preference("review-reference-enabled")=="1" else "")
         return clips, options

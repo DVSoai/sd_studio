@@ -1,4 +1,4 @@
-from export_journal import current, Journal
+from export_journal import current, Journal, ExportProcessError
 from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -781,7 +781,10 @@ def ffmpeg_process(executable, args, stdin=None, stdout=None):
         # A caller that consumes the stream to EOF or closes stdin checks the status here.
         if process.returncode and not getattr(process, "partial_read", False):
             errors.seek(0)
-            raise RuntimeError(errors.read().decode("utf-8", "replace").strip() or "FFmpeg gặp lỗi.")
+            detail = errors.read().decode("utf-8", "replace").strip() or "FFmpeg gặp lỗi."
+            if track:
+                raise ExportProcessError(process.returncode, detail, job.frames, job.out_time)
+            raise RuntimeError(detail)
 
 
 def export_filter_chain(clip):

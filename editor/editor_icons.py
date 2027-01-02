@@ -22,7 +22,7 @@ ASSET_NAMES = {
     "transform": "settings", "help": "help", "play": "play", "pause": "pause-dark",
     "start": "previous", "end": "next", "settings": "settings", "shield": "shield", "mask-sub": "mask-sub",
     "panel-hide": "panel-hide", "panel-show": "panel-show", "import": "import-dark", "search": "search",
-    "review": "film", "voice": "voice", "editor-color": "editor-color",
+    "review": "film", "transcript": "transcript", "globe": "translate", "voice": "voice", "editor-color": "editor-color",
 }
 
 # The coordinates share a 24px grid so neighbouring tools have the same stroke weight.

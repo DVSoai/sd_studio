@@ -32,13 +32,14 @@ def clean(value):
     return re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", value.strip())[:76].rstrip(". ") or "Video"
 
 
-def series_path(root,source,title,sid,suffix):
+def series_path(root,source,title,sid,suffix,web=False):
     """Keep platform and identifier even when the Windows path needs shortening."""
     def component(value,n):
         text=clean(value)[:n].rstrip(". ") or "Video"
         return "_"+text if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",text,re.I) else text
     base=root/component(source,32)
     identifier=f" [{sid}]" if re.fullmatch(r"[\w-]{1,40}",sid,re.ASCII) else ""
+    if web:identifier=" · Bản web"+identifier
     room=226-len(str(base).encode("utf-16-le"))//2-len(identifier+suffix)
     if room<10:raise ValueError("Thư mục tải quá dài. Hãy chọn đường dẫn ngắn hơn.")
     size=min(76,room//2)
@@ -123,6 +124,8 @@ class Worker:
         folder = Path(self.setting("video-download"))
         self.output = folder if folder.is_absolute() else self.root/"Output"
         self.region = RegionStore(self.root)
+        self.web = self.setting("hongguo-public-web")=="1"
+        self.other_queue = {}
         self.catalog = Catalog(release,self.root,self.translate,self.scan)
 
     def setting(self, key):
@@ -146,9 +149,13 @@ class Worker:
         self.append("video-download-log.txt",datetime.now().strftime("%H:%M:%S · ")+text)
 
     def progress(self, url, text):
-        self.append(str(self.response)+".progress",json.dumps(dict(url=url,progress=text)))
+        from transfer_metrics import progress_event
+        self.append(str(self.response)+".progress",json.dumps(progress_event(url,text)))
 
     def save(self, name, rows):
+        # Keep the other provider's entries intact when clearing or rewriting this queue.
+        if name in (JOBS,PENDING):
+            rows=rows+self.other_queue.get(name,[])
         data = json.dumps(rows,ensure_ascii=False,separators=(",",":")).encode()
         if len(data)>(10 if name in (JOBS,DIRECT) else 1)*1048576:
             raise ValueError("Danh sách quá lớn.")
@@ -163,6 +170,14 @@ class Worker:
         rows = json.loads(path.read_text("utf-8-sig"))
         if not isinstance(rows,list) or not all(isinstance(j,dict) for j in rows):
             raise ValueError("Dữ liệu không hợp lệ.")
+        if name in (JOBS,PENDING):
+            visible,hidden=[],[]
+            for entry in rows:
+                source=platform(entry["Url"]) if name==JOBS else entry.get("Source") or "Hongguo"
+                separate=source=="Hongguo" and bool(entry.get("PublicWeb"))!=self.web
+                (hidden if separate else visible).append(entry)
+            self.other_queue[name]=hidden
+            rows=visible
         if name in (JOBS,DIRECT):
             changed = False
             for j in rows:
@@ -181,15 +196,18 @@ class Worker:
 
     def request(self,r):
         a = r["action"]
+        # Following a series always checks the full catalogue, even in web download mode.
+        self.catalog.hongguo_web = self.web and (a=="episodes" or a.startswith("queue"))
         if a=="download-settings":
-            return dict(quality=self.quality,parallel=self.parallel,scanLimit=self.scan,translateTitles=self.translate,
+            return dict(quality=self.quality,parallel=self.parallel,scanLimit=self.scan,translateTitles=self.translate,hongguoWeb=self.web,
                         qualities=[dict(id=k,label=v) for k,v in QUALITY.items()])
         if a=="download-settings-save":
             p,n = int(r["parallel"]),int(r["scanLimit"])
-            if not 1<=p<=10 or not 1<=n<=500 or r["quality"] not in QUALITY or not isinstance(r["translateTitles"],bool):
+            web=r.get("hongguoWeb",self.web)
+            if not isinstance(web,bool) or not 1<=p<=10 or not 1<=n<=500 or r["quality"] not in QUALITY or not isinstance(r["translateTitles"],bool):
                 raise ValueError("Cấu hình tải không hợp lệ.")
             for k,v in {"download-quality":r["quality"],"video-parallel":p,"video-scan-limit":n,
-                        "video-translate-titles":int(r["translateTitles"])}.items():
+                        "video-translate-titles":int(r["translateTitles"]),"hongguo-public-web":int(web)}.items():
                 atomic(self.root/(k+".txt"),str(v).encode())
             return {}
         if a=="log":
@@ -207,7 +225,10 @@ class Worker:
             from catalog_pages import confirmed_counts
             data=self.region.page(self.catalog,r) if a=="huolong-page" else self.catalog.query(r)
             if a=="episodes" or a.endswith("-page") and a not in ("source-page","link-page","douyin-page","bili-page","xhs-page"):
-                confirmed_counts(self.catalog.root,r,data)
+                if a=="episodes" and self.web and r.get("source")=="Hongguo":
+                    data["publicWeb"]=True
+                else:
+                    confirmed_counts(self.catalog.root,r,data)
                 data["cacheHit"]=getattr(self.catalog,"cache_hit",False)
             if a=="huolong-page":
                 if data["regionExcluded"]:
@@ -347,7 +368,8 @@ class Worker:
 
     def job(self,url,path,seconds=0,group_key=""):
         return dict(Url=url,Path=str(path),ExpectedSeconds=float(seconds or 0),GroupKey=group_key,
-                    Status=WAIT,Quality=self.quality,RequireFull=bool(group_key) or platform(url)=="Hongguo",Error="")
+                    Status=WAIT,Quality=self.quality,PublicWeb=self.web and platform(url)=="Hongguo",
+                    RequireFull=bool(group_key) or platform(url)=="Hongguo",Error="")
 
     def plan(self,s,jobs):
         source=s.get("Source") or "Hongguo"
@@ -370,7 +392,7 @@ class Worker:
             if source=="Phim truyền hình":
                 m=re.search(r"season=(\d+)&episode=(\d+)",url)
                 suffix=f" - S{int(m[1]):02}E{int(m[2]):02} [{s['SeriesId']}]"
-            file=series_path(self.output,source,name,s["SeriesId"],suffix)
+            file=series_path(self.output,source,name,s["SeriesId"],suffix,self.web and source=="Hongguo")
             if file in used or file.exists():
                 continue
             used.add(file)
@@ -399,7 +421,7 @@ class Worker:
             if any(not 1<=n<=10000 for n in nums):
                 raise ValueError("Số tập không hợp lệ.")
             s=dict(Source=None if r["source"]=="Hongguo" else r["source"],Title=r["title"],SeriesId=r["id"],
-                   Numbers=nums,Address=r["address"],Cover=r.get("cover",""))
+                   Numbers=nums,Address=r["address"],Cover=r.get("cover",""),PublicWeb=self.web and r["source"]=="Hongguo")
             limit(pending+[s],jobs)
             if selected:
                 if r.get("direct"):

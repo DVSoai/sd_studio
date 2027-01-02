@@ -93,7 +93,7 @@ def ffmpeg_environment():
 def space_gate(parent):
     """Marshal a worker's space request to the owning Qt thread."""
     from PySide6.QtCore import QObject, Signal, Qt
-    from threading import Event
+    from threading import Event, Lock
 
     class SpaceGate(QObject):
         requested=Signal(object)
@@ -103,15 +103,37 @@ def space_gate(parent):
             self.requested.connect(self.show,Qt.QueuedConnection)
             self.pending=[]
             self.open=False
+            self.lock=Lock()
+            self.requests={}
 
         def ask(self, directory, error, stop):
-            done=Event()
-            answer=[]
-            self.requested.emit((directory,error,stop,done,answer))
+            # Sibling workers sharing a cancellation token belong to one job.
+            # Register before queuing to Qt, including during the nested dialog loop.
+            if stop.is_set():
+                return False
+            key=id(stop)
+            with self.lock:
+                request=self.requests.get(key)
+                first=request is None
+                if first:
+                    request=(directory,error,stop,Event(),[])
+                    self.requests[key]=request
+                done,answer=request[-2:]
+            if first:
+                try:
+                    self.requested.emit(request)
+                except RuntimeError:
+                    self.complete(request)
+                    return False
             while not done.wait(.1):
                 if stop.is_set():
                     return False
             return bool(answer and answer[0] and not stop.is_set())
+
+        def complete(self, request):
+            with self.lock:
+                self.requests.pop(id(request[2]),None)
+                request[3].set()
 
         def show(self, request):
             self.pending.append(request)
@@ -120,12 +142,13 @@ def space_gate(parent):
             self.open=True
             try:
                 while self.pending:
-                    directory,error,stop,done,answer=self.pending.pop(0)
+                    current=self.pending.pop(0)
+                    directory,error,stop,_,answer=current
                     try:
                         if not stop.is_set():
                             answer.append(prompt_space(parent,directory,error=error,stop=stop))
                     finally:
-                        done.set()
+                        self.complete(current)
             finally:
                 self.open=False
 
@@ -172,8 +195,9 @@ def prompt_space(parent, directory, minimum=0, *, error=None, checkpoint=None, s
             need=minimum if folder==target else 64*1024**2
             lines.append(f"{folder} · còn {free/1024**3:.2f} GB")
             if free<need:
-                enough=False
-                lines.append(f"Cần dọn thêm dung lượng (ít nhất {(need+1048575)//1048576} MB trống).")
+                warning=f"Cần dọn thêm dung lượng (ít nhất {(need+1048575)//1048576} MB trống)."
+                info.setText("\n".join([warning, *lines]))
+                return
         info.setText("\n".join(lines))
         if enough and proceed:
             dialog.accept()

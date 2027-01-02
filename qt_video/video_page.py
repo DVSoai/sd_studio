@@ -16,6 +16,9 @@ import os
 from catalog_pages import History, SOURCES, apply_count, badge as episode_badge, count_key, count_hint
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl, QSize, QTimer, QPoint
+from PySide6.QtCore import QPropertyAnimation, QVariantAnimation, QEasingCurve, QSignalBlocker
+from PySide6.QtGui import QBrush
+from transfer_metrics import TransferSpeeds, measure
 from PySide6.QtGui import QPixmap, QIcon, QPainter, QPainterPath, QLinearGradient, QColor
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtSvg import QSvgRenderer
@@ -544,6 +547,10 @@ class Episodes(QDialog):
         self.setWindowTitle("Chọn tập tải" if quick else "Chọn tập phim")
         self.setStyleSheet(STYLE)
         wetv = series.get("source") in ("WeTV","iQIYI","DramaBox","Anime","Phim truyền hình")
+        self.native_picker = series.get("source") in ("DramaBox", "Hongguo", "Manju", "Mạn kịch")
+        if self.native_picker:
+            self.setMinimumSize(575,435)
+            wetv = True
         self.resize(840, 630 if wetv else 650)
         self.episodes = episodes
         layout = QVBoxLayout(self)
@@ -554,35 +561,58 @@ class Episodes(QDialog):
         if wetv:
             hero.setObjectName("wetvHero")
             hero.setStyleSheet("QFrame#wetvHero{background:#151c2a;border:1px solid #303b54;border-radius:12px} QLabel{background:transparent;border:0}")
-            hero.setFixedHeight(127 if series.get("story") else 116)
+            if not self.native_picker:
+                hero.setFixedHeight(127 if series.get("story") else 116)
         hero_row = QHBoxLayout(hero)
-        hero_row.setContentsMargins(13, 12, 13, 12)
+        pad = 14 if self.native_picker else 13
+        hero_row.setContentsMargins(pad, 12, pad, 12)
         poster = QLabel()
-        poster.setFixedSize(63, 88)
+        poster.setFixedSize(QSize(64,90) if self.native_picker else QSize(63,88))
         poster.setStyleSheet("background:#283244;border:0;border-radius:5px")
         poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hero_row.addWidget(poster)
+        hero_row.addWidget(poster,0,Qt.AlignTop)
+        if self.native_picker:
+            poster.hide()
+        def show_poster(picture):
+            pix = picture.scaled(poster.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            poster.setPixmap(pix.copy((pix.width()-poster.width())//2, (pix.height()-poster.height())//2,
+                                      poster.width(),poster.height()))
+            poster.show()
         cover_url = QUrl(series.get("cover") or "")
         cached = Card.image_cache.get(cover_url.toString())
         if cached:
-            poster.setPixmap(cached.scaled(poster.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                           Qt.TransformationMode.SmoothTransformation))
+            show_poster(cached)
         elif cover_url.scheme() in ("http", "https"):
             reply = parent.network.get(QNetworkRequest(cover_url))
             def cover_ready():
                 if shiboken6.isValid(poster):
                     picture = QPixmap()
                     if picture.loadFromData(bytes(reply.readAll())):
-                        poster.setPixmap(picture.scaled(poster.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                                       Qt.TransformationMode.SmoothTransformation))
+                        show_poster(picture)
                 reply.deleteLater()
             reply.finished.connect(cover_ready)
         titles = QVBoxLayout()
         heading = QLabel(series.get("title") or "")
         heading.setWordWrap(True)
-        heading.setStyleSheet("font-size:23px;font-weight:700;border:0")
+        heading.setTextFormat(Qt.PlainText)
+        heading.setToolTip(series.get("originalTitle") or "")
+        if self.native_picker:
+            titles.setSpacing(5)
+            heading.setStyleSheet("font-size:20px;font-weight:700;border:0")
+        else:
+            heading.setStyleSheet("font-size:23px;font-weight:700;border:0")
         titles.addWidget(heading)
-        if series.get("story"):
+        if self.native_picker and series.get("story"):
+            intro = QPlainTextEdit()
+            intro.setPlainText(series["story"])
+            intro.setReadOnly(True)
+            intro.setFrameShape(QFrame.NoFrame)
+            intro.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            intro.document().setDocumentMargin(0)
+            intro.setFixedHeight(66)
+            intro.setStyleSheet("QPlainTextEdit{color:#9bb8df;background:transparent;border:0;padding:0}")
+            titles.addWidget(intro)
+        elif series.get("story"):
             story = QLabel(series["story"])
             story.setTextFormat(Qt.PlainText)
             story.setStyleSheet("color:#9bb8df;border:0")
@@ -601,11 +631,12 @@ class Episodes(QDialog):
                 titles.addWidget(description)
             else:
                 titles.addWidget(story)
-        if series.get("originalTitle"):
+        if not self.native_picker and series.get("originalTitle"):
             original_title = QLabel(series["originalTitle"])
             original_title.setStyleSheet("color:#9bb8df;border:0")
             titles.addWidget(original_title)
-        titles.addStretch()
+        if not self.native_picker:
+            titles.addStretch()
         hero_row.addLayout(titles, 1)
         layout.addWidget(hero)
         section = QHBoxLayout()
@@ -616,7 +647,7 @@ class Episodes(QDialog):
         section.addWidget(QLabel("%d tập" % len(episodes)))
         layout.addLayout(section)
         self.tv = series.get("source")=="Phim truyền hình"
-        if self.tv:
+        if self.tv or self.native_picker:
             self.setStyleSheet(STYLE+"""
                 QDialog {background:#0e131c}
                 QLabel {background:transparent;font-size:13px}
@@ -646,21 +677,24 @@ class Episodes(QDialog):
         row = QHBoxLayout()
         all_button, none_button, range_button = QPushButton("Chọn tất cả"), QPushButton("Bỏ chọn"), QPushButton("Chọn khoảng")
         self.range = QLineEdit()
-        self.range.setPlaceholderText("1-3, 5")
+        self.range.setPlaceholderText("Ví dụ 1–10, 15, 20–25")
+        self.range.setAccessibleName("Số tập hoặc khoảng tập")
+        self.range.returnPressed.connect(self.check_range)
         for widget in (all_button, none_button, self.range, range_button): row.addWidget(widget)
         self.range.setMinimumWidth(220)
         row.setStretchFactor(self.range, 1)
-        if series.get("source") in ("MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình"):
+        if wetv or series.get("source")=="MangoTV":
             help_button = QPushButton("?")
             help_button.setAccessibleName("Hướng dẫn chọn tập")
             help_button.setFixedWidth(34)
             help_button.clicked.connect(lambda: QMessageBox.information(self, "Hướng dẫn chọn tập",
-                "Nhập 1-3, 5 rồi bấm Chọn khoảng. Tập đã có trong hàng đợi sẽ được bỏ qua."))
+                "Nhập 1–3, 5 rồi bấm Chọn khoảng hoặc Enter. Các tập phải nằm trong danh sách đang hiển thị. Bấm Tải thêm tập để xem tiếp. Mỗi lần áp dụng sẽ thay thế lựa chọn hiện tại." if self.native_picker else "Nhập 1-3, 5 rồi bấm Chọn khoảng. Tập đã có trong hàng đợi sẽ được bỏ qua."))
             row.addWidget(help_button)
         layout.addLayout(row)
         mango = series.get("source") in ("MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình")
         headers = ["Tập","Tiêu đề","Thời lượng"] + (["Trạng thái"] if mango else [])
-        self.table = QTableWidget(len(episodes), len(headers))
+        self.table = QTableWidget(0, len(headers))
+        self.table.setAccessibleName("Danh sách tập phim")
         if mango:
             self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setHorizontalHeaderLabels(headers)
@@ -686,39 +720,19 @@ class Episodes(QDialog):
         selected = set(series.get("numbers") or [])
         select_all = "numbers" in series and not selected
         existing = set(series.get("existing", []))
-        self.visible_rows = len(episodes) if mango and not self.tv else min(50, len(episodes))
-        for index, episode in enumerate(episodes):
-            seconds = round(episode.get("durationSeconds") or 0)
-            number = QTableWidgetItem("Tập %s" % episode.get("number"))
-            if self.tv:
-                number.setText("P%d · T%d" % (episode["season"],episode["episode"]))
-                number.setToolTip("Phần %d · Tập %d" % (episode["season"],episode["episode"]))
-            number.setFlags(number.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            chosen = select_all or episode["number"] in selected
-            if self.tv and "numbers" not in series:
-                chosen = index<self.visible_rows
-            if episode.get("address") in existing:
-                number.setFlags(Qt.NoItemFlags)
-                number.setToolTip("Đã có trong hàng đợi hoặc đã tải")
-                chosen = True
-            number.setCheckState(Qt.Checked if chosen else Qt.Unchecked)
-            self.table.setRowHidden(index, index >= self.visible_rows)
-            self.table.setItem(index, 0, number)
-            self.table.setItem(index, 1, QTableWidgetItem(episode.get("title") or ""))
-            duration = QTableWidgetItem("%02d:%02d" % divmod(seconds, 60) if seconds else "—")
-            duration.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(index, 2, duration)
-            if mango:
-                status = series.get("statuses",{}).get(episode["address"], "Chưa tải")
-                if series.get("source")=="DramaBox" and status=="Chưa tải":
-                    if episode.get("blocked"):status="Chặn vùng"
-                    elif episode.get("noStream"):status="Thiếu luồng"
-                    elif episode.get("vip"):status="VIP"
-                cell = QTableWidgetItem(status)
-                cell.setForeground(QColor("#6ed8bc" if status=="Hoàn tất" else "#f2be7c"))
-                cell.setTextAlignment(Qt.AlignCenter)
-                self.table.setItem(index,3,cell)
-            self.table.setRowHeight(index, 35)
+        self.visible_rows = len(episodes) if mango and not self.tv and not self.native_picker else min(50, len(episodes))
+        self.append_checked = (self.native_picker and not quick and not selected
+                               and not any(ep.get("address") in existing for ep in episodes))
+        if self.native_picker and quick and not selected:
+            select_all = False
+            selected = {1,2,3,5}.intersection(e["number"] for e in episodes[:50])
+            self.range.setText("1-3, 5" if selected=={1,2,3,5} else ", ".join(map(str,sorted(selected))))
+        self._series = series
+        self._status_column = mango
+        self._existing = existing
+        self._pending_numbers = {e["number"] for e in episodes if e["number"] in selected
+                                 and e.get("address") not in existing}
+        self._append_rows(self.visible_rows if self.native_picker else len(episodes), select_all)
         layout.addWidget(self.table, 1)
         all_button.clicked.connect(lambda: self.check_all(True))
         none_button.clicked.connect(lambda: self.check_all(False))
@@ -727,9 +741,40 @@ class Episodes(QDialog):
         self.count = QLabel()
         footer.addWidget(self.count, 1)
         self.more = QPushButton("Tải thêm tập")
+        self.paged_series = not mango or self.native_picker
+        self.flash_rows = []
+        self.flash = QVariantAnimation(self)
+        self.flash.setDuration(1500)
+        self.flash.setStartValue(78)
+        self.flash.setEndValue(0)
+        self.flash.setEasingCurve(QEasingCurve.InOutQuad)
+        self.flash.valueChanged.connect(self.highlight)
+        self.flash.finished.connect(self.clear_highlight)
+        self.scroll_new = QPropertyAnimation(self.table.verticalScrollBar(), b"value", self)
+        self.scroll_new.setDuration(360)
+        self.scroll_new.setEasingCurve(QEasingCurve.OutCubic)
+        self.new_note = QTimer(self,singleShot=True,interval=2600)
+        self.new_note.timeout.connect(self.update_count)
         self.more.setStyleSheet("QPushButton{background:#196979;border:1px solid #69deeb;border-radius:16px;font-weight:bold}")
         self.more.clicked.connect(self.more_rows)
-        if mango:
+        if self.native_picker:
+            from PySide6.QtWidgets import QGraphicsDropShadowEffect
+            glow = QGraphicsDropShadowEffect(self.more)
+            glow.setBlurRadius(22)
+            glow.setOffset(0,2)
+            glow.setColor(QColor(69,212,223,130))
+            self.more.setGraphicsEffect(glow)
+            self.more.setCursor(Qt.PointingHandCursor)
+            self.more.setFixedSize(113,40)
+            self.count.setWordWrap(True)
+            self.count.setStyleSheet("color:#94a3b8;font-size:12px")
+            self.table.cellClicked.connect(self.toggle_episode)
+            self.table.setVerticalScrollMode(QTableWidget.ScrollPerPixel)
+            self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.table.setSelectionBehavior(QTableWidget.SelectRows)
+            self.table.setSelectionMode(QTableWidget.SingleSelection)
+            self.table.verticalHeader().setDefaultSectionSize(36)
+        if mango or self.native_picker:
             refresh = QPushButton("Làm mới tập")
             def reload_list():
                 updated = dict(series,numbers=self.selected_numbers())
@@ -752,11 +797,14 @@ class Episodes(QDialog):
         if wetv and quick:
             add.setFixedSize(154,46)
             add.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6966ee,stop:1 #5047eb);color:white;border:1px solid #8385fb;padding:0;min-height:0;border-radius:22px;font-size:15px;font-weight:700} QPushButton:disabled{background:#202840;color:#8795b0}")
-        if self.tv:
+        if self.tv or self.native_picker:
             self.table.setStyleSheet(self.table.styleSheet()+" QTableWidget{font-size:13px} QHeaderView::section{padding:6px}")
-            self.table.horizontalHeader().resizeSection(0,106)
-            self.table.horizontalHeader().resizeSection(2,96)
-            self.table.setColumnWidth(3,92)
+            self.table.horizontalHeader().resizeSection(0,100 if self.native_picker else 106)
+            self.table.horizontalHeader().resizeSection(2,105 if self.native_picker else 96)
+            if self.native_picker and mango:
+                self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+            elif mango:
+                self.table.setColumnWidth(3,92)
             for btn in (refresh,close,self.more):
                 btn.setFixedHeight(38)
             if quick:
@@ -764,9 +812,64 @@ class Episodes(QDialog):
             else:
                 add.setFixedWidth(174)
                 add.setStyleSheet("QPushButton{background:#564fec;border:1px solid #8385fb;border-radius:18px;padding:0;min-height:36px;font-weight:700} QPushButton:disabled{background:#202840;color:#8795b0}")
+        if self.native_picker:
+            for button in self.findChildren(QPushButton):
+                button.setAutoDefault(False)
         self.confirm = add
         self.table.itemChanged.connect(self.update_count)
         self.update_count()
+
+    def _append_rows(self, end, select_all=False):
+        series = self._series
+        first = self.table.rowCount()
+        self.table.setRowCount(end)
+        for index in range(first, end):
+            episode = self.episodes[index]
+            seconds = int(episode.get("durationSeconds") or 0) if self.native_picker else round(episode.get("durationSeconds") or 0)
+            number = QTableWidgetItem("Tập %s" % episode.get("number"))
+            if self.tv:
+                number.setText("P%d · T%d" % (episode["season"],episode["episode"]))
+                number.setToolTip("Phần %d · Tập %d" % (episode["season"],episode["episode"]))
+            number.setFlags(number.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            chosen = (self.append_checked if self.native_picker else select_all) or episode["number"] in self._pending_numbers
+            self._pending_numbers.discard(episode["number"])
+            number.setData(Qt.UserRole,episode["number"])
+            if self.tv and "numbers" not in series:
+                chosen = index<self.visible_rows
+            if episode.get("address") in self._existing:
+                number.setFlags(Qt.NoItemFlags)
+                number.setToolTip("Đã có trong hàng đợi hoặc đã tải")
+                chosen = True
+            number.setCheckState(Qt.Checked if chosen else Qt.Unchecked)
+            if not self.native_picker:
+                self.table.setRowHidden(index, index >= self.visible_rows)
+            self.table.setItem(index, 0, number)
+            title = episode.get("title") or f"{series.get('title','')} · Tập {episode['number']}"
+            cell = QTableWidgetItem(title)
+            original = episode.get("original_title") or episode.get("originalTitle")
+            cell.setToolTip(title + ("\n"+original if original and original!=title else ""))
+            self.table.setItem(index, 1, cell)
+            duration = QTableWidgetItem("%02d:%02d" % divmod(seconds, 60) if seconds else "—")
+            duration.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(index, 2, duration)
+            if self._status_column:
+                status = series.get("statuses",{}).get(episode["address"], "Chưa tải")
+                if series.get("source")=="DramaBox" and status=="Chưa tải":
+                    if episode.get("blocked"):status="Chặn vùng"
+                    elif episode.get("noStream"):status="Thiếu luồng"
+                    elif episode.get("vip"):status="VIP"
+                cell = QTableWidgetItem(status)
+                cell.setForeground(QColor("#6ed8bc" if status=="Hoàn tất" else "#f2be7c"))
+                cell.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(index,3,cell)
+            if not self.native_picker:
+                self.table.setRowHeight(index, 35)
+
+    def toggle_episode(self,row,column):
+        item = self.table.item(row,0)
+        if column and item and item.flags() & Qt.ItemIsEnabled:
+            item.setCheckState(Qt.Unchecked if item.checkState()==Qt.Checked else Qt.Checked)
+
     def filter_season(self):
         season=self.season.currentData()
         self.matching=[i for i,e in enumerate(self.episodes) if not season or e["season"]==season]
@@ -781,17 +884,65 @@ class Episodes(QDialog):
         self.table.scrollToTop()
         self.update_count()
 
+    def highlight(self,alpha):
+        brush = QBrush(QColor(69,212,223,int(alpha))) if alpha else None
+        with QSignalBlocker(self.table):
+            for i in self.flash_rows:
+                for col in range(self.table.columnCount()):
+                    cell = self.table.item(i,col)
+                    if cell is not None:
+                        cell.setData(Qt.BackgroundRole,brush)
+
+    def clear_highlight(self):
+        self.highlight(0)
+        self.flash_rows.clear()
+
+    def scroll_to_new(self):
+        bar = self.table.verticalScrollBar()
+        self.scroll_new.stop()
+        if bar.maximum()<=bar.value():
+            self.table.scrollToBottom()
+            return
+        self.scroll_new.setStartValue(bar.value())
+        self.scroll_new.setEndValue(bar.maximum())
+        self.scroll_new.start()
+
     def more_rows(self):
-        end = min(self.visible_rows + 50, len(self.matching))
-        for i in self.matching[self.visible_rows:end]:
-            self.table.showRow(i)
+        total = len(self.matching)
+        if self.visible_rows >= total:
+            if self.paged_series:
+                QMessageBox.information(self,"Đã tải hết tập",
+                    f"Đã hiển thị toàn bộ {total}/{total} tập của bộ phim này.\nKhông còn tập nào để tải thêm.")
+            return
+        end = min(self.visible_rows + 50, total)
+        added = self.matching[self.visible_rows:end]
+        with QSignalBlocker(self.table):
+            if self.native_picker:
+                self._append_rows(end)
+            else:
+                for i in added:
+                    self.table.showRow(i)
         self.visible_rows = end
         self.update_count()
+        if self.paged_series:
+            self.flash.stop()
+            self.clear_highlight()
+            self.flash_rows = added
+            self.highlight(78)
+            self.flash.start()
+            QTimer.singleShot(0,self,self.scroll_to_new)
+            self.count.setText(self.count.text()+f" (+{len(added)} tập mới)")
+            self.new_note.start()
+
     def selected_numbers(self):
-        return [self.episodes[i]["number"] for i in range(self.table.rowCount())
+        visible = [self.episodes[i]["number"] for i in range(self.table.rowCount())
                 if self.table.item(i, 0).flags() & Qt.ItemIsEnabled
                 if self.table.item(i, 0).checkState() == Qt.CheckState.Checked]
+        return sorted(set(visible) | self._pending_numbers) if self.native_picker else visible
+
     def check_all(self, checked):
+        if not checked:
+            self._pending_numbers.clear()
         self.table.blockSignals(True)
         for i in (self.matching[:self.visible_rows] if checked else range(self.table.rowCount())):
             if not self.table.item(i, 0).flags() & Qt.ItemIsEnabled: continue
@@ -801,14 +952,17 @@ class Episodes(QDialog):
     def check_range(self):
         try:
             numbers = set()
-            for token in self.range.text().replace(" ", "").split(","):
-                if not token: continue
+            for token in self.range.text().replace(" ", "").replace("–","-").split(","):
+                if not token or token.count("-")>1: raise ValueError()
                 if "-" in token:
                     first, last = map(int, token.split("-", 1))
                     if first < 1 or last < first or last - first > 10000: raise ValueError()
                     numbers.update(range(first, last + 1))
                 else: numbers.add(int(token))
             if not numbers or min(numbers) < 1: raise ValueError()
+            if self.native_picker and (max(numbers)>10000 or
+                    numbers.difference(self.episodes[i]["number"] for i in self.matching[:self.visible_rows])):
+                raise ValueError()
             if self.tv and self.season and self.season.currentData():
                 numbers_in_season={self.episodes[i]["episode"]:self.episodes[i]["number"] for i in self.matching}
                 if numbers.difference(numbers_in_season): raise ValueError()
@@ -818,18 +972,29 @@ class Episodes(QDialog):
                 while any(self.episodes[i]["number"] in numbers for i in self.matching[self.visible_rows:]):
                     self.more_rows()
             self.table.blockSignals(True)
-            for i, episode in enumerate(self.episodes):
+            self._pending_numbers.clear()
+            for i in range(self.table.rowCount()):
+                episode = self.episodes[i]
                 if not self.table.item(i, 0).flags() & Qt.ItemIsEnabled: continue
                 self.table.item(i, 0).setCheckState(Qt.CheckState.Checked if episode.get("number") in numbers else Qt.CheckState.Unchecked)
             self.table.blockSignals(False)
             self.update_count()
         except ValueError:
-            QMessageBox.warning(self, "Khoảng tập", "Nhập số tập theo dạng 1-3, 5.")
+            if self.native_picker:
+                self.new_note.stop()
+                self.count.setText("Khoảng tập chưa hợp lệ hoặc chưa được tải. Bấm Tải thêm để xem các tập tiếp theo.")
+            else:
+                QMessageBox.warning(self, "Khoảng tập", "Nhập số tập theo dạng 1-3, 5.")
     def update_count(self):
         count = len(self.selected_numbers())
-        self.more.setVisible(self.visible_rows < len(self.matching))
+        total = len(self.matching)
+        self.more.setVisible(total>50 if self.paged_series else self.visible_rows<total)
+        if self.paged_series:
+            self.more.setToolTip(f"Tải thêm tập tiếp theo ({self.visible_rows}/{total})" if self.visible_rows<total
+                                 else f"Đã hiển thị toàn bộ {total}/{total} tập")
         self.confirm.setEnabled(count > 0)
-        self.count.setText("Đã chọn %d tập · Hiển thị %d/%d tập" % (count, self.visible_rows, len(self.matching)))
+        note = "Đã hiển thị toàn bộ" if self.paged_series and self.visible_rows==total and total>50 else "Hiển thị"
+        self.count.setText(f"Đã chọn {count} tập · {note} {self.visible_rows}/{total} tập")
 
 
 class QueueDialog(QDialog):
@@ -841,6 +1006,11 @@ class QueueDialog(QDialog):
         self.resize(820, 670)
         self.transfer = None
         self.progress_rows,self.live_progress={},{}
+        self.group_speeds = {}
+        self.last_paint = {}
+        self.dirty_groups = set()
+        self.repaint_timer = QTimer(self, interval=250, singleShot=True)
+        self.repaint_timer.timeout.connect(self.flush_progress)
         self.bubble=QPushButton(action_icon("download"),"Đang tải hàng đợi",page.window())
         self.bubble.setFixedSize(184,40)
         self.bubble.setStyleSheet("background:#222a48;color:#edf5ff;border:1px solid #777ae6;border-radius:18px")
@@ -863,7 +1033,10 @@ class QueueDialog(QDialog):
         self.count.setStyleSheet("color:#81ccff;font-weight:700")
         header.addWidget(self.count)
         root.addLayout(header)
-        root.addWidget(QLabel("Dùng chung mọi nền tảng · Một bộ nhiều tập chỉ chiếm một vị trí"))
+        self.queue_hint = QLabel("Dùng chung mọi nền tảng · Một bộ nhiều tập chỉ chiếm một vị trí")
+        self.idle_hint = self.queue_hint.text()
+        self.queue_hint.setStyleSheet("color:#9bb1ca")
+        root.addWidget(self.queue_hint)
         self.message = QLabel("")
         self.message.setStyleSheet("color:#9bbcd6")
         self.message.setWordWrap(True)
@@ -882,7 +1055,7 @@ class QueueDialog(QDialog):
         clear.setIcon(action_icon("delete"))
         clear.clicked.connect(self.clear_all)
         footer.addWidget(clear)
-        configure = QPushButton("Cấu hình tải")
+        self.configure = configure = QPushButton("Cấu hình tải")
         configure.setIcon(action_icon("settings"))
         configure.clicked.connect(self.configure_download)
         footer.addWidget(configure)
@@ -903,50 +1076,101 @@ class QueueDialog(QDialog):
         root.addLayout(footer)
 
     def update_bubble(self):
+        if self.running and not self.transfer:
+            for row in set(self.progress_rows.values()):
+                if row.metric_key not in self.dirty_groups:
+                    self.paint_progress(row)
         if not self.running or self.transfer or self.isVisible():
             self.bubble.hide()
             return
         rows=set(self.progress_rows.values())
         if self.download_group:rows={row for row in rows if row.jobs[0].get("groupKey")==self.download_group}
         total=sum(len(row.jobs) for row in rows)
-        pct=round(sum(row.bar.value()*len(row.jobs) for row in rows)/max(total,1))
+        pct=round(sum(max(0,row.bar.value())*len(row.jobs) for row in rows)/max(total,1))
         self.bubble.setText(f"Hàng đợi · {pct}%" if total else "Đang đọc danh sách…")
         host=self.bubble.parentWidget()
         self.bubble.move(max(0,host.width()-204),max(0,host.height()-66))
         self.bubble.show()
         self.bubble.raise_()
 
+    def transfer_progress(self,event):
+        if self.transfer:
+            self.transfer.update_item(event)
+        self.update_progress(event)
+
     def update_progress(self,event):
-        url,value=event["url"],event["progress"]
-        parts=value.split()
-        pct=100 if value=="Hoàn tất" else 0
-        speed=0
-        if parts and re.fullmatch(r"\d+(?:\.\d+)?%?",parts[0]):
-            pct=min(99,int(float(parts[0].rstrip("%"))))
-            if len(parts)==3 and parts[2].isdigit():
-                speed=int(parts[2])
-            else:
-                m=re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B/s"," ".join(parts[1:]),re.I)
-                if m:speed=float(m[1])*1024**" KMGT".index(m[2].upper() or " ")
-        self.live_progress[url]=(pct,speed,time.monotonic(),value)
-        row=self.progress_rows.get(url)
-        if row:self.paint_progress(row)
+        url = event["url"]
+        row = self.progress_rows.get(url)
+        key = row.metric_key if row else url
+        tracker = self.group_speeds.setdefault(key,TransferSpeeds())
+        status,pct,speed,_ = measure(event, tracker)
+        now = time.monotonic()
+        self.live_progress[url] = (pct,speed,now,"Đang xử lý" if event["progress"]=="start" else status)
+        if not row:
+            return
+        if status!="Đang tải" or now-self.last_paint.get(key,-1)>=.25:
+            self.dirty_groups.discard(key)
+            self.paint_progress(row)
+            self.last_paint[key] = now
+        else:
+            self.dirty_groups.add(key)
+            if not self.repaint_timer.isActive():
+                self.repaint_timer.start()
+
+    def flush_progress(self):
+        for row in set(self.progress_rows.values()):
+            if row.metric_key in self.dirty_groups:
+                self.paint_progress(row)
+                self.last_paint[row.metric_key] = time.monotonic()
+        self.dirty_groups.clear()
 
     def paint_progress(self,row):
-        total=speed=active=0
+        total=speed=done=errors=paused=0
+        active=[]
+        processing=False
+        tracker = self.group_speeds.get(row.metric_key)
         for j in row.jobs:
-            pct,rate,stamp,state=self.live_progress.get(j["url"],(0,0,0,j["status"]))
+            url=j["url"]
+            pct,_,_,state=self.live_progress.get(url,(0,0,0,j["status"]))
+            done+=state=="Hoàn tất"
+            errors+=state=="Lỗi"
+            paused+=state=="Đã dừng"
             total+=100 if state=="Hoàn tất" else pct
-            if state not in ("Hoàn tất","Lỗi","Đã dừng") and stamp:
-                active+=1
-                if time.monotonic()-stamp<5:speed+=rate
-        percent=round(total/len(row.jobs))
-        row.bar.setValue(percent)
-        row.percent.setText(f"{percent}%")
+            if state in ("Đang tải","Đang xử lý","Đang hoàn tất"):
+                processing |= state!="Đang tải"
+                if tracker and state=="Đang tải":
+                    speed+=tracker.rate(url)
+                title=j.get("title") or Path(j.get("path") or "").stem or "Video"
+                stage="Đang xử lý video" if state!="Đang tải" else state
+                active.append(f"{title} · {stage} · {pct:.0f}%")
+        if active and not speed and tracker:
+            speed=tracker.recent_rate()
+        count=len(row.jobs)
+        percent=round(total/max(1,count))
+        if done<count:
+            percent=min(99,percent)
+        unknown=bool(active and not total)
+        row.bar.setRange(0,0 if unknown else 100)
+        if not unknown:
+            row.bar.setValue(percent)
+        row.percent.setText("—" if unknown else f"{percent}%")
         row.rate.setText("Tốc độ "+(TransferDialog.format_bytes(speed)+"/s" if speed else "—"))
+        detail=f"{done} / {count} tập, video hoàn tất"
+        if errors:
+            detail+=f" · {errors} lỗi, có thể tải lại"
+        if paused:
+            detail+=f" · {paused} đã dừng"
         if active:
-            row.state.setText("Đang xử lý")
-            row.info.setText(f"{len(row.jobs)} tập · {active} tập đang xử lý")
+            detail+=f" · {len(active)} tập đang xử lý"
+            label="Đang xử lý" if processing else "Đang tải"
+        else:
+            label=("Hoàn tất" if done==count else "Có tập lỗi" if errors else "Đã dừng" if paused
+                   else "Chờ đến lượt" if self.running else "Chờ tải")
+        row.state.setText(label)
+        row.info.setText(detail)
+        row.activity.setText("\n".join(active[:3]))
+        row.activity.setToolTip("\n".join(active))
+        row.activity.setVisible(bool(active))
 
     def set_items(self, result):
         self.progress_rows={}
@@ -991,12 +1215,15 @@ class QueueDialog(QDialog):
             failures = [job.get("error") for job in group if job.get("status") == "Lỗi"]
             paused = any(job.get("status") == "Đã dừng" for job in group)
             state = ("Đang xử lý" if loading else "Hoàn tất" if done == total else
-                     "Đã dừng" if paused else "Lỗi" if failures else "Chờ tải")
-            detail = "%d / %d tập, video hoàn tất · %d tập đang xử lý" % (done, total, loading)
-            if failures: detail += " · " + (failures[0] or "Tải thất bại")
+                     "Có tập lỗi" if failures else "Đã dừng" if paused else "Chờ tải")
+            detail = f"{done} / {total} tập, video hoàn tất"
+            if failures: detail += f" · {len(failures)} lỗi, có thể tải lại"
+            if paused: detail += f" · {sum(j.get('status')=='Đã dừng' for j in group)} đã dừng"
+            if loading: detail += f" · {loading} tập đang xử lý"
             row = self.make_row(first.get("source") or "Video", first.get("groupTitle") or Path(first.get("path") or "").stem,
-                                detail, state, round(done * 100 / max(1, total)))
+                                detail, state, 100 if done==total else min(99,round(done * 100 / max(1, total))))
             row.jobs=group
+            row.metric_key=key
             for j in group:self.progress_rows[j["url"]]=row
             if self.running:self.paint_progress(row)
             if paused or any(j.get("status") == "Đang chờ" for j in group):
@@ -1066,7 +1293,14 @@ class QueueDialog(QDialog):
         info.setStyleSheet("color:#a4b8d4;border:0")
         card.action_row = QHBoxLayout()
         card.action_row.addWidget(info, 1)
+        info.setWordWrap(True)
         layout.addLayout(card.action_row)
+        card.activity=QLabel()
+        card.activity.setTextFormat(Qt.PlainText)
+        card.activity.setStyleSheet("color:#9bbcd6;font-size:11px;border:0")
+        card.activity.setWordWrap(True)
+        card.activity.hide()
+        layout.addWidget(card.activity)
         progress = QProgressBar()
         progress.setTextVisible(False)
         progress.setRange(0, 100)
@@ -1111,8 +1345,15 @@ class QueueDialog(QDialog):
         if self.running:
             return
         self.running = True
-        if not self.transfer:self.monitor.start()
+        self.configure.setEnabled(False)
+        if not self.transfer:
+            self.queue_hint.setText("Đang xử lý hàng đợi · Tiến độ cập nhật theo từng tập")
+            self.monitor.start()
         self.live_progress={}
+        self.repaint_timer.stop()
+        self.dirty_groups.clear()
+        self.last_paint.clear()
+        self.group_speeds.clear()
         self.batch_items, self.batch_warnings = [], []
         self.summary_pending = False
         self.plan_errors = []
@@ -1160,7 +1401,7 @@ class QueueDialog(QDialog):
                             error=reply.get("error"))
                 self.downloaded(dict(items=[item],ok=reply.get("ok"),warning=reply.get("warning"),
                     remaining=len(transfer.selection)-len(transfer.finished_links)))
-            self.page.request(dict(action="manju-link",url=url,quality=transfer.link_quality),received,transfer.update_item)
+            self.page.request(dict(action="manju-link",url=url,quality=transfer.link_quality),received,self.transfer_progress)
             return
         payload = {"action": "download-next", "groupKey": self.download_group}
         if self.retry_total:
@@ -1168,13 +1409,13 @@ class QueueDialog(QDialog):
             self.message.setText(f"Đang tải lại tập lỗi {self.retry_count + 1} / {self.retry_total}")
         else:
             payload["batch"] = True
-            self.message.setText("Đang xử lý hàng đợi · Tiến độ cập nhật theo từng tập")
+            self.message.clear()
         if self.transfer:
             payload["directLinks"]=self.transfer.direct_links
             payload["episodeUrls"] = "\n".join(self.transfer.selection)
             if self.transfer.paths:
                 payload["outputPaths"] = "\n".join(self.transfer.paths)
-            self.page.request(payload, self.downloaded, self.transfer.update_item)
+            self.page.request(payload, self.downloaded, self.transfer_progress)
         else:
             self.page.request(payload, self.downloaded, self.update_progress)
 
@@ -1218,7 +1459,11 @@ class QueueDialog(QDialog):
                 self.page.request({"action":"queue"},lambda result:self.finish(message,result))
             return
         self.running = False
+        self.configure.setEnabled(True)
         self.monitor.stop()
+        self.queue_hint.setText(self.idle_hint)
+        self.repaint_timer.stop()
+        self.flush_progress()
         self.bubble.hide()
         if self.transfer:
             if not self.transfer.folder and not self.plan_errors:
@@ -2615,14 +2860,14 @@ class VideoPage(QWidget):
         if series.get("source") in ("MangoTV","WeTV","iQIYI","DramaBox","Anime","Phim truyền hình") and not series.get("cover"):
             series["cover"]=self.cover_urls.get((series["source"],series.get("id")),"")
         count = len(result.get("episodes", []))
-        if count and series.get("id") and series["source"] in SOURCES:
+        if count and series.get("id") and series["source"] in SOURCES and not result.get("publicWeb"):
             key = count_key(series)
             self.confirmed[key] = (time.monotonic(),count)
             apply_count(series,count)
             if self.source == series["source"]:
                 self.refresh_cards()
         self.status.setText("Đã lấy %d tập" % count)
-        if series.pop("from_search", False):
+        if series.pop("from_search", False) and series.get("source") not in ("DramaBox","Hongguo","Manju","Mạn kịch"):
             series["numbers"] = [row["number"] for row in result["episodes"][:50]]
         dialog = Episodes(series, result.get("episodes", []), self, quick)
         accepted=dialog.exec()==QDialog.DialogCode.Accepted
@@ -2778,7 +3023,8 @@ class VideoPage(QWidget):
             return
         dialog = QDialog(self.queue_dialog or self)
         dialog.setWindowTitle("Cấu hình tải video")
-        dialog.setFixedSize(474, 303)
+        hongguo = self.source == "Hongguo"
+        dialog.setFixedSize(474, 314 if hongguo else 303)
         dialog.setStyleSheet(STYLE + """
             QDialog,QLabel,QCheckBox {background:#0e121b;color:#eef2ff;font-size:13px}
             QComboBox,QSpinBox {background:#0b0f18;border:1px solid #263650;
@@ -2808,22 +3054,31 @@ class VideoPage(QWidget):
         limit = QSpinBox()
         limit.setRange(1, 500)
         limit.setValue(result.get("scanLimit", 100))
-        for text, field in (("Chất lượng", quality), ("Video đồng thời", parallel),
-                            ("Số video tối đa mỗi lần quét", limit)):
+        fields = [("Chất lượng", quality), ("Video đồng thời", parallel)]
+        if hongguo:
+            web = QCheckBox("Dùng nguồn video công khai trên web")
+            web.setChecked(result.get("hongguoWeb", False))
+            fields[:0] = [("Nền tảng", QLabel("Hồng quả")), ("Bộ tải", web)]
+        else:
+            fields.append(("Số video tối đa mỗi lần quét", limit))
+        for text, field in fields:
             row = QHBoxLayout()
             row.setSpacing(0)
             label = QLabel(text)
-            label.setFixedWidth(168)
+            label.setFixedWidth(98 if hongguo else 168)
             label.setBuddy(field)
-            field.setAccessibleName(text)
-            field.setFixedHeight(35)
+            if not isinstance(field, QCheckBox):
+                field.setAccessibleName(text)
+            field.setFixedHeight(21 if isinstance(field, (QCheckBox, QLabel)) else 35)
             row.addWidget(label)
             row.addWidget(field, 1)
             layout.addLayout(row)
         translate = QCheckBox("Dịch tiêu đề Khám phá sang tiếng Việt")
         translate.setChecked(result.get("translateTitles", True))
         layout.addWidget(translate)
-        note = QLabel("Chất lượng phụ thuộc nguồn. Cấu hình áp dụng cho lượt tải tiếp theo.")
+        note = QLabel("SD Studio ưu tiên bộ tải tập từ nền tảng. Nguồn web có thể chỉ trả bản xem trước."
+                      if hongguo else "Chất lượng phụ thuộc nguồn. Cấu hình áp dụng cho lượt tải tiếp theo.")
+        note.setWordWrap(True)
         note.setStyleSheet("color:#9aafce;font-size:12px")
         layout.addWidget(note)
         actions = QHBoxLayout()
@@ -2843,13 +3098,15 @@ class VideoPage(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.request({"action": "download-settings-save", "quality": quality.currentData(),
                           "parallel": parallel.value(), "scanLimit": limit.value(),
-                          "translateTitles": translate.isChecked()}, self.download_settings_saved)
+                          "translateTitles": translate.isChecked(),
+                          **({"hongguoWeb": web.isChecked()} if hongguo else {})}, self.download_settings_saved)
         dialog.deleteLater()
 
     def download_settings_saved(self, result):
         if result.get("ok"):
             self.status.show()
             self.status.setText("Đã lưu cấu hình tải video.")
+            self.refresh_queue()
             self.history = History()
             self.source_states.clear()
         else:

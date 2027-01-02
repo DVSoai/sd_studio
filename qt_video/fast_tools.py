@@ -85,7 +85,7 @@ class Tools:
         voice=preference(key if dub else "review-voice-id").split("\t")[0]
         try:rate=int(preference("voiceover-speed","100")) if dub else int(preference("review-rate","100"))
         except ValueError:rate=100
-        default=dict(speaker=voice,engine=engine,rate=max(50,min(200,rate)),model=preference("stt-model"),language=preference("stt-language","auto"))
+        default=dict(speaker=voice,engine=engine,rate=max(50,min(200 if dub else 150,rate)),model=preference("stt-model"),language=preference("stt-language","auto"))
         from studio_preferences import dubbing_number
         extra=dict(density=dubbing_number("review-density",25,100,100)) if not dub else dict(
             gap=dubbing_number("voiceover-gap-ms",0,1000,500),gender=preference("voiceover-cast")=="1",
